@@ -1,0 +1,192 @@
+#include <windows.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+// The offscreen renderer sends BGRA pixels over its private stdin pipe.
+typedef struct {
+    uint32_t width, height;
+    uint32_t x, y, dirtyWidth, dirtyHeight;
+} Frame;
+
+typedef struct {
+    HWND window;
+    HDC dc;
+    HBITMAP bitmap;
+    HGDIOBJ previous;
+    BYTE *pixels;
+    SIZE size;
+} Wallpaper;
+
+static BOOL CALLBACK FindIconHost(HWND window, LPARAM result) {
+    if (!FindWindowExW(window, NULL, L"SHELLDLL_DefView", NULL)) return TRUE;
+    *(HWND *)result = window;
+    return FALSE;
+}
+
+static HWND DesktopLayer(HWND *above) {
+    HWND progman = FindWindowW(L"Progman", NULL);
+    if (!progman) return NULL;
+
+    // Windows 11 uses a layered icon view on the same parent as the wallpaper.
+    HWND icons = FindWindowExW(progman, NULL, L"SHELLDLL_DefView", NULL);
+    if (icons && (GetWindowLongPtrW(icons, GWL_EXSTYLE) & WS_EX_LAYERED)) {
+        if (!FindWindowExW(progman, NULL, L"WorkerW", NULL)) {
+            SendMessageTimeoutW(progman, 0x052C, 0xD, 1, SMTO_ABORTIFHUNG, 1000, NULL);
+        }
+        *above = icons;
+        return progman;
+    }
+
+    // Older Explorer versions use a separate WorkerW behind the icon host.
+    SendMessageTimeoutW(progman, 0x052C, 0, 0, SMTO_ABORTIFHUNG, 1000, NULL);
+    HWND host = NULL;
+    EnumWindows(FindIconHost, (LPARAM)&host);
+    if (!host) return NULL;
+    *above = HWND_BOTTOM;
+    return FindWindowExW(NULL, host, L"WorkerW", NULL);
+}
+
+static LRESULT CALLBACK WallpaperProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_NCHITTEST) return HTTRANSPARENT;
+    if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (message == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(window, &ps);
+        Wallpaper *wall = (Wallpaper *)GetWindowLongPtrW(window, GWLP_USERDATA);
+        if (wall) {
+            RECT r = ps.rcPaint;
+            BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                wall->dc, r.left, r.top, SRCCOPY);
+        }
+        EndPaint(window, &ps);
+        return 0;
+    }
+    if (message == WM_DESTROY) PostQuitMessage(0);
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+static void ReleaseSurface(Wallpaper *wall) {
+    if (wall->window) DestroyWindow(wall->window);
+    if (wall->previous) SelectObject(wall->dc, wall->previous);
+    if (wall->bitmap) DeleteObject(wall->bitmap);
+    if (wall->dc) DeleteDC(wall->dc);
+    *wall = (Wallpaper){0};
+}
+
+static bool CreateSurface(Wallpaper *wall, const Frame *frame) {
+    HWND above;
+    HWND parent = DesktopLayer(&above);
+    if (!parent) return false;
+
+    POINT origin = {0, 0};
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    if (!GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &monitor)) return false;
+    RECT bounds = monitor.rcMonitor;
+    MapWindowPoints(NULL, parent, (POINT *)&bounds, 2);
+    wall->size = (SIZE){bounds.right - bounds.left, bounds.bottom - bounds.top};
+    if (frame->width != (uint32_t)wall->size.cx || frame->height != (uint32_t)wall->size.cy) return false;
+
+    wall->window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+        L"AppYaWallpaper", L"AppYa Wallpaper", WS_CHILD,
+        bounds.left, bounds.top, wall->size.cx, wall->size.cy, parent, NULL, GetModuleHandleW(NULL), NULL);
+    if (!wall->window || !SetWindowPos(wall->window, above, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) return false;
+
+    BITMAPINFO info = {0};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = wall->size.cx;
+    info.bmiHeader.biHeight = -wall->size.cy;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    wall->dc = CreateCompatibleDC(NULL);
+    if (!wall->dc) return false;
+    wall->bitmap = CreateDIBSection(wall->dc, &info, DIB_RGB_COLORS, (void **)&wall->pixels, NULL, 0);
+    if (!wall->bitmap) return false;
+    wall->previous = SelectObject(wall->dc, wall->bitmap);
+    if (!wall->previous) return false;
+    // Explorer composites the child via WM_PAINT on the raised desktop.
+    SetWindowLongPtrW(wall->window, GWLP_USERDATA, (LONG_PTR)wall);
+    return SetLayeredWindowAttributes(wall->window, 0, 255, LWA_ALPHA) != FALSE;
+}
+
+static bool ReadBytes(HANDLE pipe, void *dst, DWORD bytes) {
+    BYTE *out = dst;
+    while (bytes > 0) {
+        DWORD read = 0;
+        if (!ReadFile(pipe, out, bytes, &read, NULL) || !read) return false;
+        bytes -= read;
+        out += read;
+    }
+    return true;
+}
+
+static bool DrawFrame(Wallpaper *wall, HANDLE input, const Frame *frame) {
+    if (!frame->width || !frame->height || frame->width > 16384 || frame->height > 16384 ||
+        !frame->dirtyWidth || !frame->dirtyHeight ||
+        frame->x >= frame->width || frame->y >= frame->height ||
+        frame->dirtyWidth > frame->width - frame->x || frame->dirtyHeight > frame->height - frame->y)
+        return false;
+    if (!wall->window) {
+        if (frame->width != frame->dirtyWidth || frame->height != frame->dirtyHeight) return false;
+        if (!CreateSurface(wall, frame)) {
+            fprintf(stderr, "Desktop surface %ld x %ld, frame %u x %u, error %lu\n",
+                wall->size.cx, wall->size.cy, frame->width, frame->height, GetLastError());
+            return false;
+        }
+    }
+    if (frame->width != (uint32_t)wall->size.cx || frame->height != (uint32_t)wall->size.cy) return false;
+
+    BYTE *dst = wall->pixels + 4 * (frame->y * frame->width + frame->x);
+    const DWORD stride = frame->width * 4;
+    if (frame->width == frame->dirtyWidth) {
+        if (!ReadBytes(input, dst, stride * frame->dirtyHeight)) return false;
+    } else {
+        for (uint32_t i = 0; i < frame->dirtyHeight; ++i) {
+            if (!ReadBytes(input, dst + i * stride, frame->dirtyWidth * 4)) return false;
+        }
+    }
+    RECT dirty = {frame->x, frame->y, frame->x + frame->dirtyWidth, frame->y + frame->dirtyHeight};
+    if (!IsWindowVisible(wall->window)) ShowWindow(wall->window, SW_SHOWNOACTIVATE);
+    InvalidateRect(wall->window, &dirty, FALSE);
+    UpdateWindow(wall->window);
+    return true;
+}
+
+int RunWallpaper(void) {
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (GetFileType(input) != FILE_TYPE_PIPE || GetFileType(output) != FILE_TYPE_PIPE) return 1;
+
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    WNDCLASSW cls = {
+        .lpfnWndProc = WallpaperProc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"AppYaWallpaper"
+    };
+    if (!RegisterClassW(&cls)) return 1;
+    Wallpaper wall = {0};
+    int result = 0;
+    for (;;) {
+        MSG msg;
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) goto done;
+            DispatchMessageW(&msg);
+        }
+        DWORD available = 0;
+        if (!PeekNamedPipe(input, NULL, 0, NULL, &available, NULL)) break;
+        if (!available) {
+            MsgWaitForMultipleObjects(0, NULL, FALSE, 12, QS_ALLINPUT);
+            continue;
+        }
+        Frame frame;
+        if (!ReadBytes(input, &frame, sizeof(frame)) || !DrawFrame(&wall, input, &frame)) {
+            result = 2;
+            break;
+        }
+        DWORD written;
+        if (!WriteFile(output, "1", 1, &written, NULL)) break;
+    }
+done:
+    ReleaseSurface(&wall);
+    return result;
+}

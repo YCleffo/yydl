@@ -1,0 +1,94 @@
+let electron = {};
+try {
+	electron = require("electron");
+} catch (_) {}
+const { contextBridge, ipcRenderer } = electron;
+
+// SECURITY CHECK (Requirement 10 & 40):
+// Expose the AppYa Desktop API ONLY to the trusted main application window!
+// OAuth windows (https://oauth.yandex.ru, https://music.yandex.ru/oauth) and external pages MUST NEVER see window.appYaDesktop!
+function isTrustedOrigin() {
+	try {
+		const href = window?.location?.href || "";
+		return href.startsWith("music-application://desktop");
+	} catch (_) {
+		return false;
+	}
+}
+
+if (isTrustedOrigin()) {
+	const bridge = {
+		getAuthStatus: () => ipcRenderer.invoke("appya:auth:status"),
+		startOAuth: () => ipcRenderer.invoke("appya:auth:start"),
+		logout: () => ipcRenderer.invoke("appya:auth:logout"),
+
+		getSettings: () => ipcRenderer.invoke("appya:settings:get"),
+		updateSettings: (partial) =>
+			ipcRenderer.invoke("appya:settings:update", partial),
+
+		sendWallpaper: (state) => ipcRenderer.send("appya:wallpaper:state", state),
+		onWallpaperError: (callback) => {
+			if (typeof callback !== "function") return;
+			ipcRenderer.on("appya:wallpaper:error", (_event, message) => callback(message));
+		},
+
+		downloadTrack: (trackId) =>
+			ipcRenderer.invoke("appya:download:track", trackId),
+		downloadCollection: (payload) =>
+			ipcRenderer.invoke("appya:download:collection", payload),
+
+		getDownloadState: () => ipcRenderer.invoke("appya:download:state"),
+		cancelDownload: (jobId) =>
+			ipcRenderer.invoke("appya:download:cancel", jobId),
+
+		chooseDownloadFolder: () => ipcRenderer.invoke("appya:folder:choose"),
+
+		onDownloadProgress: (callback) => {
+			if (typeof callback !== "function") return () => {};
+			const listener = (_event, data) => callback(data);
+			ipcRenderer.on("appya:download:progress-event", listener);
+			return () =>
+				ipcRenderer.removeListener(
+					"appya:download:progress-event",
+					listener,
+				);
+		},
+
+		onAuthChanged: (callback) => {
+			if (typeof callback !== "function") return () => {};
+			const listener = (_event, data) => callback(data);
+			ipcRenderer.on("appya:auth:changed-event", listener);
+			return () =>
+				ipcRenderer.removeListener(
+					"appya:auth:changed-event",
+					listener,
+				);
+		},
+
+		onSettingsChanged: (callback) => {
+			if (typeof callback !== "function") return () => {};
+			const listener = (_event, data) => callback(data);
+			ipcRenderer.on("appya:settings:changed-event", listener);
+			return () =>
+				ipcRenderer.removeListener(
+					"appya:settings:changed-event",
+					listener,
+				);
+		},
+	};
+
+	try {
+		contextBridge.exposeInMainWorld("appYaDesktop", bridge);
+	} catch (e) {
+		window.appYaDesktop = bridge;
+	}
+} else {
+	// Untrusted page (e.g. OAuth popup or external page): do not expose API!
+	console.log(
+		"[AppYa/preload] Untrusted origin, window.appYaDesktop withheld.",
+	);
+}
+
+if (typeof module !== "undefined" && module.exports) {
+	module.exports = { isTrustedOrigin };
+}

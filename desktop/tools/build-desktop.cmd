@@ -1,0 +1,185 @@
+@echo off
+chcp 65001 >nul
+setlocal
+
+REM 1. Determine project root directory regardless of current working directory
+set "PROJECT_ROOT=%~dp0.."
+cd /d "%PROJECT_ROOT%"
+if errorlevel 1 (
+    echo [ERROR] Failed to change directory to project root: "%PROJECT_ROOT%"
+    exit /b 1
+)
+
+echo ============================================================
+echo           APPYA DESKTOP REPRODUCIBLE BUILD PIPELINE
+echo ============================================================
+echo Project Root: %CD%
+
+REM 2. Check Node.js
+where node >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo [ERROR] Node.js is not found in PATH!
+    echo Requires Node.js 20 or higher.
+    goto :fail
+)
+
+echo.
+echo [1/7] Running Core Desktop Storage and Security Tests...
+call node test/desktop_core.test.js
+if errorlevel 1 (
+    echo [ERROR] Core Desktop tests failed!
+    goto :fail
+)
+
+echo.
+echo [2/7] Running OAuth, Preload and IPC Security Tests...
+call node test/oauth_flow.test.js
+if errorlevel 1 (
+    echo [ERROR] OAuth and IPC security tests failed!
+    goto :fail
+)
+
+echo.
+echo [3/7] Running Desktop Renderer UI Tests...
+call node test/download_ui.test.js
+if errorlevel 1 (
+    echo [ERROR] Desktop Renderer UI tests failed!
+    goto :fail
+)
+
+call node test/wallpaper.test.js
+if errorlevel 1 (
+    echo [ERROR] Desktop wallpaper tests failed!
+    goto :fail
+)
+
+echo.
+echo [4/7] Running Equalizer WebAudio DSP Tests...
+call node test/equalizer.test.js
+if errorlevel 1 (
+    echo [ERROR] Equalizer tests failed!
+    goto :fail
+)
+
+echo.
+echo [5/7] Detecting MSVC Toolchain and Compiling Native AppYa.exe...
+where cl >nul 2>nul
+if not errorlevel 1 goto :cl_ready
+
+for /f "tokens=1* delims=;" %%A in ('node tools\find_vcvars.js') do (
+    if "%%A"=="ALREADY_IN_PATH" goto :cl_ready
+    call "%%A" %%B
+    goto :check_tools
+)
+
+echo.
+echo [ERROR] Visual Studio C/C++ compiler MSVC was not found!
+echo Please install Visual Studio 2022 or 2019 or Build Tools with C++ workload.
+goto :fail
+
+:check_tools
+where cl >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] MSVC cl.exe is not available in PATH after vcvars!
+    goto :fail
+)
+
+:cl_ready
+where link >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] MSVC Linker link.exe was not found in PATH!
+    goto :fail
+)
+
+where rc >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] Windows Resource Compiler rc.exe was not found in PATH!
+    goto :fail
+)
+
+call node ..\scripts\build-desktop-mod.js
+if errorlevel 1 (
+    echo [ERROR] Desktop module assembly failed!
+    goto :fail
+)
+call node tools/configure_clangd.js
+if errorlevel 1 echo [WARN] Clangd configuration could not be generated.
+if not exist ..\dist\desktop mkdir ..\dist\desktop
+
+rc /nologo /fo ..\build\desktop\resources.res installer\resources.rc
+if errorlevel 1 (
+    echo [ERROR] Resource compilation failed with rc.exe!
+    goto :fail
+)
+
+cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo"..\build\desktop\\" /c installer\main.c installer\patcher.c installer\mod_extractor.c installer\wallpaper.c
+if errorlevel 1 (
+    echo [ERROR] C compilation failed with cl.exe!
+    goto :fail
+)
+
+link /nologo /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /MANIFESTFILE:..\build\desktop\AppYa.exe.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\desktop\AppYa.exe ..\build\desktop\main.obj ..\build\desktop\patcher.obj ..\build\desktop\mod_extractor.obj ..\build\desktop\wallpaper.obj ..\build\desktop\resources.res kernel32.lib user32.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
+if errorlevel 1 (
+    echo [ERROR] Linking failed with link.exe!
+    goto :fail
+)
+
+REM Validate PE binary headers and embedded payload
+call node tools/verify_build.js ..\dist\desktop\AppYa.exe
+if errorlevel 1 (
+    echo [ERROR] PE header verification failed!
+    goto :fail
+)
+
+echo.
+echo [6/7] Running Compiled C-Patcher Installer Fixture Tests...
+call node test/installer_fixture.test.js
+if errorlevel 1 (
+    echo [ERROR] Installer fixture unit tests failed!
+    goto :fail
+)
+
+call node --test --test-concurrency=1 test/clean_client_fixture.test.js test/current_installer_fixture.test.js
+if errorlevel 1 (
+    echo [ERROR] Integration fixture tests failed!
+    goto :fail
+)
+
+echo.
+echo [7/7] Auditing Electron Fuses and Generating Build Information...
+call node tools/check_fuses.js
+if errorlevel 1 (
+    echo [ERROR] Electron fuses audit failed!
+    goto :fail
+)
+
+call node tools/generate_build_info.js
+if errorlevel 1 (
+    echo [ERROR] Build info generation failed!
+    goto :fail
+)
+
+echo.
+echo ============================================================
+echo                   BUILD AND AUDIT SUCCESSFUL
+echo ============================================================
+type ..\dist\desktop\BUILD_INFO.txt
+echo.
+echo ============================================================
+echo  Сборка успешно завершена!
+echo ============================================================
+if "%1"=="--no-pause" exit /b 0
+echo Нажмите любую клавишу для закрытия...
+pause >nul
+exit /b 0
+
+:fail
+echo.
+echo ============================================================
+echo  [ОШИБКА] Сборка завершилась со сбоем!
+echo ============================================================
+if "%1"=="--no-pause" exit /b 1
+echo Нажмите любую клавишу для закрытия...
+pause >nul
+exit /b 1

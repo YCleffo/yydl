@@ -1,0 +1,58 @@
+name: Build and Verify AppYa Desktop
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build & Test (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Setup MSVC Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - run: npm ci
+
+      - name: Execute Full Build & Test Pipeline
+        shell: cmd
+        run: npm run build:desktop
+
+      - name: Verify Built Binary
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/desktop/AppYa.exe")) {
+            Write-Error "dist/desktop/AppYa.exe was not created!"
+            exit 1
+          }
+          $item = Get-Item "dist/desktop/AppYa.exe"
+          if ($item.Length -lt 102400) {
+            Write-Error "dist/desktop/AppYa.exe size is suspiciously small: $($item.Length) bytes"
+            exit 1
+          }
+          Write-Host "Binary verification successful. File size: $($item.Length) bytes"
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppYa-Desktop-Windows-x64
+          path: |
+            dist/desktop/AppYa.exe
+            dist/desktop/BUILD_INFO.txt
+            dist/desktop/SHA256SUMS.txt

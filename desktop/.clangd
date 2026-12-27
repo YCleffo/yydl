@@ -1,0 +1,16 @@
+CompileFlags:
+  CompilationDatabase: ../build/desktop
+  Add:
+    - "--target=x86_64-pc-windows-msvc"
+    - "-fms-extensions"
+    - "-fms-compatibility"
+    - "-fms-compatibility-version=19.29"
+    - "-DUNICODE"
+    - "-D_UNICODE"
+    - "-D_CRT_SECURE_NO_WARNINGS"
+    - "-Wno-unknown-pragmas"
+    - "-Wno-comment"
+    - "-Iinstaller"
+
+Index:
+  Background: Skip

@@ -1,0 +1,21 @@
+{
+	"configurations": [
+		{
+			"name": "Win32",
+			"includePath": [
+				"${workspaceFolder}/desktop/installer/**"
+			],
+			"defines": [
+				"UNICODE",
+				"_UNICODE",
+				"_CRT_SECURE_NO_WARNINGS"
+			],
+			"compileCommands": "${workspaceFolder}/build/desktop/compile_commands.json",
+			"compilerPath": "cl.exe",
+			"cStandard": "c11",
+			"cppStandard": "c++17",
+			"intelliSenseMode": "windows-msvc-x64"
+		}
+	],
+	"version": 4
+}

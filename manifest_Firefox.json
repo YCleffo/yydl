@@ -1,0 +1,260 @@
+{
+  "manifest_version": 2,
+  "name": "YYIdl",
+  "version": "4.0.4",
+  "description": "Скачивание доступного медиа с Яндекс Музыки, YouTube и Instagram",
+  "icons": {
+    "128": "icons/logo.png"
+  },
+  "browser_action": {
+    "default_icon": "icons/logo.png",
+    "default_popup": "html/popup.html",
+    "default_title": "YYIdl"
+  },
+  "background": {
+    "scripts": [
+      "js/service_worker.js",
+      "js/core/sources.js",
+      "js/generated/source-catalog.js",
+      "js/core/url-policy.js",
+      "js/core/media.js",
+      "js/core/job-state.js",
+      "js/core/format-planner.js",
+      "js/core/filename-builder.js",
+      "js/core/download-planner.js",
+      "js/core/media-session.js",
+      "js/core/audio-tagger.js",
+      "js/core/mp4-muxer.js",
+      "js/core/muxer-registry.js",
+      "js/sites/yandex/download-common.js",
+      "js/sites/yandex/media.js",
+      "js/sites/youtube/media.js",
+      "js/sites/youtube/main.js",
+      "js/sites/instagram/media.js",
+      "js/sites/soundcloud/media.js",
+      "js/sites/soundcloud/main.js",
+      "js/background/dispatcher.js",
+      "js/background/media-jobs.js",
+      "js/background/download-manager.js",
+      "js/sites/yandex/background.js",
+      "js/sites/youtube/background.js",
+      "js/sites/instagram/background.js",
+      "js/sites/soundcloud/background.js",
+      "js/background/site-offscreen.js"
+    ],
+    "persistent": false
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://music.yandex.ru/*",
+        "https://music.yandex.com/*",
+        "https://music.yandex.kz/*",
+        "https://music.yandex.by/*",
+        "https://music.yandex.uz/*"
+      ],
+      "css": [
+        "css/yandex.css"
+      ],
+      "js": [
+        "js/core/icons.js",
+        "js/core/sources.js",
+        "js/generated/source-catalog.js",
+        "js/core/url-policy.js",
+        "js/core/media.js",
+        "js/core/job-state.js",
+        "js/core/format-planner.js",
+        "js/core/download-planner.js",
+        "js/core/filename-builder.js",
+        "js/core/download-runner.js",
+        "js/core/runtime.js",
+        "js/core/ui.js",
+        "js/core/media-session.js",
+        "js/core/audio-tagger.js",
+        "js/vendor/browser-id3-writer.6.0.0.js",
+        "js/sites/yandex/media.js",
+        "js/sites/yandex/keyboard.js",
+        "js/sites/yandex/content.js",
+        "js/core/download-client.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://youtube.com/*",
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "js": [
+        "js/sites/youtube/capture.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://youtube.com/*",
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "css": [
+        "css/youtube.css"
+      ],
+      "js": [
+        "js/core/icons.js",
+        "js/core/sources.js",
+        "js/generated/source-catalog.js",
+        "js/core/url-policy.js",
+        "js/core/media.js",
+        "js/core/job-state.js",
+        "js/core/format-planner.js",
+        "js/core/download-planner.js",
+        "js/core/filename-builder.js",
+        "js/core/download-runner.js",
+        "js/core/runtime.js",
+        "js/core/ui.js",
+        "js/core/media-session.js",
+        "js/core/mp4-muxer.js",
+        "js/core/muxer-registry.js",
+        "js/sites/youtube/progressive.js",
+        "js/core/audio-tagger.js",
+        "js/vendor/browser-id3-writer.6.0.0.js",
+        "js/vendor/lamejs.1.2.7.js",
+        "js/core/audio-encoder.js",
+        "js/sites/youtube/media.js",
+        "js/sites/youtube/main.js",
+        "js/sites/youtube/content.js",
+        "js/core/download-client.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://instagram.com/*",
+        "https://www.instagram.com/*"
+      ],
+      "js": [
+        "js/sites/instagram/main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://instagram.com/*",
+        "https://www.instagram.com/*"
+      ],
+      "css": [
+        "css/instagram.css"
+      ],
+      "js": [
+        "js/core/icons.js",
+        "js/core/sources.js",
+        "js/generated/source-catalog.js",
+        "js/core/url-policy.js",
+        "js/core/media.js",
+        "js/core/job-state.js",
+        "js/core/format-planner.js",
+        "js/core/download-planner.js",
+        "js/core/filename-builder.js",
+        "js/core/download-runner.js",
+        "js/core/runtime.js",
+        "js/core/ui.js",
+        "js/core/media-session.js",
+        "js/core/mp4-muxer.js",
+        "js/core/muxer-registry.js",
+        "js/sites/youtube/progressive.js",
+        "js/core/page-bridge.js",
+        "js/sites/instagram/media.js",
+        "js/sites/instagram/content.js",
+        "js/core/download-client.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://soundcloud.com/*",
+        "https://www.soundcloud.com/*",
+        "https://m.soundcloud.com/*"
+      ],
+      "js": [
+        "js/sites/soundcloud/capture.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://soundcloud.com/*",
+        "https://www.soundcloud.com/*",
+        "https://m.soundcloud.com/*"
+      ],
+      "css": [
+        "css/soundcloud.css"
+      ],
+      "js": [
+        "js/core/icons.js",
+        "js/core/sources.js",
+        "js/generated/source-catalog.js",
+        "js/core/url-policy.js",
+        "js/core/media.js",
+        "js/core/job-state.js",
+        "js/core/format-planner.js",
+        "js/core/download-planner.js",
+        "js/core/filename-builder.js",
+        "js/core/download-runner.js",
+        "js/core/runtime.js",
+        "js/core/ui.js",
+        "js/core/media-session.js",
+        "js/core/audio-tagger.js",
+        "js/vendor/browser-id3-writer.6.0.0.js",
+        "js/vendor/lamejs.1.2.7.js",
+        "js/core/audio-encoder.js",
+        "js/sites/soundcloud/media.js",
+        "js/sites/soundcloud/audio.js",
+        "js/sites/soundcloud/main.js",
+        "js/sites/soundcloud/content.js",
+        "js/core/download-client.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": [
+    "tabs",
+    "downloads",
+    "scripting",
+    "webRequest",
+    "storage",
+    "https://music.yandex.ru/*",
+    "https://music.yandex.com/*",
+    "https://music.yandex.kz/*",
+    "https://music.yandex.by/*",
+    "https://music.yandex.uz/*",
+    "https://*.music.yandex.ru/*",
+    "https://*.music.yandex.net/*",
+    "https://*.storage.yandex.net/*",
+    "https://*.strm.yandex.net/*",
+    "https://avatars.yandex.net/*",
+    "https://api.music.yandex.ru/*",
+    "https://youtube.com/*",
+    "https://www.youtube.com/*",
+    "https://m.youtube.com/*",
+    "https://*.googlevideo.com/*",
+    "https://i.ytimg.com/*",
+    "https://*.ytimg.com/*",
+    "https://instagram.com/*",
+    "https://www.instagram.com/*",
+    "https://*.cdninstagram.com/*",
+    "https://*.fbcdn.net/*",
+    "https://soundcloud.com/*",
+    "https://www.soundcloud.com/*",
+    "https://m.soundcloud.com/*",
+    "https://*.soundcloud.com/*",
+    "https://*.sndcdn.com/*",
+    "https://*.akamaized.net/*",
+    "https://*.soundcloud.cloud/*"
+  ],
+  "incognito": "split",
+  "options_page": "html/options.html",
+  "homepage_url": "https://nikogosyan.space/"
+}

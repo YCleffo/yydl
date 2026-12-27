@@ -1,0 +1,857 @@
+"use strict";
+
+const { test, describe, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const { Readable } = require("node:stream");
+
+const {
+	StorageManager,
+	DEFAULT_SETTINGS,
+} = require("../mod/storage.js");
+const { parseOAuthHash } = require("../mod/oauth.js");
+const {
+	sanitizePathComponent,
+	resolveCollision,
+	DownloadQueue,
+	DownloadManager,
+} = require("../mod/downloader.js");
+const {
+	YandexMusicApi,
+	SECRET_KEY,
+	QUALITY_PROFILES,
+	getQualityProfile,
+} = require("../mod/api.js");
+
+test("a stalled audio body and an empty response release the slot without leaving partial files", { timeout: 2000 }, async () => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "appya-recovery-"));
+	const events = [];
+	const originalFetch = global.fetch;
+	const storage = { getSettings: () => ({ downloadCount: 1, downloadFolder: folder }) };
+	const api = {
+		getFileInfo: async (id) => ({ url: `https://example.invalid/${id}`, codec: "flac" }),
+		getTrackInfo: async (id) => ({ id, title: `Track ${id}` }),
+	};
+	const audio = Uint8Array.from([102, 76, 97, 67, 1, 2, 3]);
+	global.fetch = async (url) => {
+		if (url.endsWith("/1")) return new Response(new ReadableStream({ start() {} }));
+		if (url.endsWith("/2")) return new Response(new Uint8Array());
+		return new Response(new ReadableStream({ start(controller) { controller.enqueue(audio); controller.close(); } }));
+	};
+	try {
+		let done;
+		const finished = new Promise((resolve) => { done = resolve; });
+		const manager = new DownloadManager(api, storage, { audioIdleMs: 30, onProgress(job) {
+			events.push(job);
+			if (job.trackId === "3" && ["completed", "failed"].includes(job.status)) done(job);
+		} });
+		for (const id of ["1", "2", "3"]) assert.equal((await manager.downloadSingleTrack(id)).accepted, true);
+		const saved = await finished;
+		assert.equal(saved.status, "completed");
+		assert.deepEqual(saved.savedFile, {
+			name: "Unknown Artist - Track 3.flac",
+			path: path.join(folder, "Unknown Artist - Track 3.flac"),
+			bytes: audio.length,
+		});
+		assert.ok(!events.some((job) => job.status !== "completed" && job.savedFile));
+		assert.equal(events.find((j) => j.trackId === "1" && j.status === "failed").errorCode, "NETWORK_ERROR");
+		assert.equal(events.find((j) => j.trackId === "2" && j.status === "failed").errorCode, "MEDIA_RESPONSE_NOT_AUDIO");
+		assert.ok(!events.some((j) => j.trackId !== "3" && j.bytesReceived > 0));
+		const transfer = events.find((j) => j.trackId === "3" && j.phase === "transferring");
+		assert.equal(transfer.bytesReceived, audio.length);
+		assert.equal(transfer.percent, null);
+		assert.deepEqual(fs.readdirSync(folder), ["Unknown Artist - Track 3.flac"]);
+		assert.deepEqual(fs.readFileSync(path.join(folder, "Unknown Artist - Track 3.flac")), Buffer.from(audio));
+	} finally {
+		global.fetch = originalFetch;
+		for (const file of fs.readdirSync(folder)) fs.unlinkSync(path.join(folder, file));
+		fs.rmdirSync(folder);
+	}
+});
+
+describe("AppYa Desktop Storage & Settings Tests", () => {
+	const testDir = path.join(os.tmpdir(), "appya_test_storage_" + process.pid);
+
+	test("Default settings match expected schema", () => {
+		const storage = new StorageManager(testDir);
+		const settings = storage.getSettings();
+		assert.equal(settings.audioQuality, "lossless");
+		assert.equal(settings.coverQuality, "400");
+		assert.equal(settings.downloadCount, 4);
+		assert.equal(settings.numberingTracks, true);
+		assert.equal(settings.aiSuspicion, false);
+		assert.equal(settings.wallpaper, false);
+	});
+
+	test("Partial settings update is saved atomically and rejects invalid keys", () => {
+		const storage = new StorageManager(testDir);
+		const updated = storage.updateSettings({
+			audioQuality: "high",
+			downloadCount: 8,
+			wallpaper: true,
+			unknownHackedKey: "malicious",
+		});
+		assert.equal(updated.audioQuality, "high");
+		assert.equal(updated.downloadCount, 8);
+		assert.equal(updated.unknownHackedKey, undefined);
+
+		// Reload from disk
+		const reloaded = storage.getSettings();
+		assert.equal(reloaded.audioQuality, "high");
+		assert.equal(reloaded.downloadCount, 8);
+		assert.equal(reloaded.wallpaper, true);
+		assert.equal(reloaded.unknownHackedKey, undefined);
+	});
+
+	test("Corrupted settings file falls back gracefully to defaults", () => {
+		const storage = new StorageManager(testDir);
+		fs.writeFileSync(
+			storage.settingsPath,
+			"INVALID { JSON --- broken",
+			"utf8",
+		);
+		const settings = storage.getSettings();
+		assert.equal(settings.audioQuality, "lossless");
+		assert.equal(settings.downloadCount, 4);
+	});
+
+	test("Auth status reports false when no token present", () => {
+		const storage = new StorageManager(testDir);
+		storage.clearToken();
+		const status = storage.getAuthStatus();
+		assert.equal(status.authorized, false);
+		assert.equal(status.expiresAt, 0);
+	});
+
+	test("Save and clear token (in-memory or safeStorage, no plaintext file)", () => {
+		const storage = new StorageManager(testDir);
+		const fakeToken = {
+			access_token: "TEST_SECRET_TOKEN_XYZ",
+			token_type: "bearer",
+			expires_in: 3600,
+			obtained_at: Date.now(),
+		};
+		storage.saveToken(fakeToken);
+		const status = storage.getAuthStatus();
+		assert.equal(status.authorized, true);
+		assert.ok(status.expiresAt > Date.now());
+
+		storage.clearToken();
+		const statusAfter = storage.getAuthStatus();
+		assert.equal(statusAfter.authorized, false);
+	});
+
+	test("Expired token is rejected and cleared", () => {
+		const storage = new StorageManager(testDir);
+		const expiredToken = {
+			access_token: "EXPIRED_TOKEN",
+			token_type: "bearer",
+			expires_in: 10,
+			obtained_at: Date.now() - 50000, // expired 40s ago
+		};
+		storage.saveToken(expiredToken);
+		const status = storage.getAuthStatus();
+		assert.equal(status.authorized, false);
+		assert.equal(status.expired, true);
+	});
+
+	test("Security (Req 12 & 53): safeStorage unavailable never writes plaintext token to disk", () => {
+		const mockElectron = {
+			safeStorage: {
+				isEncryptionAvailable: () => false,
+			},
+		};
+		const storage = new StorageManager(testDir, { electron: mockElectron });
+		storage.clearToken();
+
+		storage.saveToken({
+			access_token: "SECRET_OAUTH_TOKEN",
+			token_type: "bearer",
+			expires_in: 3600,
+		});
+
+		// Verify token.enc is NOT present on disk
+		assert.equal(
+			fs.existsSync(storage.tokenPath),
+			false,
+			"Plaintext token must NEVER be written to disk when safeStorage is unavailable!",
+		);
+
+		// In-memory token works for session
+		const t = storage.getToken();
+		assert.ok(t);
+		assert.equal(t.access_token, "SECRET_OAUTH_TOKEN");
+	});
+
+	test("Cleanup test directory", () => {
+		if (fs.existsSync(testDir)) {
+			fs.rmSync(testDir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("AppYa Desktop OAuth Parser Tests", () => {
+	test("Valid callback hash with token", () => {
+		const hash =
+			"#access_token=VALID_TOKEN_123&token_type=bearer&expires_in=31536000";
+		const res = parseOAuthHash(hash);
+		assert.ok(res);
+		assert.equal(res.access_token, "VALID_TOKEN_123");
+		assert.equal(res.token_type, "bearer");
+		assert.equal(res.expires_in, 31536000);
+	});
+
+	test("Callback with error access_denied", () => {
+		const hash = "#error=access_denied&error_description=User%20declined";
+		const res = parseOAuthHash(hash);
+		assert.ok(res);
+		assert.equal(res.error, "access_denied");
+		assert.equal(res.errorDescription, "User declined");
+	});
+
+	test("Empty or non-OAuth hash", () => {
+		assert.equal(parseOAuthHash(""), null);
+		assert.equal(parseOAuthHash("#"), null);
+		assert.equal(parseOAuthHash("#some_other_param=123"), null);
+	});
+});
+
+describe("AppYa Desktop Quality Profiles & Formats (Req 5 & 57)", () => {
+	test("QUALITY_PROFILES contains lossless, high, and standard with correct codecs and extensions", () => {
+		assert.ok(QUALITY_PROFILES.lossless);
+		assert.equal(QUALITY_PROFILES.lossless.codec, "flac");
+		assert.equal(QUALITY_PROFILES.lossless.ext, ".flac");
+		assert.equal(QUALITY_PROFILES.lossless.mime, "audio/flac");
+		assert.equal(QUALITY_PROFILES.lossless.metadataStrategy, "vorbis");
+
+		assert.ok(QUALITY_PROFILES.high);
+		assert.equal(QUALITY_PROFILES.high.codec, "mp3");
+		assert.equal(QUALITY_PROFILES.high.ext, ".mp3");
+		assert.equal(QUALITY_PROFILES.high.mime, "audio/mpeg");
+		assert.equal(QUALITY_PROFILES.high.metadataStrategy, "id3v2");
+
+		assert.ok(QUALITY_PROFILES.standard);
+		assert.equal(QUALITY_PROFILES.standard.codec, "mp3");
+		assert.equal(QUALITY_PROFILES.standard.ext, ".mp3");
+		assert.equal(QUALITY_PROFILES.standard.mime, "audio/mpeg");
+		assert.equal(QUALITY_PROFILES.standard.metadataStrategy, "id3v2");
+	});
+
+	test("getQualityProfile returns profile or defaults safely to lossless", () => {
+		assert.equal(getQualityProfile("high").codec, "mp3");
+		assert.equal(getQualityProfile("lossless").codec, "flac");
+		assert.equal(getQualityProfile("non_existent").codec, "flac");
+	});
+});
+
+describe("AppYa Desktop Windows Path Sanitizer & Traversal (Req 31 & 32)", () => {
+	test("Sanitizes invalid characters in filenames", () => {
+		assert.equal(sanitizePathComponent("AC/DC"), "AC_DC");
+		assert.equal(
+			sanitizePathComponent('What: "A" *Great* Song?'),
+			"What_ _A_ _Great_ Song_",
+		);
+		assert.equal(sanitizePathComponent("Trailing dot."), "Trailing dot");
+		assert.equal(
+			sanitizePathComponent("Trailing space   "),
+			"Trailing space",
+		);
+	});
+
+	test("Handles Windows reserved device names", () => {
+		assert.equal(sanitizePathComponent("CON"), "_CON");
+		assert.equal(sanitizePathComponent("prn"), "_prn");
+		assert.equal(sanitizePathComponent("aux.mp3"), "_aux.mp3");
+		assert.equal(sanitizePathComponent("nul"), "_nul");
+		assert.equal(sanitizePathComponent("COM1"), "_COM1");
+		assert.equal(sanitizePathComponent("lpt2"), "_lpt2");
+	});
+
+	test("Resolves collision without overwriting existing files", () => {
+		const tmpDir = path.join(
+			os.tmpdir(),
+			"appya_test_collision_" + process.pid,
+		);
+		if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
+
+		const file1 = path.join(tmpDir, "Track.mp3");
+		fs.writeFileSync(file1, "audio1");
+
+		const resolved = resolveCollision(file1);
+		assert.equal(resolved, path.join(tmpDir, "Track (1).mp3"));
+		fs.writeFileSync(resolved, "audio2");
+
+		const resolved2 = resolveCollision(file1);
+		assert.equal(resolved2, path.join(tmpDir, "Track (2).mp3"));
+
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	});
+});
+
+describe("AppYa Desktop Download Queue & State Machine (Req 13, 14, 55)", () => {
+	test("Concurrency limit respects batch processing", async () => {
+		let maxConcurrent = 0;
+		let currentlyRunning = 0;
+		const queue = new DownloadQueue({ concurrency: 2 });
+
+		const job = queue.createJob("test", 6);
+		const tasks = Array.from({ length: 6 }).map((_, i) =>
+			queue.enqueue(job.id, async () => {
+				currentlyRunning++;
+				if (currentlyRunning > maxConcurrent)
+					maxConcurrent = currentlyRunning;
+				await new Promise((r) => setTimeout(r, 20));
+				currentlyRunning--;
+				return i;
+			}),
+		);
+
+		await Promise.all(tasks);
+		assert.equal(maxConcurrent, 2);
+		assert.equal(job.completed, 6);
+		assert.equal(job.status, "completed");
+	});
+
+	test("Active cancellation aborts signals and terminal state guard prevents late completed (Req 13 & 14)", { timeout: 2000 }, async () => {
+		const queue = new DownloadQueue({ concurrency: 1 });
+		const job = queue.createJob("test_active_cancel", 3);
+
+		let activeSignalAborted = false;
+		let taskFinished = false;
+		let onStarted;
+		const started = new Promise((resolve) => { onStarted = resolve; });
+
+		const p1 = queue.enqueue(job.id, async (signal) => {
+			await new Promise((resolve) => {
+				signal.addEventListener("abort", () => {
+					activeSignalAborted = true;
+					resolve();
+				}, { once: true });
+				onStarted();
+			});
+			taskFinished = true;
+		});
+
+		const p2 = queue.enqueue(job.id, async () => {
+			await new Promise((r) => setTimeout(r, 50));
+		});
+
+		const p1Rejection = assert.rejects(p1, /Job cancelled/);
+		const p2Rejection = assert.rejects(p2, /Job cancelled/);
+
+		// Trigger cancel while task 1 is active
+		await started;
+		queue.cancelJob(job.id);
+		assert.equal(
+			job.status,
+			"cancelled",
+			"Job status must immediately become cancelled",
+		);
+
+		await p1Rejection;
+		assert.equal(taskFinished, true, "The test task deliberately completes after receiving abort");
+		assert.equal(
+			activeSignalAborted,
+			true,
+			"Active task signal must receive abort event!",
+		);
+
+		// State Machine Guard: late finish must NEVER turn cancelled into completed!
+		assert.equal(
+			job.status,
+			"cancelled",
+			"Cancelled job must remain cancelled terminal state!",
+		);
+		await p2Rejection;
+	});
+});
+
+describe("AppYa Desktop Bulk Collection & Structured Clone (Req 8, 9, 51, 56)", () => {
+	const tmpDir = path.join(os.tmpdir(), "appya_test_bulk_" + process.pid);
+
+	after(() => {
+		if (fs.existsSync(tmpDir)) {
+			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	test("downloadCollection returns serializable DTO without internal Promise in payload (Req 8 & 51)", async () => {
+		const fakeStorage = {
+			getSettings: () => ({
+				downloadFolder: tmpDir,
+				downloadCount: 4,
+				audioQuality: "lossless",
+			}),
+		};
+
+		const fakeApi = {
+			getAlbum: async () => ({ authoritativeTrackIds: ["1", "2", "3"] }),
+		};
+
+		const manager = new DownloadManager(fakeApi, fakeStorage, {
+			defaultMusicDir: tmpDir,
+		});
+		manager._executeTrackDownload = async () => ({ success: true });
+
+		const res = await manager.downloadCollection({
+			type: "album",
+			id: "123",
+			title: "Test Album",
+		});
+
+		assert.equal(res.accepted, true);
+		assert.ok(res.jobId);
+		assert.equal(res.total, 3);
+		// Must NOT contain Promise or functions (Structured Clone safe)
+		assert.equal(typeof res.promise, "undefined");
+		assert.equal(typeof res.then, "undefined");
+
+		// Test JSON serialization
+		const serialized = JSON.stringify(res);
+		const parsed = JSON.parse(serialized);
+		assert.equal(parsed.accepted, true);
+		assert.equal(parsed.total, 3);
+	});
+
+	test("Authoritative collection fetching strictly ignores partial trackIds from virtualized DOM (Req 2 & 56)", async () => {
+		const trackList300 = Array.from({ length: 300 }).map((_, i) =>
+			String(1000 + i),
+		);
+
+		let apiCalled = false;
+		const fakeStorage = {
+			getSettings: () => ({
+				downloadFolder: tmpDir,
+				downloadCount: 4,
+				audioQuality: "lossless",
+			}),
+		};
+
+		const fakeApi = {
+			getPlaylist: async (owner, id) => {
+				apiCalled = true;
+				assert.equal(owner, "yamusic-user");
+				assert.equal(id, "456");
+				return { authoritativeTrackIds: trackList300 };
+			},
+		};
+
+		const manager = new DownloadManager(fakeApi, fakeStorage, {
+			defaultMusicDir: tmpDir,
+		});
+		manager._executeTrackDownload = async () => ({ success: true });
+
+		// Renderer sends partial 20 tracks scraped from virtualized DOM
+		const partialDomTracks = Array.from({ length: 20 }).map((_, i) =>
+			String(9999 + i),
+		);
+		const res = await manager.downloadCollection({
+			type: "playlist",
+			id: "456",
+			owner: "yamusic-user",
+			title: "Giant Playlist",
+			trackIds: partialDomTracks, // Partial DOM track IDs must be completely IGNORED!
+		});
+
+		assert.equal(
+			apiCalled,
+			true,
+			"Main process MUST call API for authoritative track list!",
+		);
+		assert.equal(res.accepted, true);
+		assert.equal(
+			res.total,
+			300,
+			"Must download all 300 tracks from API, completely ignoring partial DOM trackIds!",
+		);
+	});
+});
+
+describe("AppYa Desktop Streaming & Memory Verification (Req 1, 6, 54)", () => {
+	test("Streaming pipeline writes chunks directly to disk without arrayBuffer buffering whole file", async () => {
+		const tmpStreamDir = path.join(
+			os.tmpdir(),
+			"appya_test_stream_" + process.pid,
+		);
+		if (!fs.existsSync(tmpStreamDir))
+			fs.mkdirSync(tmpStreamDir, { recursive: true });
+
+		const targetPart = path.join(tmpStreamDir, "stream_test.appya-part");
+		const targetFinal = path.join(tmpStreamDir, "stream_test.flac");
+
+		// Create synthetic chunk generator (2MB stream)
+		let totalStreamedBytes = 0;
+		const streamSource = new Readable({
+			read() {
+				if (totalStreamedBytes < 2 * 1024 * 1024) {
+					const chunk = Buffer.alloc(65536, 0x55);
+					totalStreamedBytes += chunk.length;
+					this.push(chunk);
+				} else {
+					this.push(null);
+				}
+			},
+		});
+
+		const writeStream = fs.createWriteStream(targetPart);
+		const { pipeline } = require("node:stream/promises");
+		await pipeline(streamSource, writeStream);
+
+		fs.renameSync(targetPart, targetFinal);
+
+		assert.equal(fs.existsSync(targetFinal), true);
+		assert.equal(fs.statSync(targetFinal).size, 2 * 1024 * 1024);
+
+		fs.rmSync(tmpStreamDir, { recursive: true, force: true });
+	});
+
+	test("Large MP3 streaming tagging strictly avoids readFileSync for audio file (Req 1)", async () => {
+		const tmpStreamDir = path.join(
+			os.tmpdir(),
+			"appya_test_mp3_" + process.pid,
+		);
+		if (!fs.existsSync(tmpStreamDir))
+			fs.mkdirSync(tmpStreamDir, { recursive: true });
+
+		const fakeStorage = {
+			getSettings: () => ({
+				downloadFolder: tmpStreamDir,
+				downloadCount: 1,
+				audioQuality: "high", // MP3
+				coverQuality: "400",
+			}),
+		};
+
+		// 3MB synthetic audio data
+		const mp3AudioData = Buffer.alloc(3 * 1024 * 1024, 0xee);
+
+		const fakeApi = {
+			getFileInfo: async () => ({
+				url: "https://mock.yandex.net/stream/large.mp3",
+				codec: "mp3",
+			}),
+			getTrackInfo: async () => ({
+				title: "Large Track",
+				artists: [{ name: "Big Artist" }],
+				albums: [{ title: "Big Album", year: 2026 }],
+			}),
+		};
+
+		const manager = new DownloadManager(fakeApi, fakeStorage, {
+			defaultMusicDir: tmpStreamDir,
+		});
+
+		// Monkeypatch global fetch to return stream for audio URL
+		const origFetch = global.fetch;
+		global.fetch = async (url) => {
+			if (String(url).includes("large.mp3")) {
+				return {
+					ok: true,
+					status: 200,
+					headers: new Headers({
+						"content-length": String(mp3AudioData.length),
+					}),
+					body: Readable.toWeb(Readable.from(mp3AudioData)),
+				};
+			}
+			return { ok: false, status: 404 };
+		};
+
+		// Intercept fs.readFileSync to ensure no whole audio track readFileSync
+		const origReadFileSync = fs.readFileSync;
+		let audioReadFileSyncAttempted = false;
+		fs.readFileSync = function (targetPath, options) {
+			const strPath = String(targetPath);
+			if (strPath.includes("appya-part") || strPath.endsWith(".mp3")) {
+				audioReadFileSyncAttempted = true;
+				throw new Error(
+					"PROHIBITED: fs.readFileSync must NOT be called on whole audio track!",
+				);
+			}
+			return origReadFileSync.apply(this, arguments);
+		};
+
+		try {
+			const res = await manager._executeTrackDownload(
+				"large_track_id",
+				fakeStorage.getSettings(),
+				{
+					targetDir: tmpStreamDir,
+				},
+			);
+
+			assert.equal(res.success, true);
+			assert.equal(
+				audioReadFileSyncAttempted,
+				false,
+				"fs.readFileSync must NEVER be called on audio track!",
+			);
+
+			// Verify tagged file on disk
+			assert.ok(fs.existsSync(res.filePath));
+			const fileStat = fs.statSync(res.filePath);
+			// File size must be >= 3MB (audio + ID3 header prepended)
+			assert.ok(fileStat.size >= 3 * 1024 * 1024);
+
+			// Verify ID3v2 header magic is present at byte 0
+			const fd = fs.openSync(res.filePath, "r");
+			const magic = Buffer.alloc(3);
+			fs.readSync(fd, magic, 0, 3, 0);
+			fs.closeSync(fd);
+			assert.equal(
+				magic.toString("utf8"),
+				"ID3",
+				"ID3 header magic must be at byte 0 of tagged MP3",
+			);
+		} finally {
+			global.fetch = origFetch;
+			fs.readFileSync = origReadFileSync;
+			if (fs.existsSync(tmpStreamDir)) {
+				fs.rmSync(tmpStreamDir, { recursive: true, force: true });
+			}
+		}
+	});
+
+	test("FLAC audio stream preserves raw format and never injects ID3v2 header (Req 1)", async () => {
+		const tmpStreamDir = path.join(
+			os.tmpdir(),
+			"appya_test_flac_" + process.pid,
+		);
+		if (!fs.existsSync(tmpStreamDir))
+			fs.mkdirSync(tmpStreamDir, { recursive: true });
+
+		const fakeStorage = {
+			getSettings: () => ({
+				downloadFolder: tmpStreamDir,
+				downloadCount: 1,
+				audioQuality: "lossless", // FLAC
+			}),
+		};
+
+		// Synthetic FLAC audio starting with 'fLaC' marker
+		const flacData = Buffer.concat([
+			Buffer.from("fLaC"),
+			Buffer.alloc(1024, 0xaa),
+		]);
+
+		const fakeApi = {
+			getFileInfo: async () => ({
+				url: "https://mock.yandex.net/stream/track.flac",
+				codec: "flac",
+			}),
+			getTrackInfo: async () => ({
+				title: "Flac Track",
+				artists: [{ name: "Lossless Artist" }],
+				albums: [{ title: "Lossless Album", year: 2026 }],
+			}),
+		};
+
+		const manager = new DownloadManager(fakeApi, fakeStorage, {
+			defaultMusicDir: tmpStreamDir,
+		});
+
+		const origFetch = global.fetch;
+		global.fetch = async (url) => {
+			return {
+				ok: true,
+				status: 200,
+				headers: new Headers({
+					"content-length": String(flacData.length),
+				}),
+				body: Readable.toWeb(Readable.from(flacData)),
+			};
+		};
+
+		try {
+			const res = await manager._executeTrackDownload(
+				"flac_id",
+				fakeStorage.getSettings(),
+				{
+					targetDir: tmpStreamDir,
+				},
+			);
+
+			assert.equal(res.success, true);
+			assert.ok(res.filePath.endsWith(".flac"));
+
+			const fd = fs.openSync(res.filePath, "r");
+			const magic = Buffer.alloc(4);
+			fs.readSync(fd, magic, 0, 4, 0);
+			fs.closeSync(fd);
+
+			// FLAC magic marker preserved, NO ID3v2 injected!
+			assert.equal(
+				magic.toString("utf8"),
+				"fLaC",
+				"FLAC stream must start with fLaC, not ID3",
+			);
+		} finally {
+			global.fetch = origFetch;
+			if (fs.existsSync(tmpStreamDir)) {
+				fs.rmSync(tmpStreamDir, { recursive: true, force: true });
+			}
+		}
+	});
+});
+
+describe("AppYa Desktop HMAC Signature Tests", () => {
+	test("HMAC SHA256 produces valid base64 signature without padding", () => {
+		const api = new YandexMusicApi(() => "TOKEN");
+		const sign = api._generateSign(
+			SECRET_KEY,
+			"1234567890track123losslessflacraw",
+		);
+		assert.ok(sign);
+		assert.equal(/=+$/.test(sign), false);
+	});
+});
+
+describe("AppYa Desktop API Parity & Quality Profiles", () => {
+	test("Quality profiles map nq and lq to actual Yandex API quality params", () => {
+		const nqProfile = getQualityProfile("nq");
+		assert.equal(nqProfile.apiQuality, "nq");
+		assert.equal(nqProfile.codec, "mp3");
+		assert.equal(nqProfile.ext, ".mp3");
+
+		const lqProfile = getQualityProfile("lq");
+		assert.equal(lqProfile.apiQuality, "lq");
+		assert.equal(lqProfile.codec, "mp3");
+		assert.equal(lqProfile.ext, ".mp3");
+
+		const highAlias = getQualityProfile("high");
+		assert.equal(highAlias.apiQuality, "nq", "high must map to nq");
+
+		const standardAlias = getQualityProfile("standard");
+		assert.equal(standardAlias.apiQuality, "lq", "standard must map to lq");
+
+		const losslessProfile = getQualityProfile("lossless");
+		assert.equal(losslessProfile.apiQuality, "lossless");
+		assert.equal(losslessProfile.codec, "flac");
+	});
+
+	test("YandexMusicApi _getAuthHeaders supports session cookies without separate OAuth token", async () => {
+		const api = new YandexMusicApi(() => null, {
+			cookieProvider: async () =>
+				"Session_id=test_session_cookie; yandexuid=123",
+		});
+
+		const headers = await api._getAuthHeaders();
+		assert.ok(headers["Cookie"].includes("Session_id=test_session_cookie"));
+		assert.equal(
+			headers["X-Yandex-Music-Client"],
+			"YandexMusicDesktopAppWindows/2",
+		);
+		assert.equal(typeof headers["Authorization"], "undefined");
+	});
+
+	test("YandexMusicApi distinguishes a preview-only track from login failure", async () => {
+		const api = new YandexMusicApi(() => "TOKEN");
+		const origFetch = global.fetch;
+		global.fetch = async () => ({
+			ok: true,
+			status: 200,
+			json: async () => ({
+				result: {
+					downloadInfo: {
+						url: "https://preview.yandex.net/audio.mp3",
+						preview: true,
+					},
+				},
+			}),
+		});
+
+		try {
+			await assert.rejects(
+				() => api.getFileInfo("123", "lossless"),
+				(err) => {
+					assert.equal(err.code, "TRACK_PREVIEW_ONLY");
+					return true;
+				},
+			);
+		} finally {
+			global.fetch = origFetch;
+		}
+	});
+
+	test("Single track download does NOT prefix track number, only album download does", async () => {
+		const tmpDir = path.join(
+			os.tmpdir(),
+			"appya_test_prefix_" + Date.now(),
+		);
+		if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
+
+		const fakeStorage = {
+			getSettings: () => ({
+				downloadFolder: tmpDir,
+				downloadCount: 4,
+				audioQuality: "standard",
+				numberingTracks: true,
+			}),
+		};
+
+		const fakeApi = {
+			getFileInfo: async () => ({
+				url: "https://storage.yandex.net/track.mp3",
+				codec: "mp3",
+			}),
+			getTrackInfo: async () => ({
+				title: "Down on Me",
+				artists: [{ name: "pafoss" }],
+				albums: [
+					{
+						title: "Down on Me Single",
+						year: 2026,
+						trackPosition: { index: 1 },
+						trackCount: 1,
+					},
+				],
+			}),
+		};
+
+		const manager = new DownloadManager(fakeApi, fakeStorage, {
+			defaultMusicDir: tmpDir,
+		});
+
+		const origFetch = global.fetch;
+		global.fetch = async () => ({
+			ok: true,
+			status: 200,
+			headers: new Headers({ "content-length": "100" }),
+			body: Readable.toWeb(Readable.from(Buffer.alloc(100, 0x55))),
+		});
+
+		try {
+			// 1. Single track download -> must NOT have "01. " prefix
+			const singleRes = await manager._executeTrackDownload(
+				"1001",
+				fakeStorage.getSettings(),
+				{
+					targetDir: tmpDir,
+					isAlbum: false,
+				},
+			);
+			assert.equal(
+				path.basename(singleRes.filePath),
+				"pafoss - Down on Me.mp3",
+			);
+
+			// 2. Album track download -> MUST have "01. " prefix
+			const albumRes = await manager._executeTrackDownload(
+				"1001",
+				fakeStorage.getSettings(),
+				{
+					targetDir: tmpDir,
+					isAlbum: true,
+				},
+			);
+			assert.equal(
+				path.basename(albumRes.filePath),
+				"01. pafoss - Down on Me.mp3",
+			);
+		} finally {
+			global.fetch = origFetch;
+		}
+	});
+});

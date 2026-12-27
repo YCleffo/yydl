@@ -1,0 +1,316 @@
+{
+	"sources": [
+		{
+			"id": "yandex",
+			"name": "Яндекс Музыка",
+			"matches": [
+				"https://music.yandex.ru/*",
+				"https://music.yandex.com/*",
+				"https://music.yandex.kz/*",
+				"https://music.yandex.by/*",
+				"https://music.yandex.uz/*"
+			],
+			"permissions": [
+				"https://*.music.yandex.ru/*",
+				"https://*.music.yandex.net/*",
+				"https://*.storage.yandex.net/*",
+				"https://*.strm.yandex.net/*",
+				"https://avatars.yandex.net/*",
+				"https://api.music.yandex.ru/*"
+			],
+			"styles": [
+				"css/yandex.css"
+			],
+			"coreModules": [
+				"audio-tagging"
+			],
+			"contentScripts": [
+				"js/sites/yandex/media.js",
+				"js/sites/yandex/keyboard.js",
+				"js/sites/yandex/content.js"
+			],
+			"pageScripts": [
+				"js/core/icons.js",
+				"js/core/sources.js",
+				"js/generated/source-catalog.js",
+				"js/core/url-policy.js",
+				"js/core/media.js",
+				"js/core/runtime.js",
+				"js/core/ui.js",
+				"js/core/job-state.js",
+				"js/sites/yandex/media.js",
+				"js/sites/yandex/download-common.js",
+				"js/sites/yandex/session-request.js",
+				"js/sites/yandex/equalizer.js",
+				"js/sites/yandex/player-ui.js",
+				"js/sites/yandex/main.js"
+			],
+			"backgroundScripts": [
+				"js/sites/yandex/download-common.js",
+				"js/sites/yandex/media.js",
+				"js/sites/yandex/background.js"
+			],
+			"popupScripts": [
+				"js/sites/yandex/media.js"
+			],
+			"runAt": "document_start",
+			"capabilities": {
+				"audio": true,
+				"collections": true,
+				"image": true,
+				"qualitySelection": true,
+				"liveContext": true,
+				"deferredMedia": true
+			},
+			"popup": {
+				"contextRefresh": "live",
+				"emptyMessage": "Включите трек в Яндекс Музыке.",
+				"optionsPage": true
+			}
+		},
+		{
+			"id": "youtube",
+			"name": "YouTube",
+			"matches": [
+				"https://youtube.com/*",
+				"https://www.youtube.com/*",
+				"https://m.youtube.com/*"
+			],
+			"permissions": [
+				"https://*.googlevideo.com/*",
+				"https://i.ytimg.com/*",
+				"https://*.ytimg.com/*"
+			],
+			"styles": [
+				"css/youtube.css"
+			],
+			"coreModules": [
+				"muxing",
+				"audio-tagging",
+				"mp3-encoding"
+			],
+			"contentScripts": [
+				"js/sites/youtube/progressive.js",
+				"js/sites/youtube/media.js",
+				"js/sites/youtube/main.js",
+				"js/sites/youtube/content.js"
+			],
+			"pageScripts": [
+				"js/sites/youtube/capture.js"
+			],
+			"backgroundScripts": [
+				"js/sites/youtube/media.js",
+				"js/sites/youtube/main.js",
+				"js/sites/youtube/background.js"
+			],
+			"popupScripts": [
+				"js/sites/youtube/media.js"
+			],
+			"runAt": "document_idle",
+			"pageRunAt": "document_start",
+			"capabilities": {
+				"audio": true,
+				"video": true,
+				"image": true,
+				"mux": true,
+				"qualitySelection": true
+			},
+			"popup": {
+				"contextRefresh": "resolving",
+				"emptyMessage": "На этой странице видео пока не обнаружено.",
+				"detectedMessage": "Видео обнаружено, доступные форматы пока не найдены.",
+				"quality": {
+					"title": "Качество видео",
+					"action": "appya.set-youtube-quality",
+					"item": "first-video",
+					"includeAdaptive": true,
+					"allowSelectedUnavailable": true,
+					"resolvingMessage": "Определяем доступные форматы…",
+					"emptyMessage": "Форматы для этого видео недоступны"
+				},
+				"preference": {
+					"title": "Качество YouTube по умолчанию",
+					"key": "appya_youtube_quality",
+					"action": "appya.set-youtube-default-quality",
+					"options": [
+						[
+							"best",
+							"Лучшее поддерживаемое"
+						],
+						[
+							"2160",
+							"До 2160p (4K)"
+						],
+						[
+							"1440",
+							"До 1440p (2K)"
+						],
+						[
+							"1080",
+							"До 1080p"
+						],
+						[
+							"720",
+							"До 720p"
+						],
+						[
+							"480",
+							"До 480p"
+						],
+						[
+							"360",
+							"До 360p"
+						],
+						[
+							"240",
+							"До 240p"
+						],
+						[
+							"144",
+							"До 144p"
+						]
+					]
+				}
+			}
+		},
+		{
+			"id": "instagram",
+			"name": "Instagram",
+			"matches": [
+				"https://instagram.com/*",
+				"https://www.instagram.com/*"
+			],
+			"permissions": [
+				"https://*.cdninstagram.com/*",
+				"https://*.fbcdn.net/*"
+			],
+			"styles": [
+				"css/instagram.css"
+			],
+			"coreModules": [
+				"muxing",
+				"page-bridge"
+			],
+			"contentScripts": [
+				"js/sites/instagram/media.js",
+				"js/sites/instagram/content.js"
+			],
+			"pageScripts": [
+				"js/sites/instagram/main.js"
+			],
+			"backgroundScripts": [
+				"js/sites/instagram/media.js",
+				"js/sites/instagram/background.js"
+			],
+			"popupScripts": [
+				"js/sites/instagram/media.js"
+			],
+			"runAt": "document_idle",
+			"pageRunAt": "document_start",
+			"capabilities": {
+				"audio": true,
+				"video": true,
+				"image": true,
+				"collections": true,
+				"mux": true,
+				"qualitySelection": true
+			},
+			"popup": {
+				"contextRefresh": "resolving",
+				"emptyMessage": "На этой странице Instagram медиа пока не обнаружено.",
+				"quality": {
+					"title": "Качество Instagram",
+					"action": "appya.set-instagram-quality",
+					"item": "active-video",
+					"resolvingMessage": "Определяем качества Instagram…"
+				},
+				"preference": {
+					"title": "Качество Instagram по умолчанию",
+					"key": "appya_instagram_quality",
+					"action": "appya.set-instagram-default-quality",
+					"options": [
+						[
+							"best",
+							"Лучшее доступное"
+						],
+						[
+							"1080",
+							"До 1080p"
+						],
+						[
+							"720",
+							"До 720p"
+						],
+						[
+							"540",
+							"До 540p"
+						],
+						[
+							"360",
+							"До 360p"
+						]
+					]
+				},
+				"surfaceLabels": {
+					"audio": "Аудиодорожка Instagram",
+					"story": "Текущая история",
+					"reel": "Reel",
+					"reels_feed": "Reel",
+					"single": "Публикация",
+					"multiple": "Элементов в публикации: {count}"
+				}
+			}
+		},
+		{
+			"id": "soundcloud",
+			"name": "SoundCloud",
+			"matches": [
+				"https://soundcloud.com/*",
+				"https://www.soundcloud.com/*",
+				"https://m.soundcloud.com/*"
+			],
+			"permissions": [
+				"https://*.soundcloud.com/*",
+				"https://*.sndcdn.com/*",
+				"https://*.akamaized.net/*",
+				"https://*.soundcloud.cloud/*"
+			],
+			"styles": [
+				"css/soundcloud.css"
+			],
+			"coreModules": [
+				"audio-tagging",
+				"mp3-encoding"
+			],
+			"contentScripts": [
+				"js/sites/soundcloud/media.js",
+				"js/sites/soundcloud/audio.js",
+				"js/sites/soundcloud/main.js",
+				"js/sites/soundcloud/content.js"
+			],
+			"pageScripts": [
+				"js/sites/soundcloud/capture.js"
+			],
+			"backgroundScripts": [
+				"js/sites/soundcloud/media.js",
+				"js/sites/soundcloud/main.js",
+				"js/sites/soundcloud/background.js"
+			],
+			"popupScripts": [
+				"js/sites/soundcloud/media.js"
+			],
+			"runAt": "document_idle",
+			"pageRunAt": "document_start",
+			"capabilities": {
+				"audio": true,
+				"collections": true,
+				"image": true,
+				"deferredMedia": true
+			},
+			"popup": {
+				"contextRefresh": "live",
+				"emptyMessage": "Включите трек в SoundCloud или откройте страницу трека."
+			}
+		}
+	]
+}

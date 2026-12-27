@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.yandex.net https://avatars.mds.yandex.net https://*.storage.yandex.net https://*.music.yandex.net">
+	<meta name="referrer" content="no-referrer">
+	<title>AppYa Wallpaper</title>
+	<style>
+		* { box-sizing: border-box; }
+		body {
+			margin: 0;
+			overflow: hidden;
+			background: #101113;
+			color: #fff;
+			font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
+			user-select: none;
+		}
+		#backdrop, #backdrop img, #backdrop::after {
+			position: fixed;
+			inset: 0;
+			width: 100%;
+			height: 100%;
+		}
+		#backdrop {
+			background: radial-gradient(ellipse at 36% 35%, #344052, #14151b 80%);
+		}
+		#backdrop img {
+			object-fit: cover;
+			filter: blur(5vmin) saturate(1.15);
+			transform: scale(1.22);
+			opacity: 0;
+			transition: opacity 1.2s ease;
+		}
+		#backdrop::after {
+			content: "";
+			background: linear-gradient(105deg, #0b0c11a8, #0b0c1175 40%, #0b0c11c2),
+				linear-gradient(0deg, #10101388, transparent 60%);
+		}
+		#backdrop img.visible, #cover img.visible { opacity: 1; }
+		main {
+			position: relative;
+			display: grid;
+			align-items: center;
+			grid-template-columns: min(33vw, 54vh) minmax(0, 1fr);
+			gap: 5.3vw;
+			margin: 0 auto;
+			width: min(78vw, 148vh);
+			height: 96vh;
+			transition: width .6s ease;
+		}
+		main.simple {
+			width: min(70vw, 123vh);
+			grid-template-columns: min(36vw, 61vh) minmax(0, 1fr);
+		}
+		#cover {
+			position: relative;
+			overflow: hidden;
+			aspect-ratio: 1;
+			border-radius: 2.2vmin;
+			background: linear-gradient(140deg, #ffffff33, #ffffff08);
+			box-shadow: 0 3vmin 7vmin -1vmin #08090ebb;
+		}
+		#cover::after {
+			content: "";
+			position: absolute;
+			inset: 0;
+			border: 1px solid #ffffff24;
+			border-radius: inherit;
+		}
+		#cover img {
+			position: absolute;
+			width: 100%;
+			height: 100%;
+			object-fit: cover;
+			opacity: 0;
+			transition: opacity .65s ease;
+		}
+		#cover:empty { display: none; }
+		main:has(#cover:empty) { grid-template-columns: 1fr; width: min(60vw, 110vh); }
+		h1 {
+			margin: 0 0 2.8vmin;
+			font-size: min(3.4vw, 5.8vh);
+			font-weight: 680;
+			letter-spacing: -.035em;
+			line-height: 1.08;
+			overflow-wrap: anywhere;
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 3;
+			overflow: hidden;
+		}
+		.simple h1 { font-size: min(4vw, 7vh); }
+		#artist {
+			display: flex;
+			gap: 1.6vmin;
+			align-items: center;
+			font-size: 2.5vmin;
+			font-weight: 550;
+		}
+		#photo { width: 5.9vmin; aspect-ratio: 1; border-radius: 50%; object-fit: cover; }
+		#name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+		#listeners { margin-top: .3vmin; color: #ffffffb5; font-size: 1.7vmin; font-weight: 400; }
+		#lyrics {
+			display: grid;
+			align-content: center;
+			margin: 4.6vmin 0 0;
+			font-size: min(1.8vw, 3.2vh);
+			line-height: 1.32;
+			letter-spacing: -.018em;
+			font-weight: 550;
+			overflow-wrap: anywhere;
+			gap: 1.2vmin;
+		}
+		#lyrics:empty { display: none; }
+		#lyrics p {
+			margin: 0;
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			overflow: hidden;
+			color: #ffffff87;
+		}
+		#lyrics .active { color: #fff; }
+		#lyrics.plain {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 6;
+			white-space: pre-line;
+			overflow: hidden;
+			font-size: 2.4vmin;
+			font-weight: 450;
+			color: #ffffffdd;
+		}
+		#progress { margin-top: 4.1vmin; }
+		#bar { border-radius: 4px; overflow: hidden; height: .42vmin; background: #ffffff38; }
+		#elapsed { height: 100%; background: #fff; transform-origin: left; }
+		#times {
+			display: flex;
+			justify-content: space-between;
+			margin-top: .9vmin;
+			color: #ffffffc5;
+			font-size: 1.65vmin;
+			font-variant-numeric: tabular-nums;
+		}
+		[hidden] { display: none !important; }
+		@media (max-aspect-ratio: 1/1) {
+			main, main.simple { grid-template-columns: 1fr; width: 76vw; align-content: center; gap: 4vh; }
+			#cover { width: min(55vw, 30vh); justify-self: center; }
+			h1, .simple h1 { font-size: 5vw; }
+			#lyrics { font-size: 3.5vw; }
+		}
+	</style>
+</head>
+<body>
+	<div id="backdrop"></div>
+	<main class="simple">
+		<div id="cover"></div>
+		<section>
+			<h1></h1>
+			<div id="artist">
+				<img id="photo" alt="" hidden>
+				<div><div id="name"></div><div id="listeners"></div></div>
+			</div>
+			<div id="lyrics"></div>
+			<div id="progress">
+				<div id="bar"><div id="elapsed"></div></div>
+				<div id="times"><span id="time"></span><span id="duration"></span></div>
+			</div>
+		</section>
+	</main>
+</body>
+</html>
