@@ -187,6 +187,12 @@ test("desktop equalizer inserts the DSP chain into WebAudio playback", () => {
 	assert.equal(source.connect(context.destination), context.destination);
 	const input = source.connections[0];
 	assert.notEqual(input, context.destination);
+	const output = eq.getPlaybackOutput();
+	assert.equal(output.context, context);
+	assert.equal(output.connections[0].connections[0], context.destination);
+	context.state = "closed";
+	assert.equal(eq.getPlaybackOutput(), null);
+	context.state = "running";
 	const preamp = input.connections[1];
 	const firstBand = preamp.connections[0];
 	assert.equal(firstBand.type, "peaking");
@@ -196,6 +202,22 @@ test("desktop equalizer inserts the DSP chain into WebAudio playback", () => {
 	assert.equal(firstBand.gain.value, 0);
 });
 
+
+test("the wallpaper follows the playing element instead of the last preloaded one", () => {
+	const { eq, AudioContext } = loadEqualizer();
+	const first = { paused: false };
+	const second = { paused: true };
+	const contexts = [first, second].map((audio) => {
+		const context = new AudioContext();
+		context.createMediaElementSource(audio).connect(context.destination);
+		return context;
+	});
+	assert.equal(eq.getPlaybackOutput().context, contexts[0]);
+	assert.equal(eq.getPlaybackOutput(second).context, contexts[1]);
+	first.paused = true;
+	second.paused = false;
+	assert.equal(eq.getPlaybackOutput().context, contexts[1]);
+});
 
 test("boosting bass and manual preamp never triggers static volume cancellation", () => {
 	const { eq, AudioContext } = loadEqualizer();

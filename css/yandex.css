@@ -1533,7 +1533,7 @@ button[style*="translate(0,-50%)"]:hover,
 	align-items: center;
 	box-sizing: border-box;
 	max-inline-size: 100%;
-	gap: var(--ym-spacer-size-m, 12px);
+	transition: padding-inline-end var(--navbar-collapse-duration, 0.15s) ease-in-out;
 	border: 0;
 	border-radius: var(--ym-radius-size-xxl, 20px);
 	padding: var(--ym-spacer-size-m, 12px);
@@ -1567,6 +1567,13 @@ button[style*="translate(0,-50%)"]:hover,
 
 .appya-sidebar-label {
 	min-inline-size: 0;
+	max-inline-size: 31.25rem;
+	margin-inline-start: var(--ym-spacer-size-m, 12px);
+	opacity: 1;
+	transition:
+		opacity var(--navbar-collapse-duration, 0.15s) ease-in-out,
+		max-inline-size var(--navbar-collapse-duration, 0.15s) ease-in-out,
+		margin-inline-start var(--navbar-collapse-duration, 0.15s) ease-in-out;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1580,7 +1587,16 @@ button[style*="translate(0,-50%)"]:hover,
 }
 
 [class*="Navbar_root_collapsed__"] .appya-sidebar-label {
-	display: none;
+	max-inline-size: 0;
+	margin-inline-start: 0;
+	opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.appya-sidebar-button,
+	.appya-sidebar-label {
+		transition: none;
+	}
 }
 
 .appya-sidebar-tooltip {

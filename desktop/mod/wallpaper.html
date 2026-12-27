@@ -1,172 +1,478 @@
 <!doctype html>
 <html lang="ru">
+
 <head>
-	<meta charset="utf-8">
-	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.yandex.net https://avatars.mds.yandex.net https://*.storage.yandex.net https://*.music.yandex.net">
-	<meta name="referrer" content="no-referrer">
-	<title>AppYa Wallpaper</title>
-	<style>
-		* { box-sizing: border-box; }
-		body {
-			margin: 0;
-			overflow: hidden;
-			background: #101113;
-			color: #fff;
-			font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
-			user-select: none;
-		}
-		#backdrop, #backdrop img, #backdrop::after {
-			position: fixed;
-			inset: 0;
-			width: 100%;
-			height: 100%;
-		}
-		#backdrop {
-			background: radial-gradient(ellipse at 36% 35%, #344052, #14151b 80%);
-		}
-		#backdrop img {
-			object-fit: cover;
-			filter: blur(5vmin) saturate(1.15);
-			transform: scale(1.22);
-			opacity: 0;
-			transition: opacity 1.2s ease;
-		}
-		#backdrop::after {
-			content: "";
-			background: linear-gradient(105deg, #0b0c11a8, #0b0c1175 40%, #0b0c11c2),
-				linear-gradient(0deg, #10101388, transparent 60%);
-		}
-		#backdrop img.visible, #cover img.visible { opacity: 1; }
-		main {
-			position: relative;
-			display: grid;
-			align-items: center;
-			grid-template-columns: min(33vw, 54vh) minmax(0, 1fr);
-			gap: 5.3vw;
-			margin: 0 auto;
-			width: min(78vw, 148vh);
-			height: 96vh;
-			transition: width .6s ease;
-		}
-		main.simple {
-			width: min(70vw, 123vh);
-			grid-template-columns: min(36vw, 61vh) minmax(0, 1fr);
-		}
-		#cover {
-			position: relative;
-			overflow: hidden;
-			aspect-ratio: 1;
-			border-radius: 2.2vmin;
-			background: linear-gradient(140deg, #ffffff33, #ffffff08);
-			box-shadow: 0 3vmin 7vmin -1vmin #08090ebb;
-		}
-		#cover::after {
-			content: "";
-			position: absolute;
-			inset: 0;
-			border: 1px solid #ffffff24;
-			border-radius: inherit;
-		}
-		#cover img {
-			position: absolute;
-			width: 100%;
-			height: 100%;
-			object-fit: cover;
-			opacity: 0;
-			transition: opacity .65s ease;
-		}
-		#cover:empty { display: none; }
-		main:has(#cover:empty) { grid-template-columns: 1fr; width: min(60vw, 110vh); }
-		h1 {
-			margin: 0 0 2.8vmin;
-			font-size: min(3.4vw, 5.8vh);
-			font-weight: 680;
-			letter-spacing: -.035em;
-			line-height: 1.08;
-			overflow-wrap: anywhere;
-			display: -webkit-box;
-			-webkit-box-orient: vertical;
-			-webkit-line-clamp: 3;
-			overflow: hidden;
-		}
-		.simple h1 { font-size: min(4vw, 7vh); }
-		#artist {
-			display: flex;
-			gap: 1.6vmin;
-			align-items: center;
-			font-size: 2.5vmin;
-			font-weight: 550;
-		}
-		#photo { width: 5.9vmin; aspect-ratio: 1; border-radius: 50%; object-fit: cover; }
-		#name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-		#listeners { margin-top: .3vmin; color: #ffffffb5; font-size: 1.7vmin; font-weight: 400; }
-		#lyrics {
-			display: grid;
-			align-content: center;
-			margin: 4.6vmin 0 0;
-			font-size: min(1.8vw, 3.2vh);
-			line-height: 1.32;
-			letter-spacing: -.018em;
-			font-weight: 550;
-			overflow-wrap: anywhere;
-			gap: 1.2vmin;
-		}
-		#lyrics:empty { display: none; }
-		#lyrics p {
-			margin: 0;
-			display: -webkit-box;
-			-webkit-box-orient: vertical;
-			-webkit-line-clamp: 2;
-			overflow: hidden;
-			color: #ffffff87;
-		}
-		#lyrics .active { color: #fff; }
-		#lyrics.plain {
-			display: -webkit-box;
-			-webkit-box-orient: vertical;
-			-webkit-line-clamp: 6;
-			white-space: pre-line;
-			overflow: hidden;
-			font-size: 2.4vmin;
-			font-weight: 450;
-			color: #ffffffdd;
-		}
-		#progress { margin-top: 4.1vmin; }
-		#bar { border-radius: 4px; overflow: hidden; height: .42vmin; background: #ffffff38; }
-		#elapsed { height: 100%; background: #fff; transform-origin: left; }
-		#times {
-			display: flex;
-			justify-content: space-between;
-			margin-top: .9vmin;
-			color: #ffffffc5;
-			font-size: 1.65vmin;
-			font-variant-numeric: tabular-nums;
-		}
-		[hidden] { display: none !important; }
-		@media (max-aspect-ratio: 1/1) {
-			main, main.simple { grid-template-columns: 1fr; width: 76vw; align-content: center; gap: 4vh; }
-			#cover { width: min(55vw, 30vh); justify-self: center; }
-			h1, .simple h1 { font-size: 5vw; }
-			#lyrics { font-size: 3.5vw; }
-		}
-	</style>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; img-src https://avatars.yandex.net https://avatars.mds.yandex.net https://*.storage.yandex.net https://*.music.yandex.net">
+    <meta name="referrer" content="no-referrer">
+    <title>AppYa Wallpaper</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #101113;
+            color: #fff;
+            font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
+            user-select: none;
+        }
+
+        #backdrop,
+        #backdrop::after {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        #backdrop {
+            overflow: hidden;
+            background: radial-gradient(ellipse at 30% 20%, #33343b, #101114);
+        }
+
+        #backdrop img {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            filter: blur(7vmin) saturate(1.3);
+            transform: scale(1.22);
+            opacity: 0;
+            transition: opacity 1.2s ease;
+        }
+
+        #colors {
+            position: absolute;
+            inset: -14%;
+            animation: drift 120s ease-in-out infinite paused;
+            will-change: transform;
+        }
+
+        .playing #colors {
+            animation-play-state: running;
+        }
+
+        @keyframes drift {
+            0%, 100% { transform: translate3d(-8%, -4%, 0) scale(1.02); }
+            25% { transform: translate3d(4%, -9%, 0) scale(1.09); }
+            50% { transform: translate3d(9%, 5%, 0) scale(1.03); }
+            75% { transform: translate3d(-4%, 9%, 0) scale(1.08); }
+        }
+
+        #backdrop::after {
+            content: "";
+            z-index: 1;
+            background: radial-gradient(ellipse at 50% 43%, #09090bb0, #09090b87 88%);
+        }
+
+        #backdrop img.visible,
+        #cover img.visible {
+            opacity: 1;
+        }
+
+        main {
+            position: relative;
+            display: grid;
+            align-items: center;
+            grid-template-columns: min(33vw, 54vh) minmax(0, 1fr);
+            gap: 5.3vw;
+            margin: 0 auto;
+            width: min(78vw, 148vh);
+            height: 96vh;
+            transition: width .6s ease;
+        }
+
+        main.simple {
+            width: min(70vw, 123vh);
+            grid-template-columns: min(36vw, 61vh) minmax(0, 1fr);
+        }
+
+        #art {
+            position: relative;
+        }
+
+        #art:has(#cover:empty) {
+            display: none;
+        }
+
+        #halo {
+            position: absolute;
+            inset: 0;
+            border-radius: 2.2vmin;
+            box-shadow: 0 0 7vmin 1.2vmin #fff4;
+            opacity: 0;
+            will-change: opacity;
+        }
+
+        #wave {
+            position: absolute;
+            width: 152%;
+            height: 152%;
+            left: -26%;
+            top: -26%;
+            pointer-events: none;
+            mask-image: radial-gradient(circle closest-side, #000 82%, transparent);
+        }
+
+        #cover {
+            position: relative;
+            overflow: hidden;
+            aspect-ratio: 1;
+            border-radius: 2.2vmin;
+            background: linear-gradient(140deg, #ffffff33, #ffffff08);
+            box-shadow: 0 3vmin 7vmin -1vmin #08090ebb;
+        }
+
+        #cover::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            border: 1px solid #ffffff24;
+            border-radius: inherit;
+        }
+
+        #cover img {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            opacity: 0;
+            transition: opacity .65s ease;
+        }
+
+        main:has(#cover:empty) {
+            grid-template-columns: 1fr;
+            width: min(60vw, 110vh);
+        }
+
+        h1 {
+            margin: 0 0 2.8vmin;
+            font-size: min(3.4vw, 5.8vh);
+            font-weight: 680;
+            letter-spacing: -.035em;
+            line-height: 1.08;
+            overflow-wrap: anywhere;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            line-clamp: 3;
+            -webkit-line-clamp: 3;
+            overflow: hidden;
+        }
+
+        .simple h1 {
+            font-size: min(4vw, 7vh);
+        }
+
+        #artist {
+            display: flex;
+            gap: 1.6vmin;
+            align-items: center;
+            font-size: 2.5vmin;
+            font-weight: 550;
+        }
+
+        #photo {
+            width: 5.9vmin;
+            aspect-ratio: 1;
+            border-radius: 50%;
+            object-fit: cover;
+        }
+
+        #name {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            line-clamp: 2;
+            -webkit-line-clamp: 2;
+            overflow: hidden;
+        }
+
+        #listeners {
+            margin-top: .3vmin;
+            color: #ffffffb5;
+            font-size: 1.7vmin;
+            font-weight: 400;
+        }
+
+        #lyrics {
+            display: grid;
+            align-content: center;
+            margin: 4.6vmin 0 0;
+            font-size: min(1.8vw, 3.2vh);
+            line-height: 1.32;
+            letter-spacing: -.018em;
+            font-weight: 550;
+            overflow-wrap: anywhere;
+            gap: 1.2vmin;
+        }
+
+        #lyrics:empty {
+            display: none;
+        }
+
+        #lyrics:not(.plain):not(:empty) {
+            height: calc(5.28em + 2.4vmin);
+            grid-auto-rows: max-content;
+        }
+
+        #lyrics.compact p:not(.active) {
+            -webkit-line-clamp: 1;
+        }
+
+        #lyrics p {
+            margin: 0;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            line-clamp: 2;
+            -webkit-line-clamp: 2;
+            overflow: hidden;
+            opacity: .53;
+            transition: opacity .34s ease;
+        }
+
+        #lyrics .active {
+            opacity: 1;
+        }
+
+        #lyrics.plain {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            line-clamp: 6;
+            -webkit-line-clamp: 6;
+            white-space: pre-line;
+            overflow: hidden;
+            font-size: 2.4vmin;
+            font-weight: 450;
+            color: #ffffffdd;
+        }
+
+        #progress {
+            margin-top: 4.1vmin;
+        }
+
+        #bar {
+            border-radius: 4px;
+            overflow: hidden;
+            height: .42vmin;
+            background: #ffffff38;
+        }
+
+        #elapsed {
+            height: 100%;
+            background: #fff;
+            transform-origin: left;
+            transition: transform 120ms linear;
+        }
+
+        #times {
+            display: flex;
+            justify-content: space-between;
+            margin-top: .9vmin;
+            color: #ffffffc5;
+            font-size: 1.65vmin;
+            font-variant-numeric: tabular-nums;
+        }
+
+        #clock {
+            position: relative;
+            display: grid;
+            align-content: center;
+            justify-items: center;
+            height: 96vh;
+            font-variant-numeric: tabular-nums;
+        }
+
+        #clock-time {
+            font-size: min(19vw, 20vh);
+            font-weight: 560;
+            line-height: 1.04;
+            letter-spacing: -.055em;
+        }
+
+        #clock-date {
+            margin-top: 1.4vh;
+            font-size: min(4.7vw, 3.3vh);
+            font-weight: 450;
+            color: #ffffffd9;
+        }
+
+        #clock .digit {
+            position: relative;
+            display: inline-block;
+            clip-path: inset(0 -.09em);
+        }
+
+        #clock .digit > span {
+            display: block;
+        }
+
+        #clock .digit .outgoing {
+            position: absolute;
+            inset: 0;
+        }
+
+        #queue {
+            position: relative;
+            width: min(78vw, 60vh);
+            margin: 6.5vh 0 0;
+        }
+
+        #queue ol {
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+
+        #queue .outgoing {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+
+        #queue li {
+            display: grid;
+            grid-template-columns: 5.4vh minmax(0, 1fr) auto;
+            gap: 1.6vh;
+            align-items: center;
+            padding: .85vh 1.4vh;
+            opacity: .65;
+        }
+
+        #queue li[aria-current] {
+            opacity: 1;
+            background: #ffffff14;
+            border-radius: 1.5vh;
+        }
+
+        #queue .artwork {
+            width: 5.4vh;
+            height: 5.4vh;
+            border-radius: .8vh;
+            background: #ffffff14;
+            object-fit: cover;
+        }
+
+        #queue strong, #queue span {
+            display: block;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+        }
+
+        #queue strong {
+            font-size: min(4vw, 2.15vh);
+            font-weight: 580;
+        }
+
+        #queue span {
+            margin-top: .25vh;
+            font-size: min(3.4vw, 1.65vh);
+            color: #ffffffc2;
+        }
+
+        #meter {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            width: 1.8vh;
+            height: 1.85vh;
+        }
+
+        #meter i {
+            width: 22%;
+            height: 100%;
+            border-radius: 2px;
+            background: white;
+            transform-origin: bottom;
+            transform: scaleY(.18);
+            transition: transform 100ms ease-out;
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            #colors {
+                animation: none;
+            }
+
+            #meter i {
+                transform: scaleY(.5) !important;
+                transition: none;
+            }
+
+            #wave, #halo {
+                display: none;
+            }
+
+            #lyrics p, #elapsed, #cover img, #backdrop img, main {
+                transition: none;
+            }
+        }
+
+        @media (max-aspect-ratio: 1/1) {
+
+            main,
+            main.simple {
+                grid-template-columns: 1fr;
+                width: 76vw;
+                align-content: center;
+                gap: 4vh;
+            }
+
+            #art {
+                width: min(55vw, 30vh);
+                justify-self: center;
+            }
+
+            h1,
+            .simple h1 {
+                font-size: 5vw;
+            }
+
+            #lyrics {
+                font-size: 3.5vw;
+            }
+        }
+    </style>
 </head>
+
 <body>
-	<div id="backdrop"></div>
-	<main class="simple">
-		<div id="cover"></div>
-		<section>
-			<h1></h1>
-			<div id="artist">
-				<img id="photo" alt="" hidden>
-				<div><div id="name"></div><div id="listeners"></div></div>
-			</div>
-			<div id="lyrics"></div>
-			<div id="progress">
-				<div id="bar"><div id="elapsed"></div></div>
-				<div id="times"><span id="time"></span><span id="duration"></span></div>
-			</div>
-		</section>
-	</main>
+    <div id="backdrop"><div id="colors"></div></div>
+    <aside id="clock" hidden>
+        <time id="clock-time"></time>
+        <div id="clock-date"></div>
+        <div id="queue"></div>
+    </aside>
+    <main class="simple">
+        <div id="art">
+            <div id="halo" aria-hidden="true"></div>
+            <canvas id="wave" width="640" height="640" aria-hidden="true"></canvas>
+            <div id="cover"></div>
+        </div>
+        <section>
+            <h1></h1>
+            <div id="artist">
+                <img id="photo" alt="" hidden>
+                <div>
+                    <div id="name"></div>
+                    <div id="listeners"></div>
+                </div>
+            </div>
+            <div id="lyrics"></div>
+            <div id="progress">
+                <div id="bar">
+                    <div id="elapsed"></div>
+                </div>
+                <div id="times"><span id="time"></span><span id="duration"></span></div>
+            </div>
+        </section>
+    </main>
 </body>
+
 </html>

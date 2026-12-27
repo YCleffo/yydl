@@ -7,6 +7,7 @@
 typedef struct {
     uint32_t width, height;
     uint32_t x, y, dirtyWidth, dirtyHeight;
+    int32_t monitorX, monitorY;
 } Frame;
 
 typedef struct {
@@ -47,6 +48,37 @@ static HWND DesktopLayer(HWND *above) {
     return FindWindowExW(NULL, host, L"WorkerW", NULL);
 }
 
+// Attach the hidden Electron window once. Chromium then presents directly to DWM.
+int AttachWallpaper(void) {
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    if (GetFileType(input) != FILE_TYPE_PIPE) return 1;
+    DWORD pid, count, owner;
+    HWND window;
+    if (!ReadFile(input, &pid, sizeof(pid), &count, NULL) || count != sizeof(pid) ||
+        !ReadFile(input, &window, sizeof(window), &count, NULL) || count != sizeof(window) ||
+        !GetWindowThreadProcessId(window, &owner) || owner != pid || IsWindowVisible(window)) return 1;
+    wchar_t title[64];
+    if (!GetWindowTextW(window, title, ARRAYSIZE(title)) || wcscmp(title, L"AppYa Wallpaper")) return 1;
+
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    HWND above;
+    HWND parent = DesktopLayer(&above);
+    if (!parent) return 2;
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) return 2;
+    RECT bounds = monitor.rcMonitor;
+    MapWindowPoints(NULL, parent, (POINT *)&bounds, 2);
+    LONG style = GetWindowLongW(window, GWL_STYLE);
+    LONG extra = GetWindowLongW(window, GWL_EXSTYLE);
+    SetWindowLongW(window, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD | WS_CLIPSIBLINGS);
+    SetWindowLongW(window, GWL_EXSTYLE, (extra & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE |
+        WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT);
+    if (!SetParent(window, parent) || GetParent(window) != parent) return 3;
+    if (!SetWindowPos(window, above, bounds.left, bounds.top,
+        bounds.right - bounds.left, bounds.bottom - bounds.top, SWP_NOACTIVATE | SWP_FRAMECHANGED)) return 4;
+    return 0;
+}
+
 static LRESULT CALLBACK WallpaperProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_NCHITTEST) return HTTRANSPARENT;
     if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
@@ -79,7 +111,7 @@ static bool CreateSurface(Wallpaper *wall, const Frame *frame) {
     HWND parent = DesktopLayer(&above);
     if (!parent) return false;
 
-    POINT origin = {0, 0};
+    POINT origin = {frame->monitorX, frame->monitorY};
     MONITORINFO monitor = { .cbSize = sizeof(monitor) };
     if (!GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &monitor)) return false;
     RECT bounds = monitor.rcMonitor;

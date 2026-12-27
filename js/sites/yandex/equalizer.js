@@ -655,7 +655,7 @@
 				mediaElement.__appYaSourceNode = source;
 				mediaElement.__appYaSourceContext = this;
 			}
-			getOrCreateChain(this);
+			getOrCreateChain(this).media = mediaElement;
 			return source;
 		};
 	}
@@ -763,6 +763,21 @@
 					}
 				}
 			}, 100);
+		},
+
+		// Sonata keeps two detached media elements for crossfading. Prefer the active one.
+		getPlaybackOutput(audio) {
+			if (audio) {
+				const chain = activeChains.get(audio.__appYaSourceContext);
+				return chain && chain.context.state !== "closed" ? chain.outputGainNode : null;
+			}
+			let fallback = null;
+			for (const chain of allChainsList) {
+				if (chain.context.state !== "running") continue;
+				if (chain.media && !chain.media.paused && !chain.media.ended) return chain.outputGainNode;
+				if (!chain.media) fallback = chain.outputGainNode;
+			}
+			return fallback;
 		},
 
 		applyAudioSettings() {

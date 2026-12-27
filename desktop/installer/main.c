@@ -924,10 +924,14 @@ static LRESULT CALLBACK InstallerWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPA
 }
 
 int RunWallpaper(void);
+int AttachWallpaper(void);
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) {
     if (wcscmp(pCmdLine, L"/wallpaper") == 0) {
         return RunWallpaper();
+    }
+    if (wcscmp(pCmdLine, L"/wallpaper-window") == 0) {
+        return AttachWallpaper();
     }
     InitCommonControls();
     InitThemeSupport();
