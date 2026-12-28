@@ -351,30 +351,27 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 // ============================================================================
 // SUITE 2: Optional Historical Official Client Regression Tests (5.122.0)
 // ============================================================================
-const backupDir = path.join(process.env.LOCALAPPDATA || ".", "AppYa", "backup");
-let origBackupSource = path.join(backupDir, "app.asar.original");
-if (!fs.existsSync(origBackupSource) && fs.existsSync(backupDir)) {
-	const candidate = fs
-		.readdirSync(backupDir)
-		.find(
-			(f) =>
-				f.startsWith("app.asar.") &&
-				f.includes("58ac03a5fb4979b4c256b642a432fd1864a206cad513339ae247c27e522917d6"),
-		);
-	if (candidate) {
-		origBackupSource = path.join(backupDir, candidate);
-	}
-}
+const historicalSha = "58ac03a5fb4979b4c256b642a432fd1864a206cad513339ae247c27e522917d6";
+function findHistoricalFixture() {
+	const cached = path.resolve(__dirname, "../../.cache/fixtures/5.122.0/app.asar");
+	// An explicitly supplied fixture must pass the test's SHA check, even on a
+	// machine with a valid AppYa backup.
+	if (fs.existsSync(cached)) return cached;
 
-const hasHistoricalFixture =
-	fs.existsSync(origBackupSource) &&
-	sha256File(origBackupSource) ===
-		"58ac03a5fb4979b4c256b642a432fd1864a206cad513339ae247c27e522917d6";
+	const backupDir = path.join(process.env.LOCALAPPDATA || ".", "AppYa", "backup");
+	if (!fs.existsSync(backupDir)) return;
+	return fs.readdirSync(backupDir)
+		.filter((name) => name === "app.asar.original" ||
+			(name.startsWith("app.asar.") && name.includes(historicalSha)))
+		.map((name) => path.join(backupDir, name))
+		.find((file) => sha256File(file) === historicalSha);
+}
+const origBackupSource = findHistoricalFixture();
 
 describe(
 	"AppYa Historical 5.122.0 Client Regression",
 	{
-		skip: !hasHistoricalFixture
+		skip: !origBackupSource
 			? "Historical 5.122.0 official client backup not present on this machine (Optional historical regression skipped)"
 			: false,
 	},
@@ -407,7 +404,7 @@ describe(
 
 		test("Historical 5.122.0: Clean install, full-tree validation & bit-for-bit restore", () => {
 			const initialSha = sha256File(fixtureAsar);
-			assert.equal(initialSha, "58ac03a5fb4979b4c256b642a432fd1864a206cad513339ae247c27e522917d6");
+			assert.equal(initialSha, historicalSha, "Expected the original 5.122.0 app.asar");
 
 			// Install
 			execFileSync(

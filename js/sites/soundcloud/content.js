@@ -37,7 +37,7 @@
 			return;
 		}
 		batches.delete(batch.batchId);
-		const title = core.jobState.describeBatchResult(batch) + (skipped ? `, пропущено: ${skipped}` : "");
+		const title = core.jobState.describeBatchResult({ ...batch, skipped });
 		core.showToast?.(title);
 		if (button) {
 			const state = batch.cancelled ? "cancelled" : batch.failed || skipped ? "error" : "success";

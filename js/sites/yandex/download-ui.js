@@ -156,11 +156,12 @@
 				return;
 			}
 			collections.delete(id);
-			const state = cancelled ? "cancelled" : failed ? "error" : "success";
-			const title = [core.jobState.describeBatchResult({ completed, failed, cancelled }), batch.warning]
+			const { skipped, duplicates } = current;
+			const state = cancelled ? "cancelled" : failed || skipped ? "error" : "success";
+			const title = [core.jobState.describeBatchResult({ completed, failed, cancelled, skipped, duplicates }), batch.warning]
 				.filter(Boolean).join(" · ");
 			paint(state, { title });
-			showNotice(title, failed > 0 || Boolean(batch.warning));
+			showNotice(title, Boolean(failed || skipped || batch.warning));
 		}
 
 		async function requestCollection(info, button) {
@@ -179,7 +180,10 @@
 					: "Коллекция добавлена в очередь.";
 				showNotice(notice, false);
 				if (response.jobId) {
-					const current = collections.get(response.jobId) || { buttons: new Map(), accepted, finished: -1 };
+					const current = collections.get(response.jobId) || {
+						buttons: new Map(), accepted, finished: -1,
+						skipped: response.failed || 0, duplicates: response.duplicates || 0,
+					};
 					current.buttons.set(button, page);
 					collections.set(response.jobId, current);
 					acceptCollection(response.jobId, earlyBatches.get(response.jobId) || current.last);

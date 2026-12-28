@@ -3,8 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { mp3Frame, id3, id3v4, flacHeader, flacFrame, invalidAudio } = require("./fixtures/audio");
 
-function setup({ stalledCover = false, reserveSuccess = true, audioBytes = new Uint8Array([0xff, 0xfb, 0x90, 0x64]) } = {}) {
+function setup({ stalledCover = false, reserveSuccess = true, audioBytes = mp3Frame, realTags = false } = {}) {
 	const clicks = [];
 	const updates = [];
 	const tags = [];
@@ -13,6 +14,7 @@ function setup({ stalledCover = false, reserveSuccess = true, audioBytes = new U
 	let coverAborted = false;
 	const context = vm.createContext({
 		Blob,
+		TextEncoder,
 		AbortController,
 		Date,
 		Math,
@@ -74,9 +76,13 @@ function setup({ stalledCover = false, reserveSuccess = true, audioBytes = new U
 		},
 	});
 	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/core/audio-format.js"), "utf8"), context);
+	if (realTags) {
+		for (const file of ["vendor/browser-id3-writer.6.0.0.js", "core/audio-tagger.js"])
+			vm.runInContext(fs.readFileSync(path.join(__dirname, "../js", file), "utf8"), context);
+	}
 	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/core/download-runner.js"), "utf8"), context);
 	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/extension/download-output.js"), "utf8"), context);
-	const run = (overrides = {}) => context.appYaCore.executeTabDownload({
+	const run = (overrides = {}, options = {}) => context.appYaCore.executeTabDownload({
 		source: "yandex",
 		url: "https://storage.yandex.net/track.mp3",
 		filename: "track.mp3",
@@ -87,7 +93,7 @@ function setup({ stalledCover = false, reserveSuccess = true, audioBytes = new U
 		metadata: { title: "Track", artist: "Artist", album: "Album" },
 		processors: [{ type: "audio-tag" }],
 		...overrides,
-	}, { onJobUpdate: (job) => updates.push(job.state) });
+	}, { onJobUpdate: (job) => updates.push(job.state), ...options });
 	return { run, clicks, updates, tags, requests, messages, get coverAborted() { return coverAborted; } };
 }
 
@@ -146,4 +152,46 @@ test("Yandex identifies a site document instead of audio before tagging or savin
 	await assert.rejects(h.run(), (error) => error.code === "MEDIA_RESPONSE_NOT_AUDIO");
 	assert.deepEqual(h.tags, []);
 	assert.deepEqual(h.clicks, []);
+});
+
+test("incomplete frames, broken ID3 chains and metadata-only FLAC never reach tagging or handoff", async () => {
+	for (const audioBytes of invalidAudio) {
+		const h = setup({ audioBytes });
+		await assert.rejects(h.run(), { code: "MEDIA_RESPONSE_NOT_AUDIO" });
+		assert.equal(h.requests.length, 1, "reject before fetching the cover");
+		assert.deepEqual(h.tags, []);
+		assert.deepEqual(h.clicks, []);
+		assert.ok(!h.updates.includes("saving"));
+	}
+});
+
+test("real browser tagging replaces every leading tag and preserves audio frames", async () => {
+	for (const prefix of [Buffer.alloc(0), id3, id3v4, Buffer.concat([id3, id3v4])]) {
+		const h = setup({ audioBytes: Buffer.concat([prefix, mp3Frame]), realTags: true });
+		let saved;
+		await h.run({ requireCover: false, coverUrl: null }, { saveOutput(bytes) { saved = Buffer.from(bytes); } });
+		assert.equal(saved.toString("ascii", 0, 3), "ID3");
+		const length = saved.subarray(6, 10).reduce((size, n) => size * 128 + n, 0);
+		assert.deepEqual(saved.subarray(10 + length), mp3Frame);
+	}
+	const h = setup({ audioBytes: Buffer.concat([flacHeader, flacFrame]), realTags: true });
+	let flac;
+	await h.run({ requireCover: false, coverUrl: null }, { saveOutput(bytes) { flac = Buffer.from(bytes); } });
+	assert.equal(flac.toString("ascii", 0, 4), "fLaC");
+	assert.deepEqual(flac.subarray(-flacFrame.length), flacFrame);
+});
+
+test("the first MP3 frame must include padding at each supported MPEG sample rate", async () => {
+	const { inspectAudio } = require("../js/core/audio-format");
+	for (const [header, size] of [
+		["fffb9264", 418], // MPEG-1, 128 kbit/s, 44100 Hz + padding
+		["fff38200", 209], // MPEG-2, 64 kbit/s, 22050 Hz + padding
+		["ffe38200", 418], // MPEG-2.5, 64 kbit/s, 11025 Hz + padding
+	]) {
+		const frame = Buffer.alloc(size);
+		frame.write(header, "hex");
+		const read = (offset, length) => frame.subarray(offset, offset + length);
+		assert.equal((await inspectAudio(size, read)).codec, "mp3");
+		await assert.rejects(inspectAudio(size - 1, read), { code: "MEDIA_RESPONSE_NOT_AUDIO" });
+	}
 });

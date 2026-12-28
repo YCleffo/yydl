@@ -1112,7 +1112,7 @@ describe("SoundCloud Integration Tests", () => {
 		const tagSize = ((saved.bytes[6] & 127) << 21) | ((saved.bytes[7] & 127) << 14) | ((saved.bytes[8] & 127) << 7) | (saved.bytes[9] & 127);
 		assert.equal(saved.bytes[10 + tagSize], 0xff, "real MPEG frame follows the ID3 tag");
 		// An existing MP3 is passed through without lossy re-encoding.
-		const mp3 = new Uint8Array([0xff, 0xfb, 0x90, 0]);
+		const mp3 = new Uint8Array(require("./fixtures/audio").mp3Frame);
 		assert.equal(await ctx.appYaSoundcloudAudio.prepareAudioBytes(mp3.buffer), mp3.buffer);
 		ctx.appYaCore.fetchBinaryWithProgress = async () => mp3.buffer;
 		let savedIncomplete = false;

@@ -397,11 +397,40 @@ describe("Universal Native Download UI Tests", () => {
 		update({ status: "active", accepted: 2, completed: 0, failed: 0, pending: 2 });
 		assert.equal(button.dataset.appyaProgress, "50");
 		update({ status: "completed", accepted: 2, completed: 2, failed: 0, pending: 0 });
-		assert.equal(button.dataset.state, "success");
+		assert.equal(button.dataset.state, "error");
 		assert.equal(button.disabled, false);
-		assert.match(button.getAttribute("aria-label"), /Скачано: 2/);
+		assert.equal(button.getAttribute("aria-label"), "Скачано: 2, пропущено: 1");
+		assert.equal(document.querySelector(".yandex-download-notice").textContent, button.getAttribute("aria-label"));
 		update({ status: "active", accepted: 2, completed: 1, failed: 0, pending: 1 });
-		assert.equal(button.dataset.state, "success");
+		assert.equal(button.dataset.state, "error");
+	});
+
+	test("Yandex album summary separates duplicates, other skips and cancellations", async () => {
+		for (const [skipped, cancelled, expected] of [
+			[1, 0, "Скачано: 2, уже загружается: 1"],
+			[2, 1, "Скачано: 1, отменено: 1, уже загружается: 1, пропущено: 1"],
+		]) {
+			const button = appYa.createDownloadButton(null, "album");
+			document.body.appendChild(button);
+			window.postMessage = ({ requestId }) => {
+				const message = data => window.dispatchEvent({
+					type: "message", source: window, origin: location.origin,
+					data: { source: "appya-yandex-content", requestId, ...data },
+				});
+				message({ type: "download-response", accepted: true, count: 2, failed: skipped, duplicates: 1, observeBatch: true });
+				// Final progress can arrive before the acceptance promise settles.
+				message({ type: "download-batch", batch: {
+					status: cancelled ? "cancelled" : "completed", accepted: 2, completed: 2 - cancelled,
+					cancelled, failed: 0, pending: 0,
+				} });
+			};
+			await appYa.requestCollectionDownload({ type: "album", trackIds: ["1", "2", "3", "4"].slice(0, 2 + skipped) }, button);
+			assert.equal(button.dataset.state, cancelled ? "cancelled" : "error");
+			assert.equal(button.getAttribute("aria-label"), expected);
+			assert.equal(button.getAttribute("title"), expected);
+			assert.equal(document.querySelector(".yandex-download-notice").textContent, expected);
+			assert.equal(button.disabled, false);
+		}
 	});
 
 	test("Yandex player styles are not rewritten during an unchanged UI sync", () => {

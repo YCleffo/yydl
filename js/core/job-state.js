@@ -46,6 +46,14 @@
 	const stateFor = (value) => PHASE_STATE[value] || value;
 	const valid = (value) => Object.prototype.hasOwnProperty.call(ORDER, value);
 
+	// Rejected plans include duplicates. Runtime failures and cancellations are separate.
+	function describeSkips(skipped = 0, duplicates = 0) {
+		const parts = [];
+		if (duplicates) parts.push(`уже загружается: ${duplicates}`);
+		if (skipped > duplicates) parts.push(`пропущено: ${skipped - duplicates}`);
+		return parts;
+	}
+
 	core.jobState = {
 		states: STATES,
 		kindLabel(kind) { return ({ video: "Видео", audio: "Аудио", image: "Фото" })[kind] || "Медиа"; },
@@ -60,16 +68,15 @@
 				success: state === "completed", retryable: terminal && state !== "completed" };
 		},
 		describeBatch({ accepted, failed, duplicates }) {
-			if (duplicates) return `Добавлено: ${accepted}, уже загружается: ${duplicates}` +
-				(failed > duplicates ? `, пропущено: ${failed - duplicates}` : "");
-			return failed
-				? `Добавлено: ${accepted}, пропущено: ${failed}`
-				: accepted > 1 ? `Добавлено в загрузки: ${accepted}` : "Добавлено в загрузки";
+			const skips = describeSkips(failed, duplicates);
+			if (skips.length) return [`Добавлено: ${accepted}`, ...skips].join(", ");
+			return accepted > 1 ? `Добавлено в загрузки: ${accepted}` : "Добавлено в загрузки";
 		},
-		describeBatchResult({ completed, failed, cancelled }) {
+		describeBatchResult({ completed, failed, cancelled, skipped, duplicates }) {
 			const parts = [`Скачано: ${completed}`];
 			if (failed) parts.push(`ошибок: ${failed}`);
 			if (cancelled) parts.push(`отменено: ${cancelled}`);
+			parts.push(...describeSkips(skipped, duplicates));
 			return parts.join(", ");
 		},
 		describe(job = {}) {

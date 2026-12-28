@@ -844,7 +844,13 @@
 					onJobUpdate?.(currentJob);
 					sendProgress({ task: job, state: "processing", phase: "tagging", percent: null });
 				}
-				const actualContainer = core.detectAudioContainer(videoBytes);
+				const audio = ArrayBuffer.isView(videoBytes)
+					? new Uint8Array(videoBytes.buffer, videoBytes.byteOffset, videoBytes.byteLength)
+					: new Uint8Array(videoBytes);
+				const { codec: actualContainer, start } = await core.inspectAudio(audio.length,
+					(offset, length) => audio.subarray(offset, offset + length));
+				// ID3Writer removes only one tag. Keep all FLAC blocks for the Vorbis editor.
+				if (actualContainer === "mp3" && start) videoBytes = audio.subarray(start);
 				if (actualContainer !== job.container) {
 					outputTask = {
 						...job,

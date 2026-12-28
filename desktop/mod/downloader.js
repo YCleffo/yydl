@@ -6,7 +6,7 @@ const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { randomUUID } = require("node:crypto");
 const { tagAudioBuffer, coverMime } = require("../../js/core/audio-tagger.js");
-const { detectAudioContainer } = require("../../js/core/audio-format.js");
+const { inspectAudio } = require("../../js/core/audio-format.js");
 const ID3Writer = require("../../js/vendor/browser-id3-writer.6.0.0.js");
 const rules = require("../../js/sites/yandex/download-common.js");
 const { TaskQueue, DownloadBatch } = require("../../js/core/download-queue.js");
@@ -46,7 +46,9 @@ function resolveCollision(targetFilePath) {
 
     let counter = 1;
     while (true) {
-        const candidate = path.join(dir, `${base} (${counter})${ext}`);
+        const suffix = ` (${counter})${ext}`;
+        const stem = globalThis.appYaCore.sanitizeFilename(base, 120 - suffix.length);
+        const candidate = path.join(dir, stem + suffix);
         if (!fs.existsSync(candidate)) return candidate;
         counter++;
     }
@@ -75,65 +77,37 @@ async function readCover(url, signal) {
     }
 }
 
-// Read only the FLAC metadata blocks. The original audio frames are copied as a stream.
-async function readFlacHeader(filename) {
+// Inspect ranges on the open temporary file. Only FLAC metadata needs to be
+// retained while the original frames are streamed to the tagged file.
+async function inspectFile(filename, size, signal) {
     const file = await fs.promises.open(filename, "r");
     try {
-        const marker = Buffer.alloc(4);
-        await file.read(marker, 0, 4, 0);
-        if (marker.toString("ascii") !== "fLaC") return null;
-        const block = Buffer.alloc(4);
-        let end = 4;
-        do {
-            const { bytesRead } = await file.read(block, 0, 4, end);
-            if (bytesRead !== 4) return null;
-            end += 4 + block.readUIntBE(1, 3);
-            if (end > 16 * 1024 * 1024) return null;
-        } while (!(block[0] & 0x80));
-        const header = Buffer.alloc(end);
-        const { bytesRead } = await file.read(header, 0, end, 0);
-        return bytesRead === end ? header : null;
+        async function read(offset, length) {
+            signal?.throwIfAborted();
+            const bytes = Buffer.alloc(Math.min(length, size - offset));
+            let done = 0;
+            while (done < bytes.length) {
+                const { bytesRead } = await file.read(bytes, done, bytes.length - done, offset + done);
+                if (!bytesRead) throw Object.assign(new Error("Incomplete temporary file"), { code: "WRITE_FAILED" });
+                done += bytesRead;
+            }
+            return bytes;
+        }
+        const { codec, start } = await inspectAudio(size, read, {
+            maxFlacMetadata: 16 * 1024 * 1024,
+            async checkM4a() {
+                const { hasAudioPacket } = await import("./m4a.mjs");
+                return hasAudioPacket(size, read);
+            },
+        });
+        const header = codec === "flac" ? await read(0, start) : Buffer.alloc(0);
+        return { codec, start, header };
     } finally {
         await file.close();
     }
 }
 
-function audioError() {
-    return Object.assign(new Error("Missing or incomplete audio data"), { code: "MEDIA_RESPONSE_NOT_AUDIO" });
-}
-
-async function readPrefix(file, offset = 0) {
-    const handle = await fs.promises.open(file, "r");
-    try {
-        const bytes = Buffer.alloc(32);
-        const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
-        return bytes.subarray(0, bytesRead);
-    } finally {
-        await handle.close();
-    }
-}
-
-async function mp3HeaderSize(file, bytes, size) {
-    let offset = 0;
-    while (bytes.subarray(0, 3).toString() === "ID3") {
-        const version = bytes[3];
-        if (bytes.length < 10 || ![2, 3, 4].includes(version) || bytes.subarray(6, 10).some(n => n > 127))
-            throw audioError();
-        const length = bytes.subarray(6, 10).reduce((n, b) => n * 128 + b, 0);
-        const footer = version === 4 && (bytes[5] & 16);
-        offset += 10 + length + (footer ? 10 : 0);
-        if (offset >= size) throw audioError();
-        if (footer && (await readPrefix(file, offset - 10)).subarray(0, 3).toString() !== "3DI") throw audioError();
-        bytes = await readPrefix(file, offset);
-    }
-    if (bytes.length < 4 || detectAudioContainer(bytes) !== "mp3") throw audioError();
-    return offset;
-}
-
-async function writeTags(file, target, codec, metadata, signal, size, prefix) {
-    const header = codec === "flac" ? await readFlacHeader(file) : Buffer.alloc(0);
-    if (!header || header.length >= size) throw audioError();
-    const start = codec === "flac" ? header.length : await mp3HeaderSize(file, prefix, size);
+async function writeTags(file, target, { codec, start, header }, metadata, signal, size) {
     const tags = Buffer.from(tagAudioBuffer(header, metadata, codec, ID3Writer));
     await fs.promises.writeFile(target, tags, { signal });
     await pipeline(fs.createReadStream(file, { start }), fs.createWriteStream(target, { flags: "a" }), { signal });
@@ -307,15 +281,17 @@ class DownloadManager {
     async downloadSingleTrack(trackId, options = {}) {
         trackId = rules.trackId(trackId);
         if (!trackId) throw new Error("Invalid track ID");
-        const existing = this.singleTracks.get(trackId);
-        if (existing?.status === "active")
-            return { accepted: true, jobId: existing.id, generation: existing.generation, total: 1 };
-        const settings = options.retrySettings || this.storage.getSettings();
+        const settings = { ...(options.retrySettings || this.storage.getSettings()) };
         const baseDir = this.getDownloadFolder(settings.downloadFolder);
+        settings.downloadFolder = baseDir;
+        const key = JSON.stringify([trackId, baseDir, rules.audioQuality(settings.audioQuality),
+            String(settings.coverQuality ?? 400)]);
+        const existing = this.singleTracks.get(key);
+        if (existing?.pending) return this._receipt(existing);
         const job = this.queue.createJob("single", 1);
         Object.assign(job, { settings, targetDir: baseDir, title: "Трек " + trackId });
         job.trackId = trackId;
-        this.singleTracks.set(trackId, job);
+        this.singleTracks.set(key, job);
         this.queue
             .enqueue(job.id, async (signal) => {
                 const saved = await this._executeTrackDownload(trackId, settings, {
@@ -344,14 +320,9 @@ class DownloadManager {
                 return saved;
             })
             .catch(() => { })
-            .finally(() => { if (this.singleTracks.get(trackId) === job) this.singleTracks.delete(trackId); });
+            .finally(() => { if (this.singleTracks.get(key) === job) this.singleTracks.delete(key); });
 
-        return {
-            accepted: true,
-            jobId: job.id,
-            generation: job.generation,
-            total: 1,
-        };
+        return this._receipt(job);
     }
 
     async downloadCollection(payload) {
@@ -511,8 +482,8 @@ class DownloadManager {
                 throw err;
             }
 
-            const prefix = await readPrefix(partPath);
-            const codec = detectAudioContainer(prefix, { allowM4a: true });
+            const audio = await inspectFile(partPath, receivedBytes, signal);
+            const { codec } = audio;
             const file = rules.trackFile(trackInfo, codec, settings,
                 options.isAlbum ? "album" : options.collectionType, { allowM4a: true });
             const core = globalThis.appYaCore;
@@ -524,8 +495,8 @@ class DownloadManager {
             if (["mp3", "flac"].includes(codec)) {
                 const coverData = await readCover(file.coverUrl, signal);
                 try {
-                    expected = await writeTags(partPath, taggedTemp, codec, { ...file.metadata, coverData },
-                        signal, receivedBytes, prefix);
+                    expected = await writeTags(partPath, taggedTemp, audio, { ...file.metadata, coverData },
+                        signal, receivedBytes);
                     output = taggedTemp;
                 } catch (error) {
                     signal?.throwIfAborted();

@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { Readable } = require("node:stream");
+const { mp3Frame, id3v4, adts, flacHeader, flacFrame, invalidAudio } = require("../../test/fixtures/audio");
 
 const {
 	StorageManager,
@@ -34,7 +35,7 @@ test("a stalled audio body and an empty response release the slot without leavin
 		getFileInfo: async (id) => ({ url: `https://example.invalid/${id}`, codec: "flac" }),
 		getTrackInfo: async (id) => ({ id, title: `Track ${id}` }),
 	};
-	const audio = Buffer.concat([Buffer.from("fLaC"), Buffer.from([128,0,0,34]), Buffer.alloc(34), Buffer.from([255,248,1,2])]);
+	const audio = Buffer.concat([flacHeader, flacFrame]);
 	global.fetch = async (url) => {
 		if (url.endsWith("/1")) return new Response(new ReadableStream({ start() {} }));
 		if (url.endsWith("/2")) return new Response(new Uint8Array());
@@ -903,8 +904,8 @@ describe("AppYa Desktop API Parity & Quality Profiles", () => {
 		global.fetch = async () => ({
 			ok: true,
 			status: 200,
-			headers: new Headers({ "content-length": "100" }),
-			body: Readable.toWeb(Readable.from(Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(96)]))),
+			headers: new Headers({ "content-length": String(mp3Frame.length) }),
+			body: Readable.toWeb(Readable.from(mp3Frame)),
 		});
 
 		try {
@@ -939,6 +940,105 @@ describe("AppYa Desktop API Parity & Quality Profiles", () => {
 			global.fetch = origFetch;
 		}
 	});
+});
+
+test("filename collisions keep the entire suffix and extension within 120 UTF-16 units", t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appya-collision-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const original = path.join(dir, "a".repeat(111) + "🎧xyz.mp3");
+	fs.writeFileSync(original, "original");
+	for (let n = 1; n <= 11; n++) {
+		const candidate = resolveCollision(original);
+		const name = path.basename(candidate);
+		assert.ok(name.length <= 120);
+		assert.ok(name.endsWith(` (${n}).mp3`));
+		assert.doesNotMatch(name, /[\uD800-\uDFFF]/u);
+		assert.equal(path.dirname(candidate), dir);
+		fs.writeFileSync(candidate, "copy", { flag: "wx" });
+	}
+	assert.equal(fs.readFileSync(original, "utf8"), "original");
+});
+
+test("a single retry keeps the original destination and quality while the same track is active", async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appya-single-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const a = { downloadFolder: path.join(dir, "A"), downloadCount: 1, audioQuality: "nq", coverQuality: "400" };
+	const b = { ...a, downloadFolder: path.join(dir, "B"), audioQuality: "lossless" };
+	let settings = a;
+	const manager = new DownloadManager({}, { getSettings: () => settings });
+	const runs = [];
+	let release;
+	const gate = new Promise(resolve => { release = resolve; });
+	manager._executeTrackDownload = async (id, opts, { targetDir }) => {
+		runs.push([path.basename(targetDir), opts.audioQuality, opts.coverQuality]);
+		if (runs.length === 1) throw new Error("offline");
+		if (runs.length === 2) await gate;
+		return { trackId: id, filePath: path.join(targetDir, "song.mp3"), fileBytes: 417 };
+	};
+	const first = await manager.downloadSingleTrack("101");
+	await new Promise(setImmediate);
+	settings = b;
+	const second = await manager.downloadSingleTrack("101");
+	assert.deepEqual(await manager.downloadSingleTrack("101"), second);
+	const retry = await manager.retryFailed(first.jobId);
+	assert.notEqual(retry.jobId, second.jobId);
+	settings = { ...a, audioQuality: "high" };
+	assert.deepEqual(await manager.downloadSingleTrack("101"), retry);
+	settings = { ...a, audioQuality: "lq" };
+	const differentQuality = await manager.downloadSingleTrack("101");
+	assert.notEqual(differentQuality.jobId, retry.jobId);
+	settings = { ...a, coverQuality: "800" };
+	const differentCover = await manager.downloadSingleTrack("101");
+	assert.notEqual(differentCover.jobId, retry.jobId);
+	assert.equal(runs.length, 2);
+	release();
+	await new Promise(setImmediate);
+	assert.deepEqual(runs, [
+		["A", "nq", "400"], ["B", "lossless", "400"], ["A", "nq", "400"],
+		["A", "lq", "400"], ["A", "nq", "800"],
+	]);
+	assert.equal(manager.queue.jobs.get(retry.jobId).status, "completed");
+	assert.equal(manager.singleTracks.size, 0);
+	settings = b;
+	assert.notEqual((await manager.downloadSingleTrack("101")).jobId, second.jobId);
+	await new Promise(setImmediate);
+	await assert.rejects(manager.retryFailed(first.jobId));
+});
+
+test("desktop rejects empty media before publication and preserves valid MP3, AAC and MP4 audio", async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appya-frames-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const settings = { downloadFolder: dir };
+	const manager = new DownloadManager({
+		getFileInfo: async () => ({ url: "https://example.invalid/audio" }),
+		getTrackInfo: async id => ({ id, title: "Test" }),
+	}, { getSettings: () => settings });
+	let data;
+	t.mock.method(global, "fetch", async () => new Response(data, {
+		headers: { "content-length": String(data.length), "content-type": "application/octet-stream" },
+	}));
+	const ftyp = Buffer.from("00000018667479704d344120000000004d3441206d703432", "hex");
+	const media = fs.readFileSync(path.join(__dirname, "../../test/fixtures/audio-extraction.mp4"));
+	const videoOnly = Buffer.from(media);
+	assert.ok(videoOnly.indexOf("soun") > 0);
+	videoOnly.write("vide", videoOnly.indexOf("soun"));
+	const adtsWithCrc = Buffer.from("fff05080013ffc0000", "hex"); // declared length 9, header + CRC only
+	for (data of [...invalidAudio, adts.subarray(0, 7), adts.subarray(0, -1), adtsWithCrc, ftyp, videoOnly,
+		media.subarray(0, media.indexOf("mdat") + 4), // audio track present, but no samples
+		Buffer.concat([ftyp, Buffer.from("000000096d64617400", "hex")])]) {
+		await assert.rejects(manager._executeTrackDownload("1", settings), { code: "MEDIA_RESPONSE_NOT_AUDIO" });
+		assert.deepEqual(fs.readdirSync(dir), []);
+	}
+	for (const [source, codec] of [[adts, "aac"], [media, "m4a"], [Buffer.concat([id3v4, mp3Frame]), "mp3"]]) {
+		data = source;
+		const saved = await manager._executeTrackDownload("1", settings);
+		assert.equal(saved.codec, codec);
+		const bytes = fs.readFileSync(saved.filePath);
+		if (codec === "mp3") {
+			const start = 10 + bytes.subarray(6, 10).reduce((size, n) => size * 128 + n, 0);
+			assert.deepEqual(bytes.subarray(start), mp3Frame);
+		} else assert.deepEqual(bytes, source);
+	}
 });
 
 test("audio headers select the actual file type, reject documents and replace existing ID3", async t => {
