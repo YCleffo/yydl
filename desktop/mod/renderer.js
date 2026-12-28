@@ -441,7 +441,7 @@
                         <option value="classic">Размытая обложка</option>
                     </select>
                 </label>
-                ${switches([["likes", "Сердечки у любимых треков"]])}
+                ${switches([["likes", "Сердечки в очереди"]])}
                 <label class="appYa-wallpaper-field">
                     <span>Размытие фона <output></output></span>
                     <input type="range" min="0" max="15" name="blur">
@@ -503,7 +503,7 @@
             }
             find("#appya-wallpaper-fps").hidden = values.animation === "static";
             find("#appya-wallpaper-shade").hidden = values.view !== "clock" || !values.portrait;
-            find('[name="likes"]').parentElement.hidden = values.view === "clock" && !values.queue;
+            find('[name="likes"]').parentElement.hidden = values.view !== "clock" || !values.queue;
         }
 
         function showScreens(items) {

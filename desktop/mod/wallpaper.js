@@ -86,6 +86,7 @@ function presentFrames(contents, exe, origin, onError) {
     let closed = false;
     let busy = false;
     let first = true;
+    let paused = false;
     let pending = null;
     let details = "";
     let timeout;
@@ -125,7 +126,7 @@ function presentFrames(contents, exe, origin, onError) {
     }
 
     function paint(_event, dirty, image) {
-        if (closed || image.isEmpty()) return;
+        if (closed || paused || image.isEmpty()) return;
         if (busy) pending = image;
         else send(image, dirty);
     }
@@ -155,11 +156,13 @@ function presentFrames(contents, exe, origin, onError) {
     contents.on("paint", paint);
     return {
         close,
-        setPaused(paused) {
+        setPaused(value) {
+            paused = value;
             if (paused) {
                 contents.stopPainting();
                 pending = null;
                 if (first) clearTimeout(timeout);
+                first = true;
             } else {
                 if (first) {
                     clearTimeout(timeout);
@@ -241,10 +244,12 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
     let owner;
     let watching;
     let reactive;
+    let resumeSequence = 0;
 
     function getScreens() {
         return getDisplays(screen, settings).map(({ display, options, number }) => ({
             ...options, paused: views.get(display.id)?.paused === true, number, label: display.label || "",
+            resumeRequest: views.get(display.id)?.resumeRequest || 0,
             width: Math.round(display.bounds.width * (display.scaleFactor || 1)),
             height: Math.round(display.bounds.height * (display.scaleFactor || 1)),
         }));
@@ -297,7 +302,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
     }
 
     function configure(view) {
-        if (!view.ready) return;
+        if (!view.ready || view.resumeRequest) return;
         const contents = view.win.webContents;
         const { options, paused } = view;
         view.presenter?.setPaused(paused);
@@ -311,6 +316,9 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
     function setPaused(view, paused) {
         if (view.paused === paused) return;
         view.paused = paused;
+        // Keep the last frame until the observer replies with the current
+        // track and position. A reply for an earlier reveal cannot thaw it.
+        view.resumeRequest = paused ? 0 : ++resumeSequence;
         configure(view);
         updateSpectrum();
         broadcast("appya:wallpaper:screens-changed", getScreens());
@@ -444,7 +452,15 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
             refreshDisplays();
             return;
         }
-        for (const { win, ready, paused, options } of views.values()) {
+        for (const view of views.values()) {
+            const { win, ready, paused, options } = view;
+            if (view.resumeRequest) {
+                if (next.title && data.resumeRequest >= view.resumeRequest) {
+                    view.resumeRequest = 0;
+                    configure(view);
+                }
+                continue;
+            }
             if (!ready || paused) continue;
             if (next.levels && !needsSpectrum(options)) continue;
             if (options.view === "clock" && !next.title && !next.levels && !next.queue && !playbackChanged) continue;

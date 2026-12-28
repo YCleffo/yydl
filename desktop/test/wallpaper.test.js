@@ -2,7 +2,8 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { observePlayer, readQueue } = require("../mod/wallpaper-player");
+const { observePlayer, readQueue, getLyrics, readTrack } = require("../mod/wallpaper-player");
+const { lyricRows, lyricIndex, lyricWindow, createMotion, bindWallpaper, createRollingText } = require("../mod/wallpaper-view");
 const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
 const { normalizeUpdate } = require("../mod/wallpaper");
@@ -72,7 +73,24 @@ test("display settings and window coverage apply per monitor and resume the late
 	assert.equal(clock.messages.at(-1)[1].title, "Second");
 	t.mock.timers.tick(600);
 	visibility.stdout.write(Buffer.from([0, 1]));
+	const firstReveal = wallpaper.getScreens()[0].resumeRequest;
+	assert.ok(firstReveal > 0);
+	assert.equal(player.messages.at(-1)[1].paused, true, "keep the old frame until the fresh position arrives");
+	t.mock.timers.tick(600);
+	visibility.stdout.write(Buffer.from([1, 1]));
+	t.mock.timers.tick(600);
+	visibility.stdout.write(Buffer.from([0, 1]));
+	const secondReveal = wallpaper.getScreens()[0].resumeRequest;
+	assert.ok(secondReveal > firstReveal);
+	const frozenCount = player.messages.length;
+	wallpaper.update(sender, { id: "2", title: "Second", position: 11, resumeRequest: firstReveal });
+	wallpaper.update(sender, { id: "2", position: 16, playing: true });
+	assert.equal(player.messages.length, frozenCount);
+	wallpaper.update(sender, { id: "2", title: "Second", position: 25, resumeRequest: secondReveal });
+	assert.equal(player.messages.length, frozenCount + 2);
+	assert.equal(player.messages.at(-2)[1].paused, false);
 	assert.equal(player.messages.at(-1)[1].title, "Second");
+	assert.equal(player.messages.at(-1)[1].position, 25);
 	assert.equal(clock.messages.at(-1)[1].paused, true);
 	wallpaper.setSettings({ ...settings, wallpaperAutoPause: false, wallpaperScreens: [
 		{ id: 5, view: "player", animation: "static", fps: 15 }, { id: -2, view: "off" },
@@ -168,6 +186,125 @@ test("observation follows the player, ignores stale artist data and stops when d
 	root.sonataState.entityMeta = { id: "3", title: "Third" };
 	t.mock.timers.tick(250);
 	assert.equal(updates.at(-1), null);
+});
+
+test("lyrics follow seeks on pause and upgrade plain text to late timecodes for this track only", async t => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const updates = [];
+	let setSettings, notify;
+	const progress = {
+		value: { position: 0, duration: 100 },
+		onChange(fn) { notify = fn; return () => { notify = null; }; },
+	};
+	const meta = { id: 8, title: "Test", isLyricsAvailable: true };
+	const sync = { currentTrackId: "7", isResolved: true, lines: [{ text: "old", fromSec: 0 }] };
+	const root = {
+		isRootModel: true,
+		sonataState: { isPlaying: false, entityMeta: meta, position: 2 },
+		trackLyrics: { currentTrackId: "8", isResolved: true, lyrics: "a\nb\nc\nd\ne" },
+		fullscreenPlayer: { syncLyrics: sync },
+	};
+	const bar = { __reactFiber$test: {
+		memoizedProps: { value: root },
+		dependencies: { firstContext: { memoizedValue: { state: { playerState: { progress } } } } },
+	} };
+	const doc = { querySelector: () => bar, addEventListener() {}, removeEventListener() {} };
+	observePlayer({
+		getSettings: async () => ({ wallpaper: true }),
+		onSettingsChanged(fn) { setSettings = fn; },
+		sendWallpaper(value) { updates.push(normalizeUpdate(value)); },
+	}, doc);
+	await Promise.resolve();
+	const plain = lyricRows(updates[0]);
+	assert.equal(plain.length, 5);
+	assert.equal(updates[0].position, 0);
+	t.mock.timers.tick(1000);
+	assert.equal(updates.length, 1, "no repeat text broadcasts");
+	progress.value.position = 85;
+	notify();
+	assert.equal(updates.at(-1).title, undefined);
+	assert.equal(lyricIndex(plain, updates.at(-1).position, updates.at(-1).duration), 4);
+	Object.assign(sync, { currentTrackId: "8", lines: [
+		{ text: "late", fromSec: 80 }, { text: "first", fromSec: 1 }, { text: "middle", fromSec: 4 },
+	] });
+	t.mock.timers.tick(250);
+	const timed = lyricRows(updates.at(-1));
+	assert.equal(updates.at(-1).text, undefined);
+	assert.equal(timed[lyricIndex(timed, updates.at(-1).position, 100)].text, "late");
+	progress.value.position = 5;
+	notify();
+	assert.equal(timed[lyricIndex(timed, updates.at(-1).position, 100)].text, "middle");
+	root.sonataState.isPlaying = true;
+	t.mock.timers.tick(250);
+	progress.value.position = 91;
+	notify();
+	assert.equal(updates.at(-1).position, 91);
+	progress.value.position = 0;
+	notify();
+	assert.equal(lyricIndex(timed, updates.at(-1).position, 100), -1);
+	root.sonataState.entityMeta = { id: 9, title: "Next" };
+	t.mock.timers.tick(250);
+	assert.deepEqual(lyricRows(updates.at(-1)), []);
+	setSettings({ wallpaper: false });
+	assert.equal(notify, null);
+});
+
+test("the five lyric slots keep the current line second, with no wrap at either end", () => {
+	const lines = lyricRows({ text: "one\ntwo\nthree\nfour\nfive\nsix" });
+	for (const [index, expected] of [
+		[-1, ["", "", "one", "two", "three"]],
+		[0, ["", "one", "two", "three", "four"]],
+		[2, ["two", "three", "four", "five", "six"]],
+		[5, ["five", "six", "", "", ""]],
+	]) {
+		const rows = lyricWindow(lines, index);
+		assert.deepEqual(rows.map(row => row.text), expected);
+		assert.equal(rows.findIndex(row => row.active), index < 0 ? -1 : 1);
+	}
+});
+
+test("plain lyrics move with the playback fraction and clamp at both ends", () => {
+	const rows = lyricRows({ text: "  a \r\nb\n\n c\rd\ne\n" });
+	assert.deepEqual(rows.map(row => row.text), ["a", "b", "c", "d", "e"]);
+	assert.equal(lyricIndex(rows, 104, 353), 1);
+	assert.equal(lyricIndex(rows, 353, 353), 4);
+	assert.equal(lyricIndex(rows, 0, 353), 0);
+	assert.equal(lyricIndex(rows, 100, 0), 0);
+	assert.equal(lyricIndex([], 1, 2), -1);
+});
+
+test("failed sync request retries once, without hiding plain text or reloading a resolved track", t => {
+	t.mock.timers.enable({ apis: ["Date"] });
+	let attempts = 0;
+	const sync = { isRejected: true, getData() { attempts++; } };
+	const root = {
+		sonataState: { entityMeta: { id: "4", isLyricsAvailable: true, isSyncLyricsAvailable: true } },
+		trackLyrics: { currentTrackId: 4, isResolved: true, lyrics: "plain" },
+		fullscreenPlayer: { syncLyrics: sync },
+	};
+	const requested = {};
+	const fallback = getLyrics(root, requested);
+	assert.equal(fallback.text, "plain");
+	for (let i = 0; i < 80; i++) {
+		t.mock.timers.tick(250);
+		assert.equal(getLyrics(root, requested, fallback), fallback);
+		assert.equal(attempts, i < 19 ? 1 : 2);
+	}
+	Object.assign(sync, { isRejected: false, currentTrackId: 4, isResolved: true, lines: [
+		{ text: "ok", fromSec: 2 }, { text: "", fromSec: 3 }, { text: "bad", fromSec: NaN },
+	] });
+	assert.deepEqual(getLyrics(root, requested, fallback), { lines: [{ text: "ok", fromSec: 2 }] });
+	assert.equal(attempts, 2);
+});
+
+test("only the active audio element can override the model position when live progress is unavailable", () => {
+	const root = { sonataState: { entityMeta: { id: "1", title: "Test" }, position: 10 } };
+	const audio = { currentTime: 50, paused: true };
+	const player = { currentMediaPlayer: { value: { currentAudioElement: { value: audio } } } };
+	assert.equal(readTrack(root, null, audio, player).position, 50);
+	assert.equal(readTrack(root, null, { currentTime: 100 }, {}).position, 10);
+	player.playerState = { progress: { value: { position: 0 } } };
+	assert.equal(readTrack(root, null, audio, player).position, 0);
 });
 
 test("the second screen follows shuffled playback order and short queues", async (t) => {
@@ -300,6 +437,156 @@ test("wallpaper only accepts Yandex image URLs and bounds the playback clock", (
 	assert.equal(update.position, 0);
 	assert.equal(update.speed, 1);
 	assert.equal(update.lines[0].text, "early");
+});
+
+test("clock rolls changed places right to left within one second and never animates a format switch", () => {
+	const rolls = [];
+	const doc = { createElement: () => ({
+		ownerDocument: doc, getAnimations: () => [], setAttribute() {},
+		replaceChildren(first) { this.firstElementChild = first; }, append() {},
+		animate(_frames, timing) {
+			if (this.className !== "outgoing") rolls.push([this.textContent, timing.delay, timing.duration]);
+			return {};
+		},
+	}) };
+	const motion = {};
+	const show = createRollingText({ id: "clock-time", ownerDocument: doc, replaceChildren() {} }, motion);
+	show("12:34");
+	show("12:34:59");
+	assert.deepEqual(rolls, []);
+	show("12:35:00");
+	assert.deepEqual(rolls.map(([digit, delay]) => [digit, delay]), [["0", 0], ["0", 145], ["5", 290]]);
+	rolls.length = 0;
+	show("12:35:01");
+	assert.deepEqual(rolls, [["1", 0, 460]]);
+	rolls.length = 0;
+	motion.skipTransition = true;
+	show("23:59:59");
+	motion.skipTransition = false;
+	show("00:00:00");
+	assert.deepEqual(rolls.map(([, delay]) => delay), [0, 100, 200, 300, 400, 500]);
+	assert.ok(rolls.every(([, delay, duration]) => delay + duration < 1000));
+	rolls.length = 0;
+	show("00:00");
+	assert.deepEqual(rolls, []);
+});
+
+test("covering the desktop holds finite animations instead of forcing the last frame", t => {
+	const previous = global.window;
+	t.after(() => { if (previous === undefined) delete global.window; else global.window = previous; });
+	global.window = { matchMedia: () => ({ matches: false }) };
+	const calls = [];
+	const moving = {
+		playState: "running", currentTime: 175,
+		effect: { getComputedTiming: () => ({ endTime: 500 }) },
+		pause() { calls.push("pause"); this.playState = "paused"; },
+		play() { calls.push("play"); this.playState = "running"; },
+		finish() { calls.push("finish"); },
+	};
+	const stopped = { ...moving, playState: "paused" };
+	const motion = createMotion({
+		body: { dataset: {}, classList: { toggle() {} }, style: { setProperty() {} } },
+		getAnimations: () => [moving, stopped],
+	});
+	motion.set({ paused: true });
+	motion.set({ paused: true });
+	assert.equal(moving.currentTime, 175);
+	assert.deepEqual(calls, ["pause"]);
+	motion.set({ paused: false });
+	assert.deepEqual(calls, ["pause", "play"]);
+	assert.equal(stopped.playState, "paused");
+});
+
+test("capture visibility and native coverage coalesce changes into one frame without playing them back", () => {
+	const ipc = new EventEmitter();
+	const draw = data => ipc.emit("appya:wallpaper:draw", null, data);
+	const pause = paused => ipc.emit("appya:wallpaper:options", null, { paused });
+	const doc = new EventEmitter();
+	doc.addEventListener = doc.on;
+	doc.body = { classList: { toggle() {} } };
+	const visibility = hidden => {
+		doc.hidden = hidden;
+		doc.emit("visibilitychange");
+	};
+	const motion = { set(options) { Object.assign(this, options); } };
+	const rendered = [];
+	bindWallpaper(doc, ipc, motion, () => {}, data => {
+		if (!motion.paused) rendered.push({ ...data, instant: !!motion.restoring });
+	});
+	pause(false);
+	draw({ id: "1", title: "First", position: 15 });
+	visibility(true);
+	for (let i = 16; i <= 25; i++) draw({ id: "1", position: i });
+	draw({ id: "1", levels: [1, 0, 0] });
+	assert.equal(rendered.length, 1);
+	visibility(false);
+	assert.deepEqual(rendered[1], { id: "1", title: "First", position: 25, instant: true });
+	pause(true);
+	visibility(true);
+	pause(false);
+	visibility(false);
+	draw({ id: "1", position: 35 });
+	assert.equal(rendered.length, 2, "native resume must wait for a fresh full snapshot");
+	draw({ id: "2", title: "Second", position: 2 });
+	assert.deepEqual(rendered[2], { id: "2", title: "Second", position: 2, instant: true });
+	visibility(true);
+	pause(true);
+	visibility(false);
+	pause(false);
+	draw({ id: "3", title: "Third", position: 0 });
+	draw({ id: "3", position: 1 });
+	assert.equal(rendered.length, 5);
+	assert.equal(rendered[3].instant, true);
+	assert.equal(rendered[4].instant, false);
+});
+
+test("revealing the same track preserves source, artist and lyrics and publishes one fresh snapshot", async t => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	let change, requests = 0;
+	const updates = [];
+	const meta = { id: "4", title: "First", artists: [{ id: "1", name: "Artist" }], isSyncLyricsAvailable: true };
+	const root = {
+		isRootModel: true,
+		sonataState: { isPlaying: true, position: 7, duration: 200, entityMeta: meta, contextType: "playlist" },
+		fullscreenPlayer: { syncLyrics: { currentTrackId: "4", isResolved: true, lines: [{ text: "line", fromSec: 1 }] } },
+		$treenode: { root: { environment: { artistsResource: { getInfo: async () => {
+			requests++;
+			return { artist: { cover: { uri: "photo" } }, stats: { lastMonthListeners: 75 } };
+		} } } } },
+	};
+	const state = { queueState: {}, currentContext: { value: { data: { type: "playlist", meta: { title: "Source" } } } } };
+	const bar = { __reactFiber$test: { memoizedProps: { value: root }, dependencies: { firstContext: { memoizedValue: { state } } } } };
+	observePlayer({
+		getSettings: async () => ({ wallpaper: true, wallpaperScreens: [{ view: "player" }] }),
+		onSettingsChanged() {},
+		onWallpaperScreensChanged(fn) { change = fn; },
+		sendWallpaper(value) { updates.push(value); },
+	}, { querySelector: () => bar, addEventListener() {}, removeEventListener() {} });
+	await new Promise(setImmediate);
+	t.mock.timers.tick(250);
+	const last = updates.at(-1);
+	assert.equal(last.listeners, 75);
+	assert.equal(last.source, "Source");
+	for (let i = 1; i <= 8; i++) {
+		const count = updates.length;
+		change([{ view: "player", paused: true }]);
+		root.sonataState.position += 10;
+		t.mock.timers.tick(10000);
+		assert.equal(updates.length, count);
+		change([{ view: "player", resumeRequest: i }]);
+		assert.equal(updates.length, count + 1);
+		assert.deepEqual(updates.at(-1), { ...last, position: 7 + 10 * i, resumeRequest: i });
+		t.mock.timers.tick(500);
+		assert.equal(updates.length, count + 1);
+	}
+	assert.equal(requests, 1);
+	change([{ view: "player", paused: true }]);
+	root.sonataState.entityMeta = { id: "7", title: "Next" };
+	change([{ view: "player", resumeRequest: 9 }]);
+	assert.equal(updates.at(-1).title, "Next");
+	assert.equal(updates.at(-1).lyrics, null);
+	assert.equal(updates.at(-1).listeners, undefined);
+	change([]);
 });
 
 test("disabled or covered displays stop polling, resume with a snapshot and request only visible data", async t => {

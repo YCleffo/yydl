@@ -11,11 +11,11 @@
             const entity = props?.entityMeta || props?.track;
             const root = entity?.$treenode?.root?.storedValue || props?.value;
             if (root?.isRootModel && root.sonataState) player.root = root;
-            if (props?.value?.state?.queueState) player.state = props.value.state;
+            if (props?.value?.state?.queueState || props?.value?.state?.playerState?.progress) player.state = props.value.state;
             for (let context = fiber.dependencies?.firstContext; context; context = context.next) {
                 const value = context.memoizedValue;
                 if (value?.isRootModel && value.sonataState) player.root = value;
-                if (value?.state?.queueState) player.state = value.state;
+                if (value?.state?.queueState || value?.state?.playerState?.progress) player.state = value.state;
             }
             if (player.root && player.state) break;
         }
@@ -88,8 +88,14 @@
         const artists = meta?.artists;
         const artist = artists?.[0];
         const cover = meta?.coverUri || session?.artwork?.at(-1)?.src || "";
-        const position = state?.position ?? audio?.currentTime ?? 0;
-        const duration = state?.duration ?? (meta?.durationMs / 1000 || audio?.duration || 0);
+        // Fullscreen lyrics follow the live player progress, including seeks while paused.
+        const progress = playerState?.playerState?.progress?.value;
+        const activeAudio = playerState?.currentMediaPlayer?.value?.currentAudioElement?.value;
+        const livePosition = progress?.position;
+        let position = state?.position ?? audio?.currentTime ?? 0;
+        if (Number.isFinite(livePosition)) position = livePosition;
+        else if (Number.isFinite(activeAudio?.currentTime)) position = activeAudio.currentTime;
+        const duration = state?.duration || progress?.duration || meta?.durationMs / 1000 || audio?.duration || 0;
         const playing = state ? state.isPlaying : media?.playbackState === "playing";
         return {
             source: playbackSource(state, playerState),
@@ -120,28 +126,33 @@
         };
     }
 
-    function getLyrics(root, requested) {
+    function getLyrics(root, requested, previous = null) {
         const meta = root?.sonataState?.entityMeta;
         if (!meta) return null;
+        const matches = model => model.currentTrackId != null && String(model.currentTrackId) === String(meta.id);
         const sync = root.fullscreenPlayer?.syncLyrics;
-        if (meta.isSyncLyricsAvailable && sync) {
-            if (sync.currentTrackId === meta.id && sync.isResolved && sync.lines?.length) {
-                return { lines: sync.lines.map(({ text, fromSec }) => ({ text, fromSec })) };
-            }
-            if (sync.isLoading) return null;
-            if (!requested.sync && sync.currentTrackId !== meta.id) {
-                requested.sync = true;
-                Promise.resolve(sync.getData(meta.id)).catch(() => { });
-                return null;
-            }
+        if (sync && matches(sync) && sync.isResolved && sync.lines?.length) {
+            const lines = sync.lines.filter(line => Number.isFinite(line?.fromSec) && line.text?.trim())
+                .map(({ text, fromSec }) => ({ text, fromSec }));
+            if (lines.length) return { lines };
         }
+        // A failed request clears currentTrackId. Retry once without polling the service.
+        if (meta.isSyncLyricsAvailable && sync?.getData && !sync.isLoading &&
+            (!matches(sync) || sync.isRejected) &&
+            (!requested.sync || (requested.sync === 1 && Date.now() >= requested.retryAt))) {
+            requested.sync = (requested.sync || 0) + 1;
+            requested.retryAt = Date.now() + 5000;
+            Promise.resolve(sync.getData(meta.id)).catch(() => { });
+        }
+        // Plain text is provisional. Keep it visible until timecodes arrive.
+        if (previous) return previous;
         const plain = root.trackLyrics;
         if (!meta.isLyricsAvailable || !plain) return null;
-        if (plain.currentTrackId === meta.id && plain.isResolved && plain.lyrics) {
+        if (matches(plain) && plain.isResolved && plain.lyrics) {
             return { text: plain.lyrics };
         }
         // Leave the client's text dialog alone when it displays a different song.
-        if (!plain.isLoading && !plain.modal?.isOpened && !requested.plain && plain.currentTrackId !== meta.id) {
+        if (!sync?.isLoading && !plain.isLoading && !plain.modal?.isOpened && !requested.plain && !matches(plain)) {
             requested.plain = true;
             Promise.resolve(plain.getLyrics(meta.id)).catch(() => { });
         }
@@ -236,17 +247,34 @@
             if (!reactive) spectrum(null);
         });
         let demand = {};
-        let resumePending = false;
+        let resumeRequest = 0;
         const player = {};
         let timer;
         let current;
         let audio;
         let previous;
         let missingTrack = false;
+        let progress;
+        let unsubscribe;
+
+        function followProgress(next) {
+            if (next === progress) return;
+            unsubscribe?.();
+            progress = next;
+            unsubscribe = next?.onChange?.(() => {
+                if (!timer || !previous) return;
+                const position = next.value?.position;
+                // Regular playback is interpolated in the view. Publish discontinuities
+                // immediately instead of waiting for the next metadata poll.
+                if (Number.isFinite(position) && position !== previous.position &&
+                    (!previous.playing || position < previous.position || position - previous.position > 1)) update();
+            });
+        }
         const onPlay = (event) => { audio = event.target; };
         function update() {
             try {
                 const root = player.root || findPlayerModel(doc, player);
+                followProgress(player.state?.playerState?.progress);
                 const activeAudio = player.state?.currentMediaPlayer?.value?.currentAudioElement?.value;
                 const element = activeAudio || (audio?.paused ? null : audio);
                 const track = readTrack(root, media, element, player.state);
@@ -257,47 +285,53 @@
                         missingTrack = true;
                         return;
                     }
-                    if (current || resumePending) bridge.sendWallpaper(null);
-                    resumePending = false;
+                    if (current) bridge.sendWallpaper(null);
+                    resumeRequest = 0;
                     current = previous = null;
                     return;
                 }
-                missingTrack = resumePending = false;
+                missingTrack = false;
                 const state = dom.playback(doc).update(track.id, track.position, !track.playing);
                 track.id = state.id || track.id;
                 track.position = state.position;
                 track.playing = !state.paused;
-                if (current?.id !== track.id || current?.artistId !== track.artistId) {
+                if (current?.id !== track.id || (track.artistId != null && current.artistId !== track.artistId)) {
                     if (current && !player.state) findPlayerModel(doc, player);
                     current = { id: track.id, artistId: track.artistId, requested: {} };
-                    const request = current;
-                    if (demand.artist && track.artistId && root) {
-                        getArtist(root, track.artistId).then((info) => {
-                            if (request === current) current.info = info;
-                        }).catch(() => { });
-                    }
                 }
-                if (demand.lyrics && !current.lyrics) current.lyrics = getLyrics(root, current.requested);
+                if (demand.artist && track.artistId && root && !current.requested.artist) {
+                    current.requested.artist = true;
+                    const request = current;
+                    getArtist(root, track.artistId).then((info) => {
+                        if (request === current) current.info = info;
+                    }).catch(() => { });
+                }
+                if (demand.lyrics && !current.lyrics?.lines) {
+                    current.lyrics = getLyrics(root, current.requested, current.lyrics);
+                }
                 const { artist, lastMonthListeners } = current.info || {};
                 track.photo = artist?.cover?.uri || artist?.coverUri || track.photo;
                 track.cutout ||= artist?.cutoutCover?.uri || "";
                 track.listeners = lastMonthListeners;
+                const lyrics = demand.lyrics ? current.lyrics : null;
                 const queue = demand.queue ? readQueue(player.state?.queueState, track.id, root?.library) : undefined;
                 const queueKey = queue && JSON.stringify(queue);
                 const changed = !previous || previous.id !== track.id ||
                     previous.title !== track.title || previous.artist !== track.artist ||
                     previous.source !== track.source || previous.liked !== track.liked ||
                     previous.photo !== track.photo || previous.cutout !== track.cutout || previous.cover !== track.cover ||
-                    previous.listeners !== track.listeners || previous.lyrics !== current.lyrics;
+                    previous.listeners !== track.listeners || previous.lyrics !== lyrics;
                 if (changed || previous.playing !== track.playing || previous.position !== track.position ||
                     previous.duration !== track.duration || previous.speed !== track.speed) {
-                    bridge.sendWallpaper(changed ? { ...track, lyrics: current.lyrics, queue } : {
+                    if (resumeRequest) track.resumeRequest = resumeRequest;
+                    bridge.sendWallpaper(changed ? { ...track, lyrics, queue } : {
                         id: track.id, position: track.position, duration: track.duration,
                         playing: track.playing, speed: track.speed,
                     });
+                    resumeRequest = 0;
                 }
                 if (!changed && previous.queueKey !== queueKey) bridge.sendWallpaper({ id: track.id, queue });
-                previous = { ...track, lyrics: current.lyrics, queueKey };
+                previous = { ...track, lyrics, queueKey };
                 if (reactive) spectrum(track, element);
             } catch (error) {
                 console.warn("[AppYa/wallpaper]", error.message);
@@ -308,17 +342,21 @@
         let enabled = false;
         let version = 0;
         function applyScreens(screens) {
-            const active = enabled ? screens.filter(s => !s.paused && (s.view === "player" || s.view === "clock")) : [];
+            const configured = enabled ? screens.filter(s => s.view === "player" || s.view === "clock") : [];
+            const active = configured.filter(s => !s.paused);
             if (!active.length) {
                 if (timer) {
                     clearInterval(timer);
+                    followProgress(null);
                     spectrum(null);
-                    resumePending = Boolean(current);
-                    timer = previous = current = audio = null;
+                    timer = previous = audio = null;
                     missingTrack = false;
-                    player.root = player.state = null;
                     doc.removeEventListener("play", onPlay, true);
                 }
+                // Occlusion suspends work, but the current track, lyrics and artist
+                // are still valid. Discard them only when wallpapers are disabled.
+                resumeRequest = 0;
+                if (!configured.length) current = player.root = player.state = null;
                 return;
             }
             const next = {
@@ -326,9 +364,10 @@
                 lyrics: active.some(s => s.view === "player" && s.lyrics !== false),
                 artist: active.some(s => s.view === "player" || s.portrait !== false),
             };
-            if (timer && Object.keys(next).every(key => next[key] === demand[key])) return;
+            resumeRequest = Math.max(0, ...active.map(s => s.resumeRequest || 0));
+            if (timer && !resumeRequest && Object.keys(next).every(key => next[key] === demand[key])) return;
             demand = next;
-            previous = current = null;
+            previous = null;
             if (!timer) {
                 doc.addEventListener("play", onPlay, true);
                 audio = doc.querySelector("audio") || doc.querySelector("video");
