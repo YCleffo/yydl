@@ -232,6 +232,62 @@ function trackDirection(previous, next) {
 	return offset < 0 ? -1 : 1;
 }
 
+function createQueueRow(queue, offset, meter, motion) {
+	const doc = queue.ownerDocument;
+	const row = queue.appendChild(doc.createElement("li"));
+	const panels = Array.from({ length: 2 }, () => {
+		const panel = row.appendChild(doc.createElement("div"));
+		panel.className = "track";
+		panel.hidden = true;
+		const art = panel.appendChild(doc.createElement("img"));
+		art.className = "artwork";
+		art.alt = "";
+		art.onerror = () => art.removeAttribute("src");
+		const info = panel.appendChild(doc.createElement("div"));
+		const title = info.appendChild(doc.createElement("strong"));
+		const artist = info.appendChild(doc.createElement("span"));
+		return { panel, art, title, artist };
+	});
+	if (offset === 0) {
+		row.setAttribute("aria-current", "true");
+		row.append(meter);
+	}
+
+	let active = 0;
+	let previous;
+	return (item, direction) => {
+		if (previous?.id === item?.id && previous?.title === item?.title &&
+			previous?.artist === item?.artist && previous?.cover === item?.cover) return;
+		const old = panels[active].panel;
+		active = 1 - active;
+		const { panel, art, title, artist } = panels[active];
+		for (const layer of [old, panel]) {
+			for (const animation of layer.getAnimations()) animation.cancel();
+		}
+		old.setAttribute("aria-hidden", "true");
+		panel.removeAttribute("aria-hidden");
+		panel.hidden = !item;
+		if (item) {
+			title.textContent = item.title;
+			artist.textContent = item.artist;
+			if (item.cover) art.src = item.cover;
+			else art.removeAttribute("src");
+		}
+		if (motion.matches) {
+			old.hidden = true;
+		} else {
+			const options = { duration: 520, easing: "cubic-bezier(.3,.02,.2,1)" };
+			const shift = (sign) => "translateY(" + sign * direction * 100 + "%)";
+			if (previous) {
+				old.animate([{ opacity: 1 }, { transform: shift(-1), opacity: 0 }], options)
+					.onfinish = () => { old.hidden = true; };
+			}
+			if (item) panel.animate([{ transform: shift(1), opacity: 0 }, { opacity: 1 }], options);
+		}
+		previous = item;
+	};
+}
+
 function createClock(doc) {
 	doc.querySelector("main").hidden = true;
 	doc.getElementById("clock").hidden = false;
@@ -243,6 +299,7 @@ function createClock(doc) {
 	meter.id = "meter";
 	meter.setAttribute("aria-hidden", "true");
 	const bars = Array.from({ length: 3 }, () => meter.appendChild(doc.createElement("i")));
+	const rows = [-1, 0, 1, 2].map((offset) => createQueueRow(queue, offset, meter, motion));
 	const setCover = createCover(doc);
 	const timeFormat = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
 	const dateFormat = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long" });
@@ -266,14 +323,7 @@ function createClock(doc) {
 
 	return (data) => {
 		const changed = data.title && current && data.id !== current.id;
-		const direction = changed ? trackDirection(current, data) : 1;
-		if (data.title && !changed && current && data.title === current.title &&
-			data.artist === current.artist && data.cover === current.cover &&
-			JSON.stringify(data.queue) === JSON.stringify(current.queue)) {
-			current.playing = data.playing;
-			if (!data.playing) setLevels();
-			return;
-		}
+		const direction = changed ? trackDirection(current, data) : 0;
 		if (data.title) {
 			if (data.id !== current?.id) setLevels();
 			current = data;
@@ -290,45 +340,9 @@ function createClock(doc) {
 		}
 		if (!data.queue) return;
 		current.queue = data.queue;
-		const old = queue.lastElementChild;
-		const height = queue.getBoundingClientRect().height;
-		const list = doc.createElement("ol");
-		list.setAttribute("aria-label", "Очередь треков");
-		const items = [...data.queue, { ...current, offset: 0 }].sort((a, b) => a.offset - b.offset);
-		for (const item of items) {
-			const row = doc.createElement("li");
-			const art = doc.createElement("img");
-			art.className = "artwork";
-			art.alt = "";
-			if (item.cover) art.src = item.cover;
-			art.onerror = () => art.removeAttribute("src");
-			const info = doc.createElement("div");
-			const title = doc.createElement("strong");
-			title.textContent = item.title;
-			const artist = doc.createElement("span");
-			artist.textContent = item.artist;
-			info.append(title, artist);
-			row.append(art, info);
-			if (!item.offset) {
-				row.setAttribute("aria-current", "true");
-				row.append(meter);
-			}
-			list.append(row);
-		}
-		queue.replaceChildren(list);
-		if (old && !motion.matches) {
-			const target = list.getBoundingClientRect().height;
-			if (height !== target) {
-				queue.animate([{ height: height + "px" }, { height: target + "px" }], {
-					duration: 520, easing: "ease-in-out",
-				});
-			}
-			if (changed) {
-				old.className = "outgoing";
-				old.setAttribute("aria-hidden", "true");
-				queue.prepend(old);
-				swipe(old, list, direction, "Y", 100 / items.length);
-			}
+		for (const [index, show] of rows.entries()) {
+			const offset = index - 1;
+			show(offset === 0 ? current : data.queue.find((item) => item.offset === offset), direction);
 		}
 	};
 }

@@ -72,6 +72,8 @@ test("observation follows the player, ignores stale artist data and stops when d
 
 	root.sonataState.entityMeta = null;
 	t.mock.timers.tick(250);
+	assert.equal(updates.at(-1).id, "2");
+	t.mock.timers.tick(250);
 	assert.equal(updates.at(-1), null);
 	setSettings({ wallpaper: false });
 	root.sonataState.entityMeta = { id: "3", title: "Third" };
@@ -104,7 +106,7 @@ test("the second screen follows shuffled playback order and short queues", async
 		sendWallpaper: (data) => updates.push(normalizeUpdate(data)),
 	}, { querySelector: (selector) => selector === "audio" ? null : bar, addEventListener() {} });
 	await Promise.resolve();
-	assert.deepEqual(updates[0].queue.map((item) => item.title), ["1", "6", "4", "3"]);
+	assert.deepEqual(updates[0].queue.map((item) => item.title), ["6", "4", "3"]);
 	assert.deepEqual(readQueue(queue, "4"), []);
 	queue.order.value = [2, 3];
 	queue.index.value = 0;

@@ -37,6 +37,7 @@ function buildDesktopModules() {
 			"js/sites/yandex/keyboard.js",
 			"js/sites/yandex/player-ui.js",
 			"desktop/mod/renderer.js",
+			"desktop/mod/taskbar-player.js",
 			"desktop/mod/wallpaper-player.js",
 		]),
 		"styles.css": assemble(["css/yandex.css", "desktop/mod/styles.css"]),

@@ -8,7 +8,7 @@ const { coverUrl } = require("../../js/sites/yandex/download-common.js");
 function normalizeQueue(items) {
 	const neighbors = new Map();
 	for (const item of items.slice(0, 4)) {
-		if (![-2, -1, 1, 2].includes(item?.offset) || typeof item.title !== "string" || !item.title.trim()) continue;
+		if (![-1, 1, 2].includes(item?.offset) || typeof item.title !== "string" || !item.title.trim()) continue;
 		neighbors.set(item.offset, {
 			offset: item.offset,
 			id: typeof item.id === "string" ? item.id.slice(0, 400) : "",

@@ -15,6 +15,7 @@ const { YandexMusicApi } = require("./api.js");
 const { DownloadManager } = require("./downloader.js");
 const { DesktopOAuthFlow } = require("./oauth.js");
 const { createWallpaper } = require("./wallpaper.js");
+const { updateTaskbar } = require("./taskbar.js");
 
 console.log("[AppYa/main] Desktop mod initializing...");
 
@@ -202,11 +203,20 @@ function initAppYa() {
 		return updated;
 	});
 
-	ipcMain.on("appya:wallpaper:state", (event, data) => {
+	function isPlayerFrame(event) {
 		const frame = event.senderFrame;
-		if (frame !== event.sender.mainFrame || !/^music-application:\/\/desktop(?:[/?#]|$)/.test(frame?.url)) return;
-		wallpaper.update(event.sender, data);
+		return frame === event.sender.mainFrame && /^music-application:\/\/desktop(?:[/?#]|$)/.test(frame?.url);
+	}
+
+	ipcMain.on("appya:wallpaper:state", (event, data) => {
+		if (isPlayerFrame(event)) wallpaper.update(event.sender, data);
 	});
+
+	if (process.platform === "win32") {
+		ipcMain.on("appya:taskbar:state", (event, state) => {
+			if (isPlayerFrame(event)) updateTaskbar(electron, event.sender, state);
+		});
+	}
 
 	ipcMain.handle("appya:download:track", async (event, trackId) => {
 		assertTrustedSender(event);

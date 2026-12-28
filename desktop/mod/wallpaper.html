@@ -220,6 +220,7 @@
         }
 
         #lyrics.compact p:not(.active) {
+            line-clamp: 1;
             -webkit-line-clamp: 1;
         }
 
@@ -316,30 +317,33 @@
         }
 
         #queue {
-            position: relative;
+            --row-height: 7.1vh;
             width: min(78vw, 60vh);
+            height: calc(4 * var(--row-height));
             margin: 6.5vh 0 0;
-        }
-
-        #queue ol {
-            margin: 0;
             padding: 0;
             list-style: none;
         }
 
-        #queue .outgoing {
-            position: absolute;
-            inset: 0;
-            pointer-events: none;
+        #queue li {
+            position: relative;
+            height: var(--row-height);
+            overflow: hidden;
+            opacity: .65;
         }
 
-        #queue li {
+        #queue .track {
+            position: absolute;
+            inset: 0;
             display: grid;
-            grid-template-columns: 5.4vh minmax(0, 1fr) auto;
+            grid-template-columns: 5.4vh minmax(0, 1fr);
             gap: 1.6vh;
             align-items: center;
             padding: .85vh 1.4vh;
-            opacity: .65;
+        }
+
+        #queue li[aria-current] .track {
+            padding-right: 4.8vh;
         }
 
         #queue li[aria-current] {
@@ -375,6 +379,10 @@
         }
 
         #meter {
+            position: absolute;
+            right: 1.4vh;
+            top: 50%;
+            transform: translateY(-50%);
             display: flex;
             align-items: flex-end;
             justify-content: space-between;
@@ -447,7 +455,7 @@
     <aside id="clock" hidden>
         <time id="clock-time"></time>
         <div id="clock-date"></div>
-        <div id="queue"></div>
+        <ol id="queue" aria-label="Очередь треков"></ol>
     </aside>
     <main class="simple">
         <div id="art">

@@ -42,7 +42,7 @@
 		// During a track change the queue and the player can briefly disagree.
 		if (String(at(index)?.id) !== id) return [];
 		const neighbors = [];
-		for (const offset of [-2, -1, 1, 2]) {
+		for (const offset of [-1, 1, 2]) {
 			const meta = at(index + offset);
 			if (typeof meta?.title !== "string" || !meta.title) continue;
 			neighbors.push({
@@ -206,6 +206,7 @@
 		let current;
 		let audio;
 		let previous;
+		let missingTrack = false;
 		const onPlay = (event) => { audio = event.target; };
 		function update() {
 			try {
@@ -215,10 +216,16 @@
 				const track = readTrack(root, media, element);
 				if (!track) {
 					spectrum(null);
+					// The player can clear its metadata for one poll during a track change.
+					if (current && !missingTrack) {
+						missingTrack = true;
+						return;
+					}
 					if (current) bridge.sendWallpaper(null);
 					current = previous = null;
 					return;
 				}
+				missingTrack = false;
 				if (current?.id !== track.id || current?.artistId !== track.artistId) {
 					if (current && !player.state) findPlayerModel(doc, player);
 					current = { id: track.id, artistId: track.artistId, requested: {} };
@@ -265,6 +272,7 @@
 				clearInterval(timer);
 				spectrum(null);
 				timer = previous = current = audio = null;
+				missingTrack = false;
 				player.root = player.state = null;
 				doc.removeEventListener("play", onPlay, true);
 			}

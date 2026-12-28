@@ -27,6 +27,11 @@ if (isTrustedOrigin()) {
 			ipcRenderer.invoke("appya:settings:update", partial),
 
 		sendWallpaper: (state) => ipcRenderer.send("appya:wallpaper:state", state),
+		sendTaskbar: (state) => ipcRenderer.send("appya:taskbar:state", state),
+		onTaskbarCommand: (callback) => {
+			if (typeof callback !== "function") return;
+			ipcRenderer.on("appya:taskbar:command", (_event, command) => callback(command));
+		},
 		onWallpaperError: (callback) => {
 			if (typeof callback !== "function") return;
 			ipcRenderer.on("appya:wallpaper:error", (_event, message) => callback(message));
