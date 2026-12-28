@@ -2,142 +2,142 @@
 <html lang="ru">
 
 <head>
-	<meta charset="UTF-8" />
-	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-	<title>Настройки — Yandex Tracks Downloader</title>
-	<link href="tokens.css" rel="stylesheet" />
-	<link href="options.css" rel="stylesheet" />
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Настройки — Yandex Tracks Downloader</title>
+    <link href="tokens.css" rel="stylesheet" />
+    <link href="options.css" rel="stylesheet" />
 </head>
 
 <body>
-	<div class="yyidl-container">
-		<h1 class="yyidl-heading">Настройки приложения</h1>
-		<hr class="yyidl-divider" />
+    <div class="yyidl-container">
+        <h1 class="yyidl-heading">Настройки приложения</h1>
+        <hr class="yyidl-divider" />
 
-		<form class="yyidl-form" id="settingsForm">
-			<div class="yyidl-form-group">
-				<label for="coverResolution" class="yyidl-label">Разрешение обложки:</label>
-				<select class="yyidl-select" id="coverResolution">
-					<option value="200">200x200</option>
-					<option value="400">400x400</option>
-					<option selected value="600">600x600</option>
-					<option value="800">800x800</option>
-					<option value="1000">1000x1000</option>
-				</select>
-			</div>
+        <form class="yyidl-form" id="settingsForm">
+            <div class="yyidl-form-group">
+                <label for="coverResolution" class="yyidl-label">Разрешение обложки:</label>
+                <select class="yyidl-select" id="coverResolution">
+                    <option value="200">200x200</option>
+                    <option value="400">400x400</option>
+                    <option selected value="600">600x600</option>
+                    <option value="800">800x800</option>
+                    <option value="1000">1000x1000</option>
+                </select>
+            </div>
 
-			<div class="yyidl-form-group">
-				<label for="audioQuality" class="yyidl-label">Качество звука:</label>
-				<select class="yyidl-select" id="audioQuality">
-					<option value="lq">Низкое</option>
-					<option value="nq">Среднее</option>
-					<option selected value="lossless">
-						Высокое (Lossless)
-					</option>
-				</select>
-			</div>
+            <div class="yyidl-form-group">
+                <label for="audioQuality" class="yyidl-label">Качество звука:</label>
+                <select class="yyidl-select" id="audioQuality">
+                    <option value="lq">Низкое</option>
+                    <option value="nq">Среднее</option>
+                    <option selected value="lossless">
+                        Высокое (Lossless)
+                    </option>
+                </select>
+            </div>
 
-			<div class="yyidl-form-group">
-				<label for="downloadCount" class="yyidl-label">Кол-во треков за раз:</label>
-				<select class="yyidl-select" id="downloadCount">
-					<option value="2">2 трека</option>
-					<option selected value="4">4 трека</option>
-					<option value="6">6 треков</option>
-					<option value="8">8 треков</option>
-				</select>
-				<span class="yyidl-form-hint">
-					Единовременная закачка за один проход
-				</span>
-			</div>
+            <div class="yyidl-form-group">
+                <label for="downloadCount" class="yyidl-label">Кол-во треков за раз:</label>
+                <select class="yyidl-select" id="downloadCount">
+                    <option value="2">2 трека</option>
+                    <option selected value="4">4 трека</option>
+                    <option value="6">6 треков</option>
+                    <option value="8">8 треков</option>
+                </select>
+                <span class="yyidl-form-hint">
+                    Единовременная закачка за один проход
+                </span>
+            </div>
 
-			<div class="yyidl-form-group">
-				<label for="downloadFolder" class="yyidl-label">Папка для загрузки:</label>
-				<input required class="yyidl-input" value="music/" type="text" id="downloadFolder"
-					placeholder="Например: music/%dir%/%genre%/%year%/%artist%/%album%" />
+            <div class="yyidl-form-group">
+                <label for="downloadFolder" class="yyidl-label">Папка для загрузки:</label>
+                <input required class="yyidl-input" value="music/" type="text" id="downloadFolder"
+                    placeholder="Например: music/%dir%/%genre%/%year%/%artist%/%album%" />
 
-				<!-- Кнопки выбора пути под полем ввода -->
-				<div class="path-helper-btns">
-					<button type="button" class="btn-variable" data-var="%genre%">
-						+ Жанр
-					</button>
-					<button type="button" class="btn-variable" data-var="%year%">
-						+ Год
-					</button>
-					<button type="button" class="btn-variable" data-var="%artist%">
-						+ Артист
-					</button>
-					<button type="button" class="btn-variable" data-var="%first_artist%">
-						+ Первый артист
-					</button>
-					<button type="button" class="btn-variable" data-var="%album%">
-						+ Альбом
-					</button>
-				</div>
+                <!-- Кнопки выбора пути под полем ввода -->
+                <div class="path-helper-btns">
+                    <button type="button" class="btn-variable" data-var="%genre%">
+                        + Жанр
+                    </button>
+                    <button type="button" class="btn-variable" data-var="%year%">
+                        + Год
+                    </button>
+                    <button type="button" class="btn-variable" data-var="%artist%">
+                        + Артист
+                    </button>
+                    <button type="button" class="btn-variable" data-var="%first_artist%">
+                        + Первый артист
+                    </button>
+                    <button type="button" class="btn-variable" data-var="%album%">
+                        + Альбом
+                    </button>
+                </div>
 
-				<!-- Развернутые мини-описания к переменным -->
-				<div class="variables-highlight">
-					<div class="variables-title">Переменные для путей:</div>
-					<div class="variables-list">
-						<code>%genre%</code> — Основной жанр релиза
-						(например: Pop, Rock, Rap).<br />
-						<code>%year%</code> — Год официального выпуска
-						альбома или сингла.<br />
-						<code>%artist%</code> — Полный список всех
-						исполнителей трека через запятую.<br />
-						<code>%first_artist%</code> — Имя только самого
-						первого (главного) артиста.<br />
-						<code>%album%</code> — Официальное название альбома,
-						микстейпа или EP.
-					</div>
-					<div class="variables-note">
-						* Если указать music без переменных, закачка идет
-						стандартно согласно текущему плейлисту.
-					</div>
-				</div>
-			</div>
+                <!-- Развернутые мини-описания к переменным -->
+                <div class="variables-highlight">
+                    <div class="variables-title">Переменные для путей:</div>
+                    <div class="variables-list">
+                        <code>%genre%</code> — Основной жанр релиза
+                        (например: Pop, Rock, Rap).<br />
+                        <code>%year%</code> — Год официального выпуска
+                        альбома или сингла.<br />
+                        <code>%artist%</code> — Полный список всех
+                        исполнителей трека через запятую.<br />
+                        <code>%first_artist%</code> — Имя только самого
+                        первого (главного) артиста.<br />
+                        <code>%album%</code> — Официальное название альбома,
+                        микстейпа или EP.
+                    </div>
+                    <div class="variables-note">
+                        * Если указать music без переменных, закачка идет
+                        стандартно согласно текущему плейлисту.
+                    </div>
+                </div>
+            </div>
 
-			<div class="yyidl-form-group yyidl-switch-group">
-				<label class="yyidl-switch-label" for="numberingTracks">
-					<input class="yyidl-checkbox" type="checkbox" id="numberingTracks" />
-					<span class="yyidl-switch-slider"></span>
-					<span class="yyidl-switch-text">Нумеровать имена треков</span>
-				</label>
-				<div class="yyidl-warning-msg">
-					<svg class="yyidl-warning-icon" width="14" height="14" viewBox="0 0 16 16" fill="none"
-						stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-						<path d="M8 1.5l6.5 12H1.5L8 1.5z" />
-						<path d="M8 6v4M8 12.25v.25" />
-					</svg>
-					Внимание: работает только при скачивании альбомов
-					(согласно порядку треков в релизе).
-				</div>
-				<code id="trackExample" class="music_nuber_name">
+            <div class="yyidl-form-group yyidl-switch-group">
+                <label class="yyidl-switch-label" for="numberingTracks">
+                    <input class="yyidl-checkbox" type="checkbox" id="numberingTracks" />
+                    <span class="yyidl-switch-slider"></span>
+                    <span class="yyidl-switch-text">Нумеровать имена треков</span>
+                </label>
+                <div class="yyidl-warning-msg">
+                    <svg class="yyidl-warning-icon" width="14" height="14" viewBox="0 0 16 16" fill="none"
+                        stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M8 1.5l6.5 12H1.5L8 1.5z" />
+                        <path d="M8 6v4M8 12.25v.25" />
+                    </svg>
+                    Внимание: работает только при скачивании альбомов
+                    (согласно порядку треков в релизе).
+                </div>
+                <code id="trackExample" class="music_nuber_name">
 						music_name.mp3
 					</code>
-			</div>
+            </div>
 
-			<div class="yyidl-form-group yyidl-switch-group">
-				<label class="yyidl-switch-label" for="aiSuspicion">
-					<input class="yyidl-checkbox" type="checkbox" id="aiSuspicion" />
-					<span class="yyidl-switch-slider"></span>
-					<span class="yyidl-switch-text">Пропускать треки ИИ</span>
-				</label>
-				<span class="yyidl-form-hint">
-					Ставит дизлайки треку и пропускает
-				</span>
-			</div>
+            <div class="yyidl-form-group yyidl-switch-group">
+                <label class="yyidl-switch-label" for="aiSuspicion">
+                    <input class="yyidl-checkbox" type="checkbox" id="aiSuspicion" />
+                    <span class="yyidl-switch-slider"></span>
+                    <span class="yyidl-switch-text">Пропускать треки ИИ</span>
+                </label>
+                <span class="yyidl-form-hint">
+                    Ставит дизлайки треку и пропускает
+                </span>
+            </div>
 
-			<button class="yyidl-btn yyidl-btn-primary" type="submit">
-				Сохранить настройки
-			</button>
-		</form>
+            <button class="yyidl-btn yyidl-btn-primary" type="submit">
+                Сохранить настройки
+            </button>
+        </form>
 
-		<hr class="yyidl-divider" />
-	</div>
+        <hr class="yyidl-divider" />
+    </div>
 
-	<script src="../js/core/download-queue.js" defer></script>
-	<script src="../js/sites/yandex/download-common.js" defer></script>
-	<script src="../js/options.js" defer></script>
+    <script src="../js/core/download-queue.js" defer></script>
+    <script src="../js/sites/yandex/download-common.js" defer></script>
+    <script src="../js/options.js" defer></script>
 </body>
 
 </html>

@@ -238,7 +238,7 @@ button[aria-label*="Beta "] {
 .appYa-modal-card {
     background: var(--ym-background-color-primary-enabled-content, #121212);
     color: var(--ym-controls-color-primary-text-enabled_variant, #e6e6e6);
-    width: 500px;
+    width: 580px;
     max-width: 92vw;
     max-height: 90vh;
     overflow-y: auto;
@@ -333,8 +333,48 @@ button[aria-label*="Beta "] {
     gap: var(--ym-spacer-size-xs, 0.5rem);
 }
 
-.appYa-wallpaper-panel,
-#appya-wallpaper-clock {
+.appYa-tabs, #appya-wallpaper-screen, .appYa-wallpaper-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: .85rem;
+}
+
+.appYa-tabs {
+    grid-template-columns: 1fr 1fr;
+    padding: 4px;
+    border-radius: 14px;
+    background: #8882;
+    gap: 4px;
+}
+
+.appYa-tabs button, #appya-wallpaper-screen button {
+    background: transparent;
+    padding: .7rem;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    color: inherit;
+    border: 1px solid transparent;
+    border-radius: 10px;
+}
+
+.appYa-tabs button:hover, #appya-wallpaper-screen button:hover { background: #8883; }
+.appYa-tabs button[aria-pressed="true"] { background: #fc0; color: #151515; }
+#appya-wallpaper-screen button { text-align: left; border-color: #8885; padding-inline: 1rem; }
+#appya-wallpaper-screen button[aria-pressed="true"] { background: #ffcc0010; border-color: #fc0; }
+
+#appya-wallpaper-screen span, .appYa-wallpaper-hint {
+    display: block;
+    font-size: .84rem;
+    opacity: .75;
+    font-weight: 400;
+}
+
+#appya-wallpaper-screen span { margin-top: .35rem; }
+.appYa-checkbox:focus-visible + .appYa-switch-slider { outline: 2px solid currentColor; }
+.appYa-modal-card > * { flex-shrink: 0; }
+
+.appYa-wallpaper-panel {
     display: grid;
     gap: 1rem;
 }
@@ -359,27 +399,25 @@ button[aria-label*="Beta "] {
     flex: 1 1 9rem;
 }
 
-#appya-wallpaper-clock {
-    border-block: 1px solid var(--ym-outline-color-primary-disabled, #ffffff14);
-    padding-block: 1rem;
+.appYa-wallpaper-grid {
+    border-top: 1px solid #8883;
+    padding-top: 1rem;
 }
 
-#appya-wallpaper-shade output {
+.appYa-wallpaper-field output {
     float: right;
     font-variant-numeric: tabular-nums;
 }
 
-#appya-wallpaper-shade input {
+.appYa-wallpaper-field input[type="range"] {
     width: 100%;
     margin: 0;
     accent-color: var(--ym-controls-color-primary-default-enabled, #fc0);
     cursor: pointer;
 }
 
-.appYa-wallpaper-panel[hidden],
-.appYa-wallpaper-panel [hidden],
-.appYa-modal-section[hidden] {
-    display: none;
+.appYa-modal-card [hidden] {
+    display: none !important;
 }
 
 .appYa-modal-label {

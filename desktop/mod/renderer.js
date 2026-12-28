@@ -297,18 +297,25 @@
     const setupWallpaperSettings = (card, initial) => {
         const bridge = window.appYaDesktop;
         const button = card.querySelector("#appya-wallpaper-options");
-        const enabled = card.querySelector("#appya-wallpaper-check");
+        const general = card.querySelector("#appya-wallpaper-back");
+        const switches = (fields) => fields.map(([name, text]) => `
+            <label class="appYa-switch-label">
+                <input type="checkbox" class="appYa-checkbox" name="${name}">
+                <span class="appYa-switch-slider"></span>${text}
+            </label>`).join("");
         const panel = document.createElement("div");
         panel.className = "appYa-wallpaper-panel";
         panel.hidden = true;
         panel.innerHTML = `
 			<div class="appYa-wallpaper-row">
-				<button type="button" class="appYa-btn" id="appya-wallpaper-back">← Назад</button>
+				<label class="appYa-switch-label">
+					<input type="checkbox" class="appYa-checkbox" id="appya-wallpaper-check"  />
+					<span class="appYa-switch-slider"></span>
+					<span>Музыка на рабочем столе</span>
+				</label>
 				<button type="button" class="appYa-btn appYa-btn-primary" id="appya-wallpaper-identify">Показать номера</button>
 			</div>
-			<label class="appYa-wallpaper-field">Экран
-				<select class="appYa-select" id="appya-wallpaper-screen"></select>
-			</label>
+            <div id="appya-wallpaper-screen" role="group" aria-label="Экран"></div>
 			<label class="appYa-wallpaper-field">На рабочем столе
 				<select class="appYa-select" name="view">
 					<option value="player">Плеер</option>
@@ -333,17 +340,25 @@
 					</select>
 				</label>
 			</div>
-			<div id="appya-wallpaper-clock">
-				${[["portrait", "Фото исполнителя"], ["source", "Источник над часами"], ["queue", "Очередь треков"]]
-                .map(([name, text]) => `<label class="appYa-switch-label">
-						<input type="checkbox" class="appYa-checkbox" name="${name}">
-						<span class="appYa-switch-slider"></span>${text}
-					</label>`).join("")}
+            <div class="appYa-wallpaper-grid" id="appya-wallpaper-clock">
+                ${switches([["date", "Дата"], ["seconds", "Секунды"], ["source", "Источник над часами"],
+                    ["queue", "Очередь треков"], ["portrait", "Фото исполнителя"]])}
+            </div>
+            <div class="appYa-wallpaper-grid" id="appya-wallpaper-player">
+                ${switches([["lyrics", "Текст песни"], ["progress", "Прогресс трека"], ["listeners", "Число слушателей"]])}
+            </div>
+            <div class="appYa-wallpaper-grid" id="appya-wallpaper-background">
+                ${switches([["likes", "Сердечки у любимых треков"]])}
+                <label class="appYa-wallpaper-field">
+                    <span>Размытие фона <output></output></span>
+                    <input type="range" min="0" max="15" name="blur">
+                </label>
 				<label class="appYa-wallpaper-field" id="appya-wallpaper-shade">
 					<span>Затемнение фото <output></output></span>
 					<input type="range" min="0" max="100" step="1" name="shade">
 				</label>
-			</div>
+            </div>
+            <div class="appYa-wallpaper-hint" role="status"></div>
 			<label class="appYa-switch-label">
 				<input type="checkbox" class="appYa-checkbox" id="appya-wallpaper-pause">
 				<span class="appYa-switch-slider"></span>Приостанавливать анимацию, когда экран закрыт окном
@@ -353,47 +368,67 @@
         const find = (selector) => panel.querySelector(selector);
         const screen = find("#appya-wallpaper-screen");
         const pause = find("#appya-wallpaper-pause");
-        const shade = find('[name="shade"]');
+        const enabled = find("#appya-wallpaper-check");
+        const hint = find(".appYa-wallpaper-hint");
+        function showRange(input) {
+            input.parentElement.querySelector("output").textContent = input.value + (input.name === "shade" ? "%" : " / 15");
+        }
         const controls = panel.querySelectorAll("[name]");
         let settings = initial;
         let screens = [];
         let selected;
         let saving = false;
 
+        function valuesFor(item) {
+            return settings.wallpaperScreens?.find((entry) => entry.id === item.id) || item;
+        }
+
         function showScreen() {
-            selected = screens.find((item) => String(item.id) === screen.value);
             pause.checked = settings.wallpaperAutoPause !== false;
             enabled.checked = settings.wallpaper === true;
+            screens.forEach((item, index) => {
+                const tab = screen.children[index];
+                tab.setAttribute("aria-pressed", String(selected === item));
+                const view = valuesFor(item).view;
+                tab.lastChild.textContent = view === "player" ? "Плеер" : view === "clock" ? "Часы и очередь" : "Выключено";
+            });
+            hint.textContent = !selected ? "Нет доступных экранов" : !enabled.checked
+                ? "Обои выключены. Параметры сохранятся до включения."
+                : "Изменения применяются автоматически для выбранного экрана.";
             find('[name="view"]').disabled = !selected;
-            if (!selected) {
-                find("#appya-wallpaper-motion").hidden = true;
-                find("#appya-wallpaper-clock").hidden = true;
-                return;
-            }
-            const values = settings.wallpaperScreens?.find((item) => item.id === selected.id) || selected;
+            const values = selected && valuesFor(selected);
+            const off = !values || values.view === "off";
+            find("#appya-wallpaper-motion").hidden = off;
+            find("#appya-wallpaper-background").hidden = off;
+            find("#appya-wallpaper-clock").hidden = values?.view !== "clock";
+            find("#appya-wallpaper-player").hidden = values?.view !== "player";
+            if (!values) return;
             for (const control of controls) {
                 if (control.type === "checkbox") control.checked = values[control.name];
                 else control.value = values[control.name];
+                if (control.type === "range") showRange(control);
             }
-            find("#appya-wallpaper-motion").hidden = values.view === "off";
             find("#appya-wallpaper-fps").hidden = values.animation === "static";
-            find("#appya-wallpaper-clock").hidden = values.view !== "clock";
-            find("#appya-wallpaper-shade").hidden = !values.portrait;
-            find("output").textContent = shade.value + "%";
+            find("#appya-wallpaper-shade").hidden = values.view !== "clock" || !values.portrait;
+            find('[name="likes"]').parentElement.hidden = values.view === "clock" && !values.queue;
         }
 
         function showScreens(items) {
-            const previous = screen.value;
+            selected = items.find((item) => item.id === selected?.id) || items[0];
             screens = items;
             screen.replaceChildren();
             for (const item of items) {
-                const option = document.createElement("option");
-                option.value = String(item.id);
-                option.textContent = `Экран ${item.number}${item.number === 1 ? " · Основной" : ""} · ${item.width} × ${item.height}`;
-                if (item.label) option.textContent += " · " + item.label;
-                screen.appendChild(option);
+                const tab = document.createElement("button");
+                tab.type = "button";
+                tab.textContent = `Экран ${item.number}${item.number === 1 ? " · Основной" : ""}`;
+                tab.title = [item.label, `${item.width} × ${item.height}`].filter(Boolean).join(" · ");
+                tab.appendChild(document.createElement("span"));
+                tab.addEventListener("click", () => {
+                    selected = item;
+                    showScreen();
+                });
+                screen.appendChild(tab);
             }
-            if (items.some((item) => String(item.id) === previous)) screen.value = previous;
             showScreen();
         }
 
@@ -415,7 +450,8 @@
             panel.hidden = !open;
             for (const section of card.querySelectorAll(".appYa-modal-section")) section.hidden = open;
             card.scrollTop = 0;
-            (open ? screen : button).focus();
+            general.setAttribute("aria-pressed", String(!open));
+            button.setAttribute("aria-pressed", String(open));
         }
         button.addEventListener("click", async () => {
             try {
@@ -426,7 +462,7 @@
                 showToast("Не удалось получить список экранов", true);
             }
         });
-        find("#appya-wallpaper-back").addEventListener("click", () => togglePanel(false));
+        general.addEventListener("click", () => togglePanel(false));
         find("#appya-wallpaper-identify").addEventListener("click", async () => {
             try {
                 await bridge.identifyWallpaperScreens();
@@ -434,12 +470,12 @@
                 showToast("Не удалось показать номера экранов", true);
             }
         });
-        screen.addEventListener("change", showScreen);
-        shade.addEventListener("input", () => { find("output").textContent = shade.value + "%"; });
         enabled.addEventListener("change", () => save({ wallpaper: enabled.checked }));
         pause.addEventListener("change", () => save({ wallpaperAutoPause: pause.checked }));
         for (const control of controls) {
+            if (control.type === "range") control.addEventListener("input", () => showRange(control));
             control.addEventListener("change", () => {
+                if (!selected) return;
                 const config = { id: selected.id };
                 for (const input of controls) {
                     config[input.name] = input.type === "checkbox" ? input.checked :
@@ -486,10 +522,14 @@
         card.innerHTML = `
 			<div class="appYa-modal-header">
 				<div class="appYa-modal-title">
-					AppYa Desktop Mod
+                    Настройки AppYa
 				</div>
 				<button type="button" class="appYa-modal-close" title="Закрыть" aria-label="Закрыть">${ICONS.close}</button>
 			</div>
+            <div class="appYa-tabs">
+                <button type="button" id="appya-wallpaper-back" aria-pressed="true">Общие</button>
+                <button type="button" id="appya-wallpaper-options" aria-pressed="false">Живые обои</button>
+            </div>
 
 			<div class="appYa-modal-section">
 				<div class="appYa-modal-label">Авторизация</div>
@@ -518,15 +558,6 @@
 			<div class="appYa-modal-section">
 				<div class="appYa-modal-label">Звук</div>
 				<button type="button" class="appYa-btn appYa-btn-primary" id="appya-equalizer-btn">Эквалайзер</button>
-			</div>
-
-			<div class="appYa-modal-section appYa-wallpaper-row">
-				<label class="appYa-switch-label">
-					<input type="checkbox" class="appYa-checkbox" id="appya-wallpaper-check" ${settings.wallpaper === true ? "checked" : ""} />
-					<span class="appYa-switch-slider"></span>
-					<span>Музыка на рабочем столе</span>
-				</label>
-				<button type="button" class="appYa-btn" id="appya-wallpaper-options">Настроить</button>
 			</div>
 
 			<div class="appYa-modal-section">
