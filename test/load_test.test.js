@@ -46,6 +46,7 @@ function makeManagerCtx({ concurrency = 4, tracker = null, sources = null, log =
 			},
 		},
 	});
+	run(ctx, "js/core/download-queue.js");
 	run(ctx, "js/background/download-manager.js");
 	return ctx.downloadManager;
 }

@@ -119,7 +119,7 @@ if errorlevel 1 (
     goto :fail
 )
 
-link /nologo /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /MANIFESTFILE:..\build\desktop\AppYa.exe.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\desktop\AppYa.exe ..\build\desktop\main.obj ..\build\desktop\patcher.obj ..\build\desktop\mod_extractor.obj ..\build\desktop\wallpaper.obj ..\build\desktop\resources.res kernel32.lib user32.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
+link /nologo /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /MANIFESTFILE:..\build\desktop\AppYa.exe.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\desktop\AppYa.exe ..\build\desktop\main.obj ..\build\desktop\patcher.obj ..\build\desktop\mod_extractor.obj ..\build\desktop\wallpaper.obj ..\build\desktop\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
 if errorlevel 1 (
     echo [ERROR] Linking failed with link.exe!
     goto :fail

@@ -73,7 +73,7 @@
 			addRules: rules,
 		});
 		activeDownloadRule = { taskId, tabId, runId };
-		if (runId && !matchesRun(taskId, runId, { tab: { id: tabId } }))
+		if (runId && !core.sources.get(task.source)?.matchesProcessingRun?.(taskId, runId, { tab: { id: tabId } }))
 			await clearDownloadNetworkRule(task, tabId, runId);
 	}
 
@@ -436,20 +436,10 @@
 	globalThis.appYaYoutubeResolveMedia = resolveYoutubeMedia;
 
 	function resolveYouTube(message, sender, sendResponse) {
-		const senderUrl = sender?.tab?.url;
 		const videoId = String(
 			message.data?.videoId || message.data?.pageRef?.id || "",
 		);
-		let parsedSender;
-		try {
-			parsedSender = new URL(senderUrl);
-		} catch (_) {}
-		if (
-			!sender?.tab?.id ||
-			!parsedSender ||
-			!/(^|\.)youtube\.com$/i.test(parsedSender.hostname) ||
-			!/^[-\w]{11}$/.test(videoId)
-		) {
+		if (!/^[-\w]{11}$/.test(videoId)) {
 			sendResponse({
 				success: false,
 				error: "Не удалось определить медиа",
@@ -492,11 +482,8 @@
 				return null;
 			});
 
-		let pageTimeoutId;
-		const pageTimeout = new Promise((resolve) => {
-			pageTimeoutId = setTimeout(() => resolve(null), 9000);
-		});
-		Promise.race([pagePromise, pageTimeout])
+		core.withResponseTimeout(() => pagePromise, 9000)
+			.catch(() => null)
 			.then(async (pageResult) => {
 				const result = await resolveYoutubeMedia(videoId, {
 					pageResult,
@@ -523,14 +510,14 @@
 					success: false,
 					error: error?.message || "Не удалось определить медиа",
 				});
-			})
-			.finally(() => clearTimeout(pageTimeoutId));
+			});
 		return true;
 	}
 
 	if (core.sources?.get) {
-		core.sources.get("youtube").resolve = resolveYouTube;
 		const source = core.sources.get("youtube");
+		source.resolve = resolveYouTube;
+		if (dnr) source.clearTabNetworkRule = clearDownloadNetworkRule;
 		source.refreshQueuedTask = async (task, enqueuedAt) => {
 			if (!task || !["video", "audio"].includes(task.kind)) return task;
 			const expiresSoon = [task.url, task.audioUrl].filter(Boolean).some((value) => {
@@ -566,240 +553,8 @@
 			});
 		};
 	}
-	const processor = core.sources?.get("youtube");
-	const hasOffscreen = Boolean(globalThis.chrome?.offscreen?.createDocument);
-	const offscreenPath = "html/media-offscreen.html";
-	const offscreenUrl = () => chrome.runtime.getURL(offscreenPath);
-	const runs = new Map();
-	let nextRun = 0;
-	const pendingSave = () => ({ success: true, pending: true });
-	const timedOut = { success: false, code: "SITE_DOWNLOAD_TIMEOUT", error: "YouTube processing stopped responding" };
-	const phases = { downloading: 0, video: 0, audio: 1, muxing: 2, tagging: 2, processing: 2, handoff: 3, saving: 3 };
-
-	async function withDeadline(operation, milliseconds) {
-		let timer;
-		try {
-			return await Promise.race([Promise.resolve().then(operation), new Promise((resolve) => {
-				timer = setTimeout(() => resolve(timedOut), milliseconds);
-			})]);
-		} finally {
-			clearTimeout(timer);
-		}
-	}
-
-	function ensureOffscreen() {
-		if (globalThis.appYaOffscreenCreating) return globalThis.appYaOffscreenCreating;
-		const creating = withDeadline(async () => {
-			const contexts = await chrome.runtime.getContexts?.({
-				contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [offscreenUrl()],
-			});
-			if (contexts?.length || (!contexts && await chrome.offscreen.hasDocument?.())) return;
-			await chrome.offscreen.createDocument({
-				url: offscreenPath, reasons: ["BLOBS"],
-				justification: "Download and merge YouTube media after its tab navigates or closes",
-			});
-		}, 10000).finally(() => {
-			if (globalThis.appYaOffscreenCreating === creating) globalThis.appYaOffscreenCreating = null;
-		});
-		globalThis.appYaOffscreenCreating = creating;
-		return creating;
-	}
-
-	function matchesRun(taskId, runId, sender) {
-		const run = runs.get(taskId);
-		if (!run || run.closed || run.runId !== runId) return null;
-		if (run.route === "offscreen" ? sender?.url !== offscreenUrl() : sender?.tab?.id !== run.tabId)
-			return null;
-		return run;
-	}
-
-	function settleRun(run, result) {
-		if (run.closed) return false;
-		run.closed = true;
-		clearTimeout(run.timer);
-		if (run.keepAlive) clearInterval(run.keepAlive);
-		run.resolve(result);
-		return true;
-	}
-
-	function stopRun(run) {
-		run.stopping = true;
-		try {
-			if (run.route === "offscreen") {
-				chrome.runtime.sendMessage({ target: "appya.youtube.offscreen",
-					action: "cancel", taskId: run.taskId, runId: run.runId })?.catch?.(() => {});
-			} else {
-				chrome.tabs?.sendMessage(run.tabId,
-					{ action: "appya.media.cancel-tab", taskId: run.taskId, runId: run.runId },
-					() => void chrome.runtime?.lastError)?.catch?.(() => {});
-			}
-		} catch (_) {}
-	}
-
-	function armWatchdog(run) {
-		clearTimeout(run.timer);
-		run.timer = setTimeout(() => {
-			const job = globalThis.mediaJobTracker?.jobs?.[run.taskId];
-			// Once the browser owns the file, the normal download tracker monitors it.
-			if (Number.isInteger(job?.downloadId)) settleRun(run, pendingSave());
-			else if (settleRun(run, timedOut)) stopRun(run);
-		}, 120000);
-	}
-
-	async function processRun(task, tabId, route) {
-		const taskId = core.createMediaTaskId(task);
-		const runId = globalThis.crypto?.randomUUID?.() || `${Date.now()}:${++nextRun}`;
-		const run = { taskId, tabId, route, runId,
-			closed: false, stage: 0, bytes: 0, percent: -1 };
-		const result = new Promise((resolve) => { run.resolve = resolve; });
-		runs.set(taskId, run);
-		armWatchdog(run);
-		// Keep the in-memory watchdog alive even if the offscreen document goes silent.
-		if (hasOffscreen && chrome.runtime.getPlatformInfo)
-			run.keepAlive = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 20000);
-		try {
-			if (route === "offscreen") {
-				const submit = async () => {
-					try { return await chrome.runtime.sendMessage({ target: "appya.youtube.offscreen",
-						action: "run", job: task, runId: run.runId }); }
-					catch (error) { return { success: false, unavailable: true, error: error?.message }; }
-				};
-				const accepted = await withDeadline(() => Promise.race([result, submit()]), 8000);
-				if (run.closed) return await result;
-				if (accepted === timedOut) {
-					settleRun(run, timedOut);
-					stopRun(run);
-				} else if (!accepted?.accepted) {
-					settleRun(run, accepted || { success: false, error: "Offscreen worker did not accept the download" });
-				}
-			} else {
-				try {
-					const sent = chrome.tabs.sendMessage(tabId, { action: "appya.download-via-tab", job: task, runId: run.runId },
-						(response) => settleRun(run, response || {
-							success: false, error: chrome.runtime?.lastError?.message || "Video tab did not answer",
-						}));
-					sent?.then?.((response) => settleRun(run, response),
-						(error) => settleRun(run, { success: false, error: error?.message }));
-				} catch (error) {
-					settleRun(run, { success: false, error: error?.message });
-				}
-			}
-			const response = await result;
-			if (route === "tab" && run.stopping && dnr)
-				await withDeadline(() => clearDownloadNetworkRule(task, tabId, run.runId), 3000).catch(() => {});
-			return response;
-		} finally {
-			if (runs.get(taskId) === run) runs.delete(taskId);
-		}
-	}
-
-	if (processor) {
-		processor.survivesTabClose = hasOffscreen;
-		processor.cancelHandlesTab = true;
-		processor.dispatchProcessed = async (task, tabId) => {
-			const taskId = core.createMediaTaskId(task);
-			const mayRun = () => {
-				const job = globalThis.mediaJobTracker?.jobs?.[taskId];
-				return !job || core.jobState?.isActive?.(job) !== false;
-			};
-			let failure = { success: false, error: "Video tab is unavailable for processing" };
-			if (hasOffscreen) {
-				try {
-					const ready = await withDeadline(ensureOffscreen, 10000);
-					if (ready === timedOut) return timedOut;
-					if (!mayRun()) return { success: false, error: "Download cancelled" };
-					failure = await processRun(task, tabId, "offscreen");
-					if (!failure?.unavailable && failure?.code !== "MEDIA_FETCH_FAILED") return failure;
-				} catch (error) {
-					console.warn("[appYa/youtube] Offscreen processing unavailable:", error?.message || "error");
-				}
-			}
-			if (!tabId || !mayRun()) return failure;
-			if (chrome.tabs?.get) {
-				try {
-					const tab = await withDeadline(() => chrome.tabs.get(tabId), 8000);
-					if (tab === timedOut || !processor.validateTaskSender?.(task, { tab })) return failure;
-				} catch (_) { return failure; }
-			}
-			if (!mayRun()) return failure;
-			return processRun(task, tabId, "tab");
-		};
-		processor.cancelProcessed = (taskId) => {
-			const run = runs.get(taskId);
-			if (run && !run.closed) stopRun(run);
-		};
-		processor.onJobTerminal = (job) => {
-			const run = runs.get(job.taskId);
-			if (run && !run.closed && !run.stopping && job.state !== "completed") stopRun(run);
-			if (run) settleRun(run, job.state === "completed"
-				? pendingSave() : { success: false, error: job.error || "Download interrupted" });
-			if (hasOffscreen) chrome.runtime.sendMessage({ action: "appya.media-job-update", job }).catch(() => {});
-		};
-		processor.acceptProcessingMessage = (task, data, sender) => {
-			const run = matchesRun(core.createMediaTaskId(task), data.runId, sender);
-			if (!run) return false;
-			// Only newer bytes or a forward processing phase count as activity.
-			const bytes = Number(data.bytesReceived) || 0;
-			const stage = phases[data.phase] ?? -1;
-			const percent = Number.isFinite(data.percent) ? data.percent : -1;
-			if (bytes > run.bytes || stage > run.stage || (stage >= 2 && stage === run.stage && percent > run.percent))
-				armWatchdog(run);
-			run.bytes = Math.max(run.bytes, bytes);
-			if (stage > run.stage) run.percent = percent;
-			else if (stage === run.stage) run.percent = Math.max(run.percent, percent);
-			run.stage = Math.max(run.stage, stage);
-			return true;
-		};
-	}
 
 	if (globalThis.messageRouter?.register) {
-		globalThis.messageRouter.register("appya.youtube.offscreen.heartbeat", (_message, sender, sendResponse) => {
-			sendResponse({ success: sender?.url === chrome.runtime.getURL("html/media-offscreen.html") });
-			return true;
-		});
-		globalThis.messageRouter.register("appya.youtube.offscreen.result", (message, sender, sendResponse) => {
-			const run = matchesRun(message.data?.taskId, message.data?.runId, sender);
-			sendResponse({ success: Boolean(run?.route === "offscreen" && settleRun(run, message.data)) });
-			return true;
-		});
-		globalThis.messageRouter.register("appya.youtube.offscreen.save", (message, sender, sendResponse) => {
-			const task = core.validateDownloadTask(message.data?.task);
-			const blobUrl = String(message.data?.blobUrl || "");
-			const taskId = task && core.createMediaTaskId(task);
-			const job = globalThis.mediaJobTracker?.jobs?.[taskId];
-			const run = matchesRun(taskId, message.data?.runId, sender);
-			if (run?.route !== "offscreen" || task?.source !== "youtube" ||
-				!blobUrl.startsWith(`blob:${chrome.runtime.getURL("")}`) ||
-				!core.jobState.isActive(job)) {
-				sendResponse({ success: false, error: "Invalid offscreen download" });
-				return true;
-			}
-			job.processingRunId = run.runId;
-			globalThis.mediaJobTracker.registerPendingFilename(blobUrl, task.filename, taskId);
-			chrome.downloads.download({
-				url: blobUrl,
-				filename: task.filename,
-				saveAs: false,
-				conflictAction: "uniquify",
-			}, (downloadId) => {
-				const error = chrome.runtime.lastError?.message;
-				if (error || !Number.isInteger(downloadId)) {
-					sendResponse({ success: false, error: error || "Browser did not create a download" });
-					return;
-				}
-				if (run.closed || !core.jobState.isActive(job)) {
-					chrome.downloads.cancel?.(downloadId, () => void chrome.runtime?.lastError);
-					sendResponse({ success: false, error: "Offscreen download expired" });
-					return;
-				}
-				globalThis.mediaJobTracker.start(task, downloadId, job.tabId)
-					.catch((failure) => globalThis.mediaJobTracker.fail(task, failure));
-				// A confirmed browser handoff is enough even if the worker's result is lost.
-				settleRun(run, pendingSave());
-				sendResponse({ success: true, downloadId });
-			});
-			return true;
-		});
 		globalThis.messageRouter.register(
 			["appya.youtube.network.acquire", "appya.youtube.network.release"],
 			(message, sender, sendResponse) => {
@@ -812,7 +567,7 @@
 					return true;
 				}
 				if (runId && message.action === "appya.youtube.network.acquire" &&
-					!matchesRun(core.createMediaTaskId(task), runId, sender)) {
+					!source.matchesProcessingRun?.(core.createMediaTaskId(task), runId, sender)) {
 					sendResponse({ success: false, error: "Этот запуск загрузки завершён" });
 					return true;
 				}
@@ -824,12 +579,6 @@
 					(error) => sendResponse({ success: false, error: error?.message || "Ошибка правил сети" }),
 				);
 				return true;
-			},
-		);
-		globalThis.messageRouter.register(
-			["appya.resolve-youtube"],
-			(message, sender, sendResponse) => {
-				return resolveYouTube(message, sender, sendResponse);
 			},
 		);
 	}

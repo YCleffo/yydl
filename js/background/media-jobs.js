@@ -8,19 +8,14 @@
 		popupPorts.add(port);
 		port.onDisconnect.addListener(() => popupPorts.delete(port));
 	});
-	const safeError = (error) => {
-		if (error?.code === "SITE_LOGIN_REQUIRED")
-			return "Войдите в Яндекс Музыку и повторите скачивание.";
+	const safeError = (error, source) => {
 		const messages = {
-			TRACK_UNAVAILABLE: "Яндекс Музыка не вернула ссылку на этот трек.",
-			TRACK_PREVIEW_ONLY: "Доступно только превью трека. Проверьте подписку на Яндекс Музыку.",
-			SITE_SESSION_UNAVAILABLE: "Не удалось получить ответ Яндекс Музыки. Повторите скачивание.",
 			SITE_DOWNLOAD_TIMEOUT: "Загрузка не ответила вовремя. Очередь продолжит работу.",
 			COVER_UNAVAILABLE: "У трека нет обложки. Файл без обложки не сохранён.",
 			COVER_FETCH_FAILED: "Не удалось загрузить обложку. Файл без обложки не сохранён.",
 			COVER_IMAGE_UNSUPPORTED: "Формат обложки не поддерживается. Файл без обложки не сохранён.",
-			AUDIO_FORMAT_UNSUPPORTED: "Сайт вернул неподдерживаемый формат аудио вместо MP3 или FLAC.",
-			MEDIA_RESPONSE_NOT_AUDIO: "Сайт вернул страницу вместо аудиофайла. Проверьте вход в Яндекс Музыку.",
+			AUDIO_FORMAT_UNSUPPORTED: "Сайт вернул неподдерживаемый формат аудио.",
+			MEDIA_RESPONSE_NOT_AUDIO: "Сайт вернул страницу вместо аудиофайла.",
 			FLAC_STREAM_INVALID: "Полученный FLAC-файл повреждён или имеет другой формат.",
 			FLAC_TAG_FAILED: "Не удалось добавить теги и обложку в FLAC-файл.",
 			ID3_TAG_FAILED: "Не удалось добавить ID3-теги и обложку в MP3-файл.",
@@ -35,7 +30,9 @@
 			NETWORK_FAILED: "Сетевая ошибка при сохранении файла браузером.",
 		};
 		const code = error?.code || (typeof error === "string" ? error : null);
-		if (messages[code]) return messages[code];
+		const siteMessages = globalThis.appYaCore.sources?.get(source)?.errorMessages;
+		if (siteMessages && Object.hasOwn(siteMessages, code)) return siteMessages[code];
+		if (Object.hasOwn(messages, code)) return messages[code];
 		const message = String(error?.message || error || "");
 		return /^HTTP [45]\d\d$/.test(message)
 			? message
@@ -216,6 +213,7 @@
 			await this.load();
 			const job = this.jobs[taskId];
 			if (!job || !stateMachine.isActive(job)) return job || null;
+			if (data.runId && job.processingRunId !== data.runId) return job;
 			if (Number.isFinite(data.progressAttempt) && data.progressAttempt < (job.progressAttempt || 0)) return job;
 
 			const target =
@@ -295,12 +293,13 @@
 		async fail(task, error, options = {}) {
 			await this.load();
 			const job = this.jobs[appYaCore.createMediaTaskId(task)];
-			if (!job || !stateMachine.isActive(job)) return;
+			if (!job || !stateMachine.isActive(job) ||
+				(options.generation != null && job.generation !== options.generation)) return;
 			Object.assign(
 				job,
 				stateMachine.transition(job, "failed", {
 					phase: "failed",
-					error: safeError(error),
+					error: safeError(error, job.source),
 					...(options.replacedByTaskId
 						? { replacedByTaskId: options.replacedByTaskId }
 						: {}),
@@ -447,7 +446,7 @@
 			});
 			if (job.state === "interrupted") {
 				console.warn("[appYa/download] Browser download interrupted", item.error || "unknown");
-				job.error = safeError(item.error);
+				job.error = safeError(item.error, job.source);
 				if (
 					job.downloadId &&
 					["SERVER_FORBIDDEN", "NETWORK_FAILED"].includes(item.error)
@@ -476,6 +475,7 @@
 			globalThis.downloadManager?.recordBatchTerminal?.(
 				job.taskId,
 				job.state,
+				job.generation,
 			);
 			const blobUrl = this.blobUrlByTask.get(job.taskId);
 			if (blobUrl) {

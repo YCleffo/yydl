@@ -154,115 +154,49 @@
 		);
 	}
 
-	if (globalThis.messageRouter?.register) {
-		globalThis.messageRouter.register(
-			"appya.instagram.network-candidates",
-			(message, sender, sendResponse) => {
-				if (!sender?.tab?.id) {
-					sendResponse({ success: false, candidates: [] });
-					return true;
-				}
-				const candidates =
-					globalThis.appYaInstagramNetworkCapture?.get?.(
-						sender.tab.id,
-					) || [];
-				sendResponse({ success: true, candidates });
-				return true;
-			},
-		);
+	const router = globalThis.messageRouter;
+	const source = globalThis.appYaCore.sources.get("instagram");
+	router.register("appya.instagram.network-candidates", (_message, sender, sendResponse) => {
+		const success = router.isSourceTab(source, sender);
+		const candidates = success ? appYaInstagramNetworkCapture.get(sender.tab.id) : [];
+		sendResponse({ success, candidates });
+		return true;
+	});
 
-		globalThis.messageRouter.register(
-			"appya.instagram.resolve-main",
-			(message, sender, sendResponse) => {
-				const pageRef = message.data?.pageRef;
-				const surface = String(pageRef?.surface || "");
-				const entityId = String(pageRef?.id || "").trim();
-				const activeDomSource = String(
-					message.data?.activeDomSource || "",
-				).slice(0, 4096);
-				const activeKind = ["video", "image"].includes(
-					String(message.data?.activeKind || ""),
-				)
-					? String(message.data.activeKind)
-					: "";
-				const hints =
-					message.data?.hints &&
-					typeof message.data.hints === "object"
-						? message.data.hints
-						: null;
-				if (
-					!sender?.tab?.id ||
-					!entityId ||
-					entityId.length > 160 ||
-					!["post", "reel", "reels_feed", "story"].includes(surface)
-				) {
-					sendResponse({
-						success: false,
-						error: "Invalid Instagram resolver request",
-					});
-					return true;
-				}
-				const resolverFunc = (ref) =>
-					globalThis.appYaResolveInstagramMainWorld?.(ref) || null;
-				if (
-					typeof chrome === "undefined" ||
-					!chrome.scripting?.executeScript ||
-					typeof resolverFunc !== "function"
-				) {
-					sendResponse({
-						success: false,
-						error: "MAIN-world resolver unavailable",
-					});
-					return true;
-				}
-				chrome.scripting
-					.executeScript({
-						target: { tabId: sender.tab.id },
-						world: "MAIN",
-						func: resolverFunc,
-						args: [
-							{
-								source: "instagram",
-								surface,
-								id: entityId,
-								canonicalPageUrl: String(
-									pageRef.canonicalPageUrl || "",
-								),
-								storyKind: String(pageRef.storyKind || ""),
-								username: String(pageRef.username || ""),
-								activeItemIndex:
-									pageRef.activeItemIndex != null &&
-									Number.isInteger(
-										Number(pageRef.activeItemIndex),
-									)
-										? Number(pageRef.activeItemIndex)
-										: null,
-								activeDomSource,
-								activeKind,
-								hints,
-							},
-						],
-					})
-					.then((results) => {
-						const payload = results?.[0]?.result || null;
-						sendResponse(
-							payload?.bindings?.length
-								? { success: true, payload }
-								: {
-										success: false,
-										error: "Instagram video URL not found",
-										payload,
-									},
-						);
-					})
-					.catch((error) =>
-						sendResponse({
-							success: false,
-							error: error?.message || String(error),
-						}),
-					);
-				return true;
-			},
-		);
-	}
+	source.resolve = (message, sender, sendResponse) => {
+		const { pageRef, activeDomSource, activeKind, hints } = message.data;
+		const surface = String(pageRef?.surface || "");
+		const id = String(pageRef?.id || "").trim();
+		if (!id || id.length > 160 || !["post", "reel", "reels_feed", "story"].includes(surface)) {
+			sendResponse({ success: false, error: "Invalid Instagram resolver request" });
+			return true;
+		}
+		if (!globalThis.chrome?.scripting?.executeScript) {
+			sendResponse({ success: false, error: "MAIN-world resolver unavailable" });
+			return true;
+		}
+		const index = Number(pageRef.activeItemIndex);
+		const ref = {
+			source: "instagram", surface, id,
+			canonicalPageUrl: String(pageRef.canonicalPageUrl || ""),
+			storyKind: String(pageRef.storyKind || ""),
+			username: String(pageRef.username || ""),
+			activeItemIndex: pageRef.activeItemIndex != null && Number.isInteger(index) ? index : null,
+			activeDomSource: String(activeDomSource || "").slice(0, 4096),
+			activeKind: ["video", "image"].includes(activeKind) ? activeKind : "",
+			hints: hints && typeof hints === "object" ? hints : null,
+		};
+		chrome.scripting.executeScript({
+			target: { tabId: sender.tab.id },
+			world: "MAIN",
+			func: (ref) => globalThis.appYaResolveInstagramMainWorld?.(ref) || null,
+			args: [ref],
+		}).then((results) => {
+			const payload = results?.[0]?.result || null;
+			sendResponse(payload?.bindings?.length
+				? { success: true, payload }
+				: { success: false, error: "Instagram video URL not found", payload });
+		}).catch((error) => sendResponse({ success: false, error: error?.message || String(error) }));
+		return true;
+	};
 })();

@@ -33,14 +33,15 @@ function runInContext(source, context, options) {
 				() => context.appYaCore?.downloadPlanner,
 			],
 			["js/core/media-session.js", () => context.appYaCore?.MediaSession],
+			["js/extension/content-client.js", () => context.appYaCore?.registerContentAdapter],
 			[
 				"js/core/page-bridge.js",
 				() => context.appYaCore?.createPageBridge,
 			],
+			["js/extension/download-output.js", () => context.appYaCore?.saveBlob],
 			[
 				"js/core/download-runner.js",
 				() =>
-					context.appYaCore?.saveBlob &&
 					context.appYaCore?.fetchBinaryWithProgress &&
 					context.appYaCore?.executeTabDownload,
 			],
@@ -79,6 +80,7 @@ function makeContext() {
 		"js/core/media-session.js",
 		"js/core/page-bridge.js",
 		"js/core/download-runner.js",
+		"js/extension/download-output.js",
 		"js/core/ui.js",
 		"js/core/runtime.js",
 		"js/sites/instagram/media.js",
@@ -1985,7 +1987,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 						downloads.push(msg.data);
 						return { success: true, taskId: "task-1" };
 					}
-					if (msg?.action === "appya.instagram.resolve-main") {
+					if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 						return { success: false };
 					}
 					return { success: true };
@@ -2069,7 +2071,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		body.appendChild(reel.reelContainer);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				return {
 					success: true,
 					payload: {
@@ -2216,7 +2218,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		body.appendChild(reelB.reelContainer);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				const sc = msg.data?.hints?.shortcode || "UNKNOWN";
 				return {
 					success: true,
@@ -2291,7 +2293,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		body.appendChild(reelB.reelContainer);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				return {
 					success: true,
 					payload: {
@@ -2383,7 +2385,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		});
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				return makePayload(msg.data?.hints?.shortcode || "CODE");
 			}
 			return { success: true };
@@ -2444,7 +2446,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		body.appendChild(reel.reelContainer);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				return {
 					success: true,
 					payload: {
@@ -2518,7 +2520,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		body.appendChild(reel.reelContainer);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				return {
 					success: true,
 					payload: {
@@ -2585,7 +2587,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		};
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				const sc = msg.data?.hints?.shortcode || "UNKNOWN";
 				return {
 					success: true,
@@ -2635,7 +2637,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		body.appendChild(reelC.reelContainer);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				const sc = msg.data?.hints?.shortcode || "UNKNOWN";
 				return {
 					success: true,
@@ -2811,7 +2813,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		body.appendChild(reel.reelContainer);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				const sc = msg.data?.hints?.shortcode || "UNKNOWN";
 				return {
 					success: true,
@@ -2870,7 +2872,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		body.appendChild(reelB.reelContainer);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				const sc = msg.data?.hints?.shortcode || "UNKNOWN";
 				return {
 					success: true,
@@ -2960,7 +2962,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 
 		let shouldSucceed = false;
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				if (!shouldSucceed) return { success: false };
 				return {
 					success: true,
@@ -3037,7 +3039,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		dialog.appendChild(reel.reelContainer);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				return {
 					success: true,
 					payload: {
@@ -3087,7 +3089,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 
 		let resolveCount = 0;
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				resolveCount++;
 				return {
 					success: true,
@@ -3279,7 +3281,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		const initialSrc = reel.video.src;
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				return {
 					success: true,
 					payload: {
@@ -3391,7 +3393,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 
 		const resolvedRequests = [];
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				resolvedRequests.push(msg.data);
 				const code = msg.data?.pageRef?.id;
 				assert.ok(msg.data?.hints, "Must send hints with shortcode");
@@ -3514,7 +3516,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		body.appendChild(article);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				return {
 					success: true,
 					payload: {
@@ -4031,7 +4033,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		body.appendChild(reel.reelContainer);
 
 		context.chrome.runtime.sendMessage = async (msg) => {
-			if (msg?.action === "appya.instagram.resolve-main") {
+			if (msg?.action === "appya.media.resolve" && msg.data?.source === "instagram") {
 				return {
 					success: true,
 					payload: {

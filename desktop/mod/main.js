@@ -16,34 +16,30 @@ const { DownloadManager } = require("./downloader.js");
 const { DesktopOAuthFlow } = require("./oauth.js");
 const { createWallpaper } = require("./wallpaper.js");
 const { updateTaskbar } = require("./taskbar.js");
+const { isTrustedDesktopUrl, isTrustedSender } = require("./trusted-origin.js");
+const { trackId } = require("../../js/sites/yandex/download-common.js");
 
 console.log("[AppYa/main] Desktop mod initializing...");
 
 let initialized = false;
 
-// IPC Security Helper (Requirements 10 & 11)
 function assertTrustedSender(event) {
-	if (!event) {
-		const err = new Error("ACCESS_DENIED: missing sender context");
-		err.code = "ACCESS_DENIED";
-		throw err;
-	}
+	if (!isTrustedSender(event))
+		throw Object.assign(new Error("ACCESS_DENIED: untrusted sender"), { code: "ACCESS_DENIED" });
+}
 
-	const frameUrl = event.senderFrame?.url || "";
-	const senderUrl =
-		typeof event.sender?.getURL === "function" ? event.sender.getURL() : "";
-	const effectiveUrl = frameUrl || senderUrl;
-
-	if (
-		!effectiveUrl ||
-		!effectiveUrl.startsWith("music-application://desktop")
-	) {
-		const err = new Error(
-			`ACCESS_DENIED: untrusted sender origin '${effectiveUrl}'`,
-		);
-		err.code = "ACCESS_DENIED";
-		throw err;
-	}
+function collectionRequest(payload) {
+	const { type, id, owner, title } = payload || {};
+	if (type !== "album" && type !== "playlist") throw new Error("Invalid collection type");
+	const collectionId = trackId(id);
+	if (!collectionId) throw new Error("Invalid collection ID");
+	if (owner != null && (typeof owner !== "string" || !/^[\w.-]{1,128}$/.test(owner) || /^\.{1,2}$/.test(owner)))
+		throw new Error("Invalid playlist owner");
+	return {
+		type, id: collectionId,
+		...(type === "playlist" && owner && { owner }),
+		title: typeof title === "string" ? title.slice(0, 150) : type,
+	};
 }
 
 function initAppYa() {
@@ -100,7 +96,7 @@ function initAppYa() {
 			for (const win of BrowserWindow.getAllWindows()) {
 				if (!win.isDestroyed() && win.webContents) {
 					const url = win.webContents.getURL() || "";
-					if (url.startsWith("music-application://desktop")) {
+					if (isTrustedDesktopUrl(url)) {
 						win.webContents.send(channel, data);
 					}
 				}
@@ -195,64 +191,42 @@ function initAppYa() {
 	ipcMain.handle("appya:settings:update", async (event, partial) => {
 		assertTrustedSender(event);
 		const updated = storage.updateSettings(partial);
-		wallpaper.setEnabled(updated.wallpaper);
-		if (partial?.downloadCount) {
-			downloadManager.queue.setConcurrency(partial.downloadCount);
+		wallpaper.setSettings(updated);
+		if (partial?.downloadCount !== undefined) {
+			downloadManager.queue.setConcurrency(updated.downloadCount);
 		}
 		broadcast("appya:settings:changed-event", updated);
 		return updated;
 	});
 
-	function isPlayerFrame(event) {
-		const frame = event.senderFrame;
-		return frame === event.sender.mainFrame && /^music-application:\/\/desktop(?:[/?#]|$)/.test(frame?.url);
-	}
-
+	ipcMain.handle("appya:wallpaper:screens", (event) => {
+		assertTrustedSender(event);
+		return wallpaper.getScreens();
+	});
+	ipcMain.handle("appya:wallpaper:identify", (event) => {
+		assertTrustedSender(event);
+		return wallpaper.identify();
+	});
 	ipcMain.on("appya:wallpaper:state", (event, data) => {
-		if (isPlayerFrame(event)) wallpaper.update(event.sender, data);
+		if (isTrustedSender(event)) wallpaper.update(event.sender, data);
 	});
 
 	if (process.platform === "win32") {
 		ipcMain.on("appya:taskbar:state", (event, state) => {
-			if (isPlayerFrame(event)) updateTaskbar(electron, event.sender, state);
+			if (isTrustedSender(event)) updateTaskbar(electron, event.sender, state);
 		});
 	}
 
-	ipcMain.handle("appya:download:track", async (event, trackId) => {
+	ipcMain.handle("appya:download:track", async (event, value) => {
 		assertTrustedSender(event);
-		const cleanId = String(trackId || "").trim();
-		if (!/^\d+$/.test(cleanId)) {
-			throw new Error("Invalid track ID: digits required");
-		}
-		return downloadManager.downloadSingleTrack(cleanId);
+		const id = trackId(value);
+		if (!id) throw new Error("Invalid track ID: digits required");
+		return downloadManager.downloadSingleTrack(id);
 	});
 
 	ipcMain.handle("appya:download:collection", async (event, payload) => {
 		assertTrustedSender(event);
-		if (!payload || typeof payload !== "object") {
-			throw new Error("Invalid collection payload");
-		}
-		const { type, id, owner, title } = payload;
-		if (type !== "album" && type !== "playlist") {
-			throw new Error(
-				"Invalid collection type: expected 'album' or 'playlist'",
-			);
-		}
-
-		let trackIds = [];
-		if (Array.isArray(payload.trackIds)) {
-			trackIds = payload.trackIds
-				.map((t) => String(t).trim())
-				.filter((t) => /^\d+$/.test(t));
-		}
-
-		return downloadManager.downloadCollection({
-			type,
-			id: id ? String(id).trim() : undefined,
-			owner: owner ? String(owner).trim() : undefined,
-			title: typeof title === "string" ? title.slice(0, 150) : type,
-			trackIds,
-		});
+		return downloadManager.downloadCollection(collectionRequest(payload));
 	});
 
 	ipcMain.handle("appya:download:state", async (event) => {
@@ -262,11 +236,8 @@ function initAppYa() {
 
 	ipcMain.handle("appya:download:cancel", async (event, jobId) => {
 		assertTrustedSender(event);
-		if (typeof jobId === "string") {
-			downloadManager.queue.cancelJob(jobId);
-			return { success: true };
-		}
-		return { success: false, error: "Invalid jobId" };
+		if (typeof jobId !== "string" || !jobId) return { success: false, error: "Invalid jobId" };
+		return { success: downloadManager.queue.cancelJob(jobId) };
 	});
 
 	ipcMain.handle("appya:folder:choose", async (event) => {
@@ -289,10 +260,7 @@ function initAppYa() {
 	// --- 3. Renderer & CSS Injection Lifecycle ---
 	const injectIntoWebContents = (webContents) => {
 		const url = webContents.getURL() || "";
-		// STRICT SECURITY: Only inject into the main music application window
-		if (!url.startsWith("music-application://desktop")) {
-			return;
-		}
+		if (!isTrustedDesktopUrl(url)) return;
 
 		// Inject CSS
 		try {
@@ -354,7 +322,9 @@ function initAppYa() {
 					.update(rendererJs)
 					.digest("hex");
 				equalizerReady
-					.then(() => webContents.executeJavaScript(rendererJs))
+					.then(() => {
+						if (isTrustedDesktopUrl(webContents.getURL())) return webContents.executeJavaScript(rendererJs);
+					})
 					.then(() => {
 						console.log(
 							`[AppYa/main] injected renderer.js ${rendererHash}`,
@@ -395,10 +365,7 @@ function initAppYa() {
 				win.webContents.on("did-finish-load", () => {
 					injectIntoWebContents(win.webContents);
 				});
-				const url = win.webContents.getURL() || "";
-				if (url.startsWith("music-application://desktop")) {
-					injectIntoWebContents(win.webContents);
-				}
+				injectIntoWebContents(win.webContents);
 			}
 		}
 	} catch (_) {}
@@ -415,4 +382,5 @@ try {
 module.exports = {
 	initAppYa,
 	assertTrustedSender,
+	collectionRequest,
 };

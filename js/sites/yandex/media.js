@@ -57,8 +57,7 @@
 			urlPolicy: yandexPolicy,
 			session: {
 				requiredFor: ["audio", "track", "collection"],
-				loginRequiredMessage:
-					"Войдите в Яндекс Музыку и повторите скачивание.",
+				loginRequiredMessage: globalThis.appYaYandexDownload?.errorMessages.SITE_LOGIN_REQUIRED,
 			},
 			validateTaskSender(task, sender) {
 				if (!task || !sender?.tab?.url) return false;

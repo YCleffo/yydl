@@ -18,22 +18,12 @@ chrome.runtime.sendMessage(
 	() => void chrome.runtime.lastError,
 );
 
+const yandexRules = globalThis.appYaYandexDownload;
 const applySettings = (settings) => {
 	if (!settings) return;
-	const allowed = new Set([
-		"downloadFolder",
-		"coverQuality",
-		"audioQuality",
-		"downlodadCount",
-		"numberingTracks",
-		"aiSuspicion",
-	]);
-	for (const [k, v] of Object.entries(settings)) {
-		if (!allowed.has(k)) continue;
-		try {
-			localStorage.setItem(`aYa_setting_${k}`, v);
-		} catch (_) {}
-	}
+	try {
+		localStorage.setItem("aYa_setting_aiSuspicion", settings.aiSuspicion === true);
+	} catch (_) {}
 };
 
 chrome.storage.local.get("app_setting", (res) =>
@@ -72,10 +62,7 @@ window.addEventListener("appYa:state-changed", (event) => {
 });
 
 function getYandexPageContext() {
-	const toIds = (items) =>
-		(Array.isArray(items) ? items : Object.values(items || {}))
-			.map((item) => String(item?.id || item || ""))
-			.filter((id) => /^\d+$/.test(id));
+	const toIds = yandexRules.collectionTrackIds;
 
 	const current = currentMediaTrack;
 	const page = currentMediaPage;
@@ -109,30 +96,16 @@ function getYandexPageContext() {
 			player
 				?.querySelector?.('a[href*="/artist/"]')
 				?.textContent?.trim() || "";
-		const cover = track?.coverUri || track?.albums?.[0]?.coverUri;
-		const thumbnail = cover
-			? `https://${String(cover)
-					.replace(/^https?:\/\//, "")
-					.replace(/%%/g, "300x300")}`
-			: playerImage || undefined;
-		const hdCover = cover
-			? `https://${String(cover)
-					.replace(/^https?:\/\//, "")
-					.replace(/%%/g, "1000x1000")}`
-			: undefined;
+		const cover = track?.albums?.[0]?.coverUri || track?.coverUri;
+		const thumbnail = yandexRules.coverUrl(cover, 300) || playerImage || undefined;
+		const hdCover = yandexRules.coverUrl(cover, 1000) || undefined;
 		entity = appYaCore.normalizeMediaEntity({
 			source: "yandex",
 			type: "audio",
 			id,
 			pageUrl: `https://music.yandex.ru/track/${id}`,
 			title: track?.title || playerTitle || `Трек ${id}`,
-			author:
-				(track?.artists || [])
-					.map((a) => a.name)
-					.filter(Boolean)
-					.join(", ") ||
-				playerArtist ||
-				"Яндекс Музыка",
+			author: yandexRules.trackMetadata(track).artist || playerArtist || "Яндекс Музыка",
 			thumbnail,
 			items: [],
 			bestThumbnail: hdCover
@@ -200,8 +173,8 @@ function getYandexPageContext() {
 }
 
 function yandexDeferredPlan(trackId, playlistName = "") {
-	const id = String(trackId || "");
-	if (!/^\d+$/.test(id)) return null;
+	const id = yandexRules.trackId(trackId);
+	if (!id) return null;
 	return appYaCore.downloadPlanner.defer({
 		source: "yandex",
 		entityId: id,
@@ -215,34 +188,69 @@ function yandexDeferredPlan(trackId, playlistName = "") {
 	});
 }
 
-function yandexCollectionPlans(collection) {
-	const ids = Array.isArray(collection?.trackIds) ? collection.trackIds : [];
-	const name = `${collection?.type || "collection"}/${appYaCore.sanitizeFilename(collection?.title || "collection")}`;
-	return Array.from(new Set(ids.map(String).filter((id) => /^\d+$/.test(id))))
-		.map((id) => yandexDeferredPlan(id, name))
-		.filter(Boolean);
+const yandexSession = appYaCore.createMediaSession({ source: "yandex", observe: false });
+
+async function submitYandexDownload(data) {
+	if (data.type === "track" || data.type === "audio") {
+		const plan = yandexDeferredPlan(data.trackId);
+		if (!plan) throw new Error("Медиа недоступно");
+		return yandexSession.enqueuePlan(plan);
+	}
+	if (!["album", "playlist", "chart", "artist"].includes(data.type))
+		throw new Error("Неизвестный тип коллекции");
+	const ids = Array.isArray(data.trackIds) ? data.trackIds : [];
+	const name = `${data.type}/${appYaCore.sanitizeFilename(data.title || "collection")}`;
+	const plans = [];
+	const errors = [];
+	for (const id of new Set(ids.map(String))) {
+		const plan = yandexDeferredPlan(id, name);
+		if (plan) plans.push(plan);
+		else errors.push({ error: "Не удалось определить трек" });
+	}
+	return yandexSession.enqueuePlans(plans, { errors });
 }
 
-async function queueYandexDownload(data = {}) {
-	if (!data || typeof data !== "object") return;
-	const plan = data.type === "track" ? yandexDeferredPlan(data.trackId) : null;
-	const plans = ["album", "playlist"].includes(data.type) ? yandexCollectionPlans(data) : [];
+// The page only knows its own request ID. Batch IDs stay inside the extension.
+const batchRequests = new Map();
+
+function publishBatchUpdate(batch) {
+	const requestId = batchRequests.get(batch?.batchId);
+	if (!requestId) return;
+	const { accepted, completed, failed, cancelled, pending, status } = batch;
+	window.postMessage?.({
+		source: "appya-yandex-content", type: "download-batch", requestId,
+		batch: { accepted, completed, failed, cancelled, pending, status },
+	}, location.origin);
+	if (pending === 0) batchRequests.delete(batch.batchId);
+}
+
+async function queueYandexDownload(data) {
+	if (!data || !["track", "album", "playlist"].includes(data.type)) return;
 	let response;
 	try {
-		response = plan || plans.length ? await chrome.runtime.sendMessage(plan
-			? { action: "appya.media.download", data: plan }
-			: { action: "appya.media.download-many", data: { plans } }) : null;
-	} catch (_) {}
+		response = await submitYandexDownload(data);
+	} catch (error) {
+		response = { success: false, error: error.message || "Не удалось поставить скачивание в очередь." };
+	}
 	if (typeof data.requestId !== "string") return;
+	const batchId = response.success && typeof response.batchId === "string" ? response.batchId : null;
+	if (batchId) batchRequests.set(batchId, data.requestId);
 	window.postMessage?.({
 		source: "appya-yandex-content",
 		type: "download-response",
 		requestId: data.requestId,
-		accepted: response?.success === true,
-		...(Number.isSafeInteger(response?.generation) && { generation: response.generation }),
-		...(typeof response?.taskId === "string" && { taskId: response.taskId }),
-		error: response?.success ? "" : response?.error || "Не удалось поставить скачивание в очередь.",
+		accepted: response.success === true,
+		...(Number.isSafeInteger(response.accepted) && { count: response.accepted, failed: response.failed }),
+		...(batchId && { observeBatch: true }),
+		...(Number.isSafeInteger(response.generation) && { generation: response.generation }),
+		...(typeof response.taskId === "string" && { taskId: response.taskId }),
+		error: response.error || "",
 	}, location.origin);
+	// A track may have finished before the initial acknowledgement reached the tab.
+	if (batchId) {
+		const current = await yandexSession.request("appya.media.batch.get", { batchId }).catch(() => null);
+		if (current?.batch) publishBatchUpdate(current.batch);
+	}
 }
 
 window.addEventListener("appYa:download-request", (event) => queueYandexDownload(event.detail));
@@ -340,98 +348,35 @@ function requestSite(type, trackId, settings = {}) {
 	});
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-	if (message?.action === "appya.media-job-update") {
-		if (message.job?.source === "yandex" && message.job.kind === "audio")
-			publishYandexDownloadJob(message.job);
-		return false;
-	}
-	if (message?.action === "appya.get-page-context") {
-		const context = getYandexPageContext();
-		sendResponse(context);
-		return true;
-	}
-	if (message?.action === "appya.yandex.resolve-track") {
-		const trackId = String(message.trackId || "");
-		if (!/^\d+$/.test(trackId)) {
-			sendResponse({ success: false, code: "INVALID_TRACK" });
-			return true;
+appYaCore.registerContentAdapter({
+	id: "yandex",
+	onBatchUpdate: publishBatchUpdate,
+	getPageContext: getYandexPageContext,
+	onJobUpdate(job) {
+		if (job.kind === "audio") publishYandexDownloadJob(job);
+	},
+	downloadCurrent(kind) {
+		const { entity, collection } = getYandexPageContext();
+		if (kind === "thumbnail") {
+			const plan = appYaCore.downloadPlanner.thumbnail(entity);
+			if (!plan) throw new Error("Обложка недоступна");
+			return yandexSession.enqueuePlan(plan);
 		}
-		requestSite("resolve", trackId, message.settings)
-			.then(({ result, code }) =>
-				sendResponse(
-					result
-						? { success: true, result }
-						: { success: false, code },
-				),
-			)
-			.catch(() =>
-				sendResponse({
-					success: false,
-					code: "SITE_SESSION_UNAVAILABLE",
-				}),
-			);
-		return true;
-	}
-	if (message?.action === "appya.download-current-media") {
-		const context = getYandexPageContext();
-		if (message.kind === "thumbnail") {
-			const entity = context.entity;
-			const plan = appYaCore.downloadPlanner?.thumbnail(entity);
-			if (!plan) {
-				sendResponse({ success: false, error: "Обложка недоступна" });
-				return true;
+		if (kind === "collection" && collection) return submitYandexDownload(collection);
+		if (kind === "track" || kind === "audio")
+			return submitYandexDownload({ type: kind, trackId: entity?.id });
+		throw new Error("Медиа недоступно");
+	},
+	actions: {
+		async "appya.yandex.resolve-track"(message) {
+			const trackId = String(message.trackId || "");
+			if (!/^\d+$/.test(trackId)) return { success: false, code: "INVALID_TRACK" };
+			try {
+				const { result, code } = await requestSite("resolve", trackId, message.settings);
+				return result ? { success: true, result } : { success: false, code };
+			} catch {
+				return { success: false, code: "SITE_SESSION_UNAVAILABLE" };
 			}
-			chrome.runtime
-				.sendMessage({
-					action: "appya.media.download",
-					data: plan,
-				})
-				.then((res) => sendResponse(res || { success: true }))
-				.catch((err) =>
-					sendResponse({
-						success: false,
-						error: err?.message || "Ошибка скачивания обложки",
-					}),
-				);
-			return true;
-		}
-
-		Promise.resolve()
-			.then(async () => {
-				if (message.kind === "collection" && context.collection) {
-					const plans = yandexCollectionPlans(context.collection);
-					const res = await chrome.runtime.sendMessage({
-						action: "appya.media.download-many",
-						data: { plans },
-					});
-					if (!res?.success)
-						throw new Error(
-							res?.error || "Не удалось начать скачивание",
-						);
-					return res;
-				} else if (
-					(message.kind === "track" || message.kind === "audio") &&
-					context.entity
-				) {
-					const plan = yandexDeferredPlan(context.entity.id);
-					if (!plan) throw new Error("Медиа недоступно");
-					const res = await chrome.runtime.sendMessage({
-						action: "appya.media.download",
-						data: plan,
-					});
-					if (!res?.success)
-						throw new Error(
-							res?.error || "Не удалось начать скачивание",
-						);
-					return res;
-				} else throw new Error("Медиа недоступно");
-			})
-			.then(sendResponse)
-			.catch((err) =>
-				sendResponse({ success: false, error: err.message }),
-			);
-		return true;
-	}
-	return false;
+		},
+	},
 });

@@ -157,7 +157,7 @@ test("Tab download releases temporary YouTube network access after success or fa
 		},
 		chrome: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } },
 	});
-	vm.runInContext(read("js/core/download-client.js"), context);
+	vm.runInContext(read("js/extension/download-client.js"), context);
 	const job = { source: "youtube", processors: [{ type: "mux" }] };
 	const run = () => new Promise((resolve) =>
 		listener({ action: "appya.download-via-tab", job }, {}, resolve),
@@ -233,6 +233,7 @@ test("Adaptive YouTube download fetches video and audio without overlapping netw
 		},
 	});
 	vm.runInContext(read("js/core/download-runner.js"), context);
+	vm.runInContext(read("js/extension/download-output.js"), context);
 	const job = {
 		source: "youtube",
 		entityId: "axeNSZBf8sE",

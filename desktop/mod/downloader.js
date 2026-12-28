@@ -7,9 +7,10 @@ const { pipeline } = require("node:stream/promises");
 const { randomUUID } = require("node:crypto");
 const { tagAudioBuffer, coverMime } = require("../../js/core/audio-tagger.js");
 const ID3Writer = require("../../js/vendor/browser-id3-writer.6.0.0.js");
-const { getQualityProfile } = require("./api.js");
 const rules = require("../../js/sites/yandex/download-common.js");
+const { TaskQueue, DownloadBatch } = require("../../js/core/download-queue.js");
 require("../../js/core/media.js");
+require("../../js/core/filename-builder.js");
 
 function abortable(operation, signal) {
 	if (signal.aborted) return Promise.reject(signal.reason);
@@ -24,6 +25,15 @@ function abortable(operation, signal) {
 function sanitizePathComponent(name, fallback = "unnamed") {
 	if (!name || typeof name !== "string") return fallback;
 	return globalThis.appYaCore.sanitizeFilename(name, 120, { replacement: "_", fallback });
+}
+
+function ensureTargetDirectory(base, target) {
+	const resolved = path.resolve(target);
+	const relative = path.relative(base, resolved);
+	if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative))
+		throw Object.assign(new Error("Invalid output path"), { code: "INVALID_PATH" });
+	fs.mkdirSync(resolved, { recursive: true });
+	return resolved;
 }
 
 function resolveCollision(targetFilePath) {
@@ -41,8 +51,7 @@ function resolveCollision(targetFilePath) {
 	}
 }
 
-async function readCover(uri, size, signal) {
-	const url = rules.coverUrl(uri, size);
+async function readCover(url, signal) {
 	if (!url) return null;
 	const timeout = AbortSignal.timeout(8000);
 	const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -99,194 +108,126 @@ async function writeTags(file, target, codec, metadata, signal) {
 	await fs.promises.rename(target, file);
 }
 
+function cancellationError() {
+	return Object.assign(new Error("Job cancelled"), { code: "CANCELLED" });
+}
+
 class DownloadQueue {
 	constructor(options = {}) {
-		this.concurrency = options.concurrency || 4;
+		this.tasks = new TaskQueue({ concurrency: options.concurrency || 4 });
 		this.onProgress = options.onProgress || (() => {});
-		this.queue = [];
-		this.active = new Map(); // taskId -> { item, controller }
 		this.jobs = new Map();
 		this._jobCounter = 1;
-		this._aborted = false;
+		this.lastGeneration = 0;
 	}
 
 	setConcurrency(n) {
-		this.concurrency = Math.max(1, Math.min(16, Number(n) || 4));
+		this.tasks.concurrency = Math.max(1, Math.min(16, Number(n) || 4));
 		this._tick();
 	}
 
 	createJob(type, total) {
-		const id = `job_${Date.now()}_${this._jobCounter++}`;
-		const job = {
-			id,
-			type,
-			total,
-			completed: 0,
-			failed: 0,
-			active: 0,
-			status: "active",
-			createdAt: Date.now(),
-			controllers: new Set(),
-		};
+		const now = Date.now();
+		const id = `job_${now}_${this._jobCounter++}`;
+		this.lastGeneration = Math.max(now * 1024, this.lastGeneration + 1);
+		const job = Object.assign(new DownloadBatch(total), {
+			id, type, active: 0, createdAt: now, generation: this.lastGeneration, revision: 0,
+		});
 		this.jobs.set(id, job);
 		return job;
 	}
 
 	enqueue(jobId, taskFn) {
+		const job = this.jobs.get(jobId);
+		if (!job) return Promise.reject(new Error("Unknown download job"));
+		if (job.cancelled) return Promise.reject(cancellationError());
 		return new Promise((resolve, reject) => {
-			const job = this.jobs.get(jobId);
-			if (job && job.status === "cancelled") {
-				const err = new Error("Job cancelled");
-				err.code = "CANCELLED";
-				return reject(err);
-			}
-			this.queue.push({
-				jobId,
-				taskFn,
-				resolve,
-				reject,
-				cancelled: false,
-			});
+			const taskId = randomUUID();
+			this.tasks.enqueue({ taskId, job, taskFn, resolve, reject });
+			job.accept(taskId);
 			this._tick();
 		});
 	}
 
 	cancelJob(jobId) {
 		const job = this.jobs.get(jobId);
-		if (job) {
-			job.status = "cancelled";
-			// Abort all active tasks associated with this job
-			for (const controller of job.controllers) {
-				try {
-					controller.abort();
-				} catch (_) {}
-			}
-			job.controllers.clear();
+		if (!job?.pending) return false;
+		for (const item of this.tasks.removePending((item) => item.job === job)) {
+			this.tasks.release(item);
+			job.finish(item.taskId, "cancelled");
+			item.reject(cancellationError());
 		}
-
-		// Cancel pending in queue
-		for (const item of this.queue) {
-			if (item.jobId === jobId) {
-				item.cancelled = true;
-				const err = new Error("Job cancelled");
-				err.code = "CANCELLED";
-				item.reject(err);
-			}
+		for (const item of this.tasks.active.values()) {
+			if (item.job !== job) continue;
+			job.finish(item.taskId, "cancelled");
+			item.controller.abort(cancellationError());
 		}
-
 		this._notify(jobId);
+		return true;
 	}
 
 	_tick() {
-		if (this._aborted) return;
-		while (this.active.size < this.concurrency && this.queue.length > 0) {
-			const item = this.queue.shift();
-			if (item.cancelled) continue;
-
-			const job = this.jobs.get(item.jobId);
-			if (job && job.status === "cancelled") {
-				item.cancelled = true;
-				const err = new Error("Job cancelled");
-				err.code = "CANCELLED";
-				item.reject(err);
-				continue;
-			}
-
-			const taskId = `task_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-			const controller = new AbortController();
-			if (job) job.controllers.add(controller);
-
-			this.active.set(taskId, { item, controller });
-			if (job) job.active++;
-			this._notify(item.jobId);
-
-			Promise.resolve().then(() => item.taskFn(controller.signal))
-				.then((res) => {
-					this.active.delete(taskId);
-					if (job) {
-						job.controllers.delete(controller);
-						job.active--;
-						// State machine guard: cancelled state is strictly terminal!
-						if (job.status !== "cancelled") {
-							job.completed++;
-							if (job.completed + job.failed >= job.total) {
-								job.status =
-									job.failed === 0
-										? "completed"
-										: "completed_with_errors";
-							}
-						}
-					}
-					this._notify(item.jobId);
-					if (job && job.status === "cancelled") {
-						const err = new Error("Job cancelled");
-						err.code = "CANCELLED";
-						item.reject(err);
-					} else {
-						item.resolve(res);
-					}
-					this._tick();
-				})
-				.catch((err) => {
-					this.active.delete(taskId);
-					if (job) {
-						job.controllers.delete(controller);
-						job.active--;
-						job.failed++;
-						// State machine guard: cancelled state is strictly terminal!
-						if (job.status !== "cancelled") {
-							if (job.completed + job.failed >= job.total) {
-								job.status =
-									job.completed > 0
-										? "completed_with_errors"
-										: "failed";
-							job.errorCode = err?.code || "";
-							}
-						}
-					}
-					this._notify(item.jobId);
-					item.reject(err);
-					this._tick();
-				});
+		let item;
+		while ((item = this.tasks.take())) {
+			item.controller = new AbortController();
+			item.job.active++;
+			this._notify(item.job.id);
+			this._run(item);
 		}
+	}
+
+	async _run(item) {
+		const { job, taskId, controller } = item;
+		try {
+			await Promise.resolve();
+			controller.signal.throwIfAborted();
+			const result = await item.taskFn(controller.signal);
+			controller.signal.throwIfAborted();
+			job.finish(taskId, "completed");
+			item.resolve(result);
+		} catch (error) {
+			if (controller.signal.aborted) {
+				item.reject(cancellationError());
+			} else {
+				job.finish(taskId, "failed");
+				job.errorCode = error?.code || "";
+				item.reject(error);
+			}
+		} finally {
+			job.active--;
+			this.tasks.release(item);
+			this._notify(job.id);
+			this._tick();
+		}
+	}
+
+	_snapshot(job) {
+		return {
+			jobId: job.id, type: job.type, active: job.active,
+			generation: job.generation, revision: job.revision, ...job.summary,
+		};
 	}
 
 	_notify(jobId) {
 		const job = this.jobs.get(jobId);
-		if (job) {
-			try {
-				this.onProgress({
-					jobId: job.id,
-					type: job.type,
-					trackId: job.trackId || null,
-					percent: Number.isFinite(job.percent) ? job.percent : null,
-					bytesReceived: job.bytesReceived || 0,
-					phase: job.phase || "preparing",
-					errorCode: job.errorCode || "",
-					...(job.status === "completed" && job.savedFile ? { savedFile: job.savedFile } : {}),
-					total: job.total,
-					completed: job.completed,
-					failed: job.failed,
-					active: job.active,
-					status: job.status,
-				});
-			} catch (_) {}
-		}
+		if (!job) return;
+		job.revision++;
+		try {
+			this.onProgress({
+				...this._snapshot(job),
+				trackId: job.trackId || null,
+				percent: Number.isFinite(job.percent) ? job.percent : null,
+				bytesReceived: job.bytesReceived || 0,
+				phase: job.phase || "preparing",
+				errorCode: job.errorCode || "",
+				...(job.status === "completed" && job.savedFile ? { savedFile: job.savedFile } : {}),
+			});
+		} catch (_) {}
 	}
 
 	getState() {
-		return Array.from(this.jobs.values())
-			.map((j) => ({
-				jobId: j.id,
-				type: j.type,
-				total: j.total,
-				completed: j.completed,
-				failed: j.failed,
-				active: j.active,
-				status: j.status,
-				createdAt: j.createdAt,
-			}))
-			.slice(-20);
+		return Array.from(this.jobs.values()).slice(-20)
+			.map((job) => ({ ...this._snapshot(job), createdAt: job.createdAt }));
 	}
 }
 
@@ -324,7 +265,8 @@ class DownloadManager {
 		trackId = rules.trackId(trackId);
 		if (!trackId) throw new Error("Invalid track ID");
 		const existing = this.singleTracks.get(trackId);
-		if (existing?.status === "active") return { accepted: true, jobId: existing.id, total: 1 };
+		if (existing?.status === "active")
+			return { accepted: true, jobId: existing.id, generation: existing.generation, total: 1 };
 		const settings = this.storage.getSettings();
 		const job = this.queue.createJob("single", 1);
 		job.trackId = trackId;
@@ -361,6 +303,7 @@ class DownloadManager {
 		return {
 			accepted: true,
 			jobId: job.id,
+			generation: job.generation,
 			total: 1,
 		};
 	}
@@ -419,18 +362,7 @@ class DownloadManager {
 			safeSubDir,
 		);
 
-		// Security: verify target directory does not escape download root
-		const normalizedTargetDir = path.resolve(targetDir);
-		const normalizedBase = path.resolve(baseFolder);
-		if (!normalizedTargetDir.startsWith(normalizedBase)) {
-			const err = new Error("Directory traversal detected");
-			err.code = "INVALID_PATH";
-			throw err;
-		}
-
-		if (!fs.existsSync(normalizedTargetDir)) {
-			fs.mkdirSync(normalizedTargetDir, { recursive: true });
-		}
+		const normalizedTargetDir = ensureTargetDirectory(baseFolder, targetDir);
 
 		const job = this.queue.createJob(type, trackIds.length);
 
@@ -466,6 +398,7 @@ class DownloadManager {
 		return {
 			accepted: true,
 			jobId: job.id,
+			generation: job.generation,
 			total: trackIds.length,
 		};
 	}
@@ -479,7 +412,6 @@ class DownloadManager {
 		}
 
 		const quality = settings.audioQuality || "lossless";
-		const profile = getQualityProfile(quality);
 
 		// 1. Fetch download info & metadata in parallel
 		const metadata = new AbortController();
@@ -502,60 +434,19 @@ class DownloadManager {
 			signal?.removeEventListener("abort", abortMetadata);
 		}
 
-		if (!downloadInfo || !downloadInfo.url) {
-			const err = new Error(`No download URL for track ${trackId}`);
-			err.code = "TRACK_UNAVAILABLE";
-			throw err;
-		}
-
-		if (downloadInfo.preview || trackInfo?.preview) rules.responseMedia({ result: { preview: true } });
-
-		// 2. Validate Codec and File Extension (Requirement 5 & 25)
-		let actualCodec = (downloadInfo.codec || profile.codec).toLowerCase();
-		let targetExtension = profile.ext;
-		if (actualCodec === "flac") {
-			targetExtension = ".flac";
-		} else if (actualCodec === "mp3") {
-			targetExtension = ".mp3";
-		} else if (actualCodec === "aac" || actualCodec === "m4a") {
-			targetExtension = ".m4a";
-		}
-
-		// 3. Determine target paths with directory traversal validation
+		rules.responseMedia({ result: { downloadInfo, preview: trackInfo?.preview } });
+		const collectionType = options.isAlbum ? "album" : options.collectionType;
+		const file = rules.trackFile(trackInfo, downloadInfo.codec, settings, collectionType, { allowM4a: true });
 		const baseDir = this.getDownloadFolder();
-		let targetDir = options.targetDir || baseDir;
-		const normalizedTargetDir = path.resolve(targetDir);
-		const normalizedBase = path.resolve(baseDir);
-		if (!normalizedTargetDir.startsWith(normalizedBase)) {
-			const err = new Error("Invalid output path");
-			err.code = "INVALID_PATH";
-			throw err;
-		}
-
-		if (!fs.existsSync(normalizedTargetDir)) {
-			fs.mkdirSync(normalizedTargetDir, { recursive: true });
-		}
-
-		const tags = rules.trackMetadata(trackInfo);
-		const artist = tags.artist || "Unknown Artist";
-		const title = tags.title || "Unknown Track";
-		const safeArtist = sanitizePathComponent(artist, "Unknown Artist");
-		const safeTitle = sanitizePathComponent(title, "Track");
-
-		let prefix = "";
-		const isAlbum = Boolean(options.isAlbum || options.collectionType === "album");
-		if (
-			isAlbum &&
-			settings.numberingTracks &&
-			trackInfo?.albums?.[0]?.trackPosition?.index
-		) {
-			const idx = Number(trackInfo.albums[0].trackPosition.index);
-			if (!isNaN(idx) && idx > 0) {
-				prefix = `${String(idx).padStart(2, "0")}. `;
-			}
-		}
-
-		const finalFilename = `${prefix}${safeArtist} - ${safeTitle}${targetExtension}`;
+		const normalizedTargetDir = ensureTargetDirectory(baseDir, options.targetDir || baseDir);
+		const finalFilename = globalThis.appYaCore.buildMediaPath({
+			kind: "audio",
+			author: sanitizePathComponent(file.author, "Unknown Artist"),
+			title: sanitizePathComponent(file.title, "Track"),
+			ext: file.ext,
+			index: file.index,
+			numberingTracks: file.numberingTracks,
+		});
 		const partPath = path.join(normalizedTargetDir, `.appya-${randomUUID()}.part`);
 		const taggedTemp = `${partPath}.tags.tmp`;
 		const transfer = new AbortController();
@@ -617,11 +508,10 @@ class DownloadManager {
 				throw err;
 			}
 
-			if (trackInfo && ["mp3", "flac"].includes(actualCodec)) {
-				const uri = trackInfo.albums?.[0]?.coverUri || trackInfo.coverUri;
-				const coverData = await readCover(uri, settings.coverQuality, signal);
+			if (trackInfo && ["mp3", "flac"].includes(file.codec)) {
+				const coverData = await readCover(file.coverUrl, signal);
 				try {
-					await writeTags(partPath, taggedTemp, actualCodec, { ...tags, coverData }, signal);
+					await writeTags(partPath, taggedTemp, file.codec, { ...file.metadata, coverData }, signal);
 				} catch (error) {
 					signal?.throwIfAborted();
 					console.warn("[AppYa/download] Tagging warning:", error.message);
@@ -641,7 +531,7 @@ class DownloadManager {
 				trackId,
 				filePath: targetPath,
 				fileBytes: written.size,
-				codec: actualCodec,
+				codec: file.codec,
 				bytesTotal: totalBytes || receivedBytes,
 			};
 		} catch (err) {

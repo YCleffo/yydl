@@ -281,101 +281,35 @@
 				}
 
 				const total = playlist.tracks.length;
-				core.showToast?.(
-					`Найдено треков: ${total}. Подготовка к загрузке…`,
-				);
-
-				const isAlbum =
-					playlist.is_album === true || playlist.set_type === "album";
-				const albumTitle =
-					playlist.title || (isAlbum ? "Album" : "Playlist");
-				const artist =
-					playlist.user?.username || "SoundCloud Artist";
-				const folder = `${artist} - ${albumTitle}`;
-
-				const tasks = [];
-				for (let i = 0; i < playlist.tracks.length; i++) {
-					const track = playlist.tracks[i];
-					if (!track || !track.id) continue;
-
-					const entity = main.buildTrackMediaEntity(
-						track,
-						null,
-						{
-							albumTitle,
-							trackNumber: i + 1,
-							trackTotal: total,
-							index: i,
-							pageUrl:
-								track.permalink_url || playlist.permalink_url,
-						},
-					);
-
-					if (entity && entity.items[0]) {
-						const item = entity.items[0];
-						entity.outputFolder = folder;
-						entity.numberingTracks = true;
-
-						// Deferred task to be resolved in background
-						const baseFilename = core.buildMediaFilename({
-							source: "soundcloud",
-							author: entity.author,
-							title: entity.title,
-							kind: "audio",
-							ext: "mp3",
-						});
-						const numbered = `${String(i + 1).padStart(
-							2,
-							"0",
-						)}. ${baseFilename}`;
-						const filename = `${core.sanitizePath(
-							folder,
-						)}/${numbered}`;
-						const deferredTask = core.validateDownloadTask({
-							source: "soundcloud",
-							entityId: String(track.id),
-							itemId: String(track.id),
-							kind: "audio",
-							pageUrl:
-								track.permalink_url ||
-								playlist.permalink_url ||
-								globalThis.location.href,
-							deferred: true,
-							resolverData: {
-								trackId: String(track.id),
-								albumTitle,
-								trackNumber: i + 1,
-								trackTotal: total,
-							},
-							filename,
-							formatId: "mp3",
-							mime: "audio/mpeg",
-							container: "mp3",
-							title: entity.title,
-							author: entity.author,
-							coverUrl: item.coverUrl,
-							requireCover: item.requireCover,
-							metadata: item.metadata,
-							processors: [{ type: "audio-tag" }],
-						});
-						if (deferredTask) tasks.push(deferredTask);
-					}
+				const albumTitle = playlist.title || (playlist.is_album || playlist.set_type === "album" ? "Album" : "Playlist");
+				const outputFolder = `${playlist.user?.username || "SoundCloud Artist"} - ${albumTitle}`;
+				const plans = [];
+				const errors = [];
+				for (const [index, track] of playlist.tracks.entries()) {
+					const entity = track?.id && main.buildTrackMediaEntity(track, null, {
+						albumTitle,
+						trackNumber: index + 1,
+						trackTotal: total,
+						index,
+						pageUrl: playlist.permalink_url || globalThis.location?.href,
+					});
+					const item = entity?.items[0];
+					const task = item && core.downloadPlanner.defer({
+						source: this.id, entityId: entity.id, pageUrl: entity.pageUrl,
+						resolverData: item.resolverData, formatId: "mp3", container: "mp3", mime: "audio/mpeg",
+						title: entity.title, author: entity.author,
+						filename: core.buildMediaPath({
+							source: this.id, title: entity.title, author: entity.author, kind: "audio",
+							ext: "mp3", outputFolder, index, numberingTracks: true,
+						}),
+						metadata: item.metadata, coverUrl: item.coverUrl, requireCover: item.requireCover,
+						processors: [{ type: "audio-tag" }],
+					});
+					if (task) plans.push(task);
+					else errors.push({ itemId: track?.id, error: "Трек недоступен" });
 				}
-
-				if (!tasks.length) {
-					throw new Error(
-						"Не удалось сформировать список задач для скачивания",
-					);
-				}
-
-				globalThis.chrome?.runtime?.sendMessage?.({
-					action: "appya.media.download-many",
-					data: { plans: tasks },
-				});
-
-				core.showToast?.(
-					`Добавлено в очередь загрузок: ${tasks.length} треков`,
-				);
+				const result = await this.getSession().enqueuePlans(plans, { errors });
+				core.showToast?.(core.jobState.describeBatch(result));
 
 				if (button) {
 					core.setDownloadButtonState(button, "success");
@@ -383,6 +317,7 @@
 						core.setDownloadButtonState(button, "idle");
 					}, 2500);
 				}
+				return result;
 			} catch (err) {
 				if (button) {
 					core.setDownloadButtonState(button, "error");
@@ -677,168 +612,54 @@
 	// Start Runtime with MutationObserver
 	core.startSiteRuntime({ adapter });
 
-	// Runtime Message Listener for Popup and Background
-	if (globalThis.chrome?.runtime?.onMessage?.addListener) {
-		chrome.runtime.onMessage.addListener(
-			(message, _sender, sendResponse) => {
-				if (message?.action === "appya.media-job-update" && message.job?.source === "soundcloud") {
-					if (adapter.session?.getJob()?.taskId === message.job.taskId) adapter.session.setJob(message.job);
-					else if (adapter.rememberJob(message.job)) adapter.updateButtons();
-					return false;
-				}
-				if (message?.action === "appya.get-page-context") {
-					Promise.resolve()
-						.then(async () => {
-							const playingHref = adapter.getPlayingTrackHref();
-							const pageKind = adapter.getPageKind();
-							const isPlaylist =
-								!playingHref && pageKind === "playlist";
-							const isSingleTrack =
-								!playingHref && pageKind === "track";
-							const targetUrl =
-								playingHref ||
-								(isPlaylist || isSingleTrack
-									? globalThis.location.href
-									: null);
-
-							let entity = null;
-							if (targetUrl) {
-								try {
-									const clientId = await main.getClientId();
-									if (isPlaylist) {
-										const playlist =
-											await main.resolvePlaylist(
-												targetUrl,
-												clientId,
-											);
-										entity =
-											main.buildPlaylistMediaEntity(
-												playlist,
-											);
-									} else {
-										const track = await main.resolveTrack(
-											targetUrl,
-											clientId,
-										);
-										entity = main.buildTrackMediaEntity(
-											track,
-											null,
-											{ pageUrl: targetUrl },
-										);
-									}
-								} catch (err) {
-									console.warn(
-										`${LOG_PREFIX} Context resolution error:`,
-										err,
-									);
-								}
-							}
-
-							return {
-								source: "soundcloud",
-								supported: true,
-								entity,
-								capabilities: {
-									downloadAudio: Boolean(entity),
-									downloadTrack: Boolean(entity),
-									downloadThumbnail: Boolean(
-										entity?.thumbnail ||
-											entity?.bestThumbnail,
-									),
-									downloadCollection: Boolean(
-										isPlaylist && entity,
-									),
-								},
-								job: adapter.currentJob || null,
-							};
-						})
-						.then(sendResponse)
-						.catch(() =>
-							sendResponse({
-								source: "soundcloud",
-								supported: true,
-								entity: null,
-								capabilities: { downloadAudio: false },
-								job: null,
-							}),
-						);
-					return true;
-				}
-
-				if (message?.action === "appya.download-current-media") {
-					Promise.resolve()
-						.then(async () => {
-							const kind = message.kind || "audio";
-							const playingHref = adapter.getPlayingTrackHref();
-							const pageKind = adapter.getPageKind();
-							const isPlaylist =
-								!playingHref && pageKind === "playlist";
-							const isSingleTrack =
-								!playingHref && pageKind === "track";
-							const targetUrl =
-								playingHref ||
-								(isPlaylist || isSingleTrack
-									? globalThis.location.href
-									: null);
-
-							if (!targetUrl) {
-								throw new Error(
-									"Включите трек в SoundCloud или откройте страницу трека",
-								);
-							}
-
-							if (
-								kind === "collection" ||
-								(!playingHref && pageKind === "playlist")
-							) {
-								await adapter.downloadPlaylist(targetUrl);
-								return { success: true };
-							}
-
-							if (kind === "thumbnail") {
-								const clientId = await main.getClientId();
-								const track = await main.resolveTrack(
-									targetUrl,
-									clientId,
-								);
-								const rawCover =
-									track.artwork_url ||
-									track.user?.avatar_url;
-								const coverUrl = main.normalizeArtworkUrl(
-									rawCover,
-									"t500x500",
-								);
-								if (!coverUrl)
-									throw new Error("Обложка недоступна");
-								const artist =
-									track.user?.username || "SoundCloud";
-								const title = track.title || "Track";
-								const res = await fetch(coverUrl);
-								const blob = await res.blob();
-								await core.saveBlob(blob, {
-									filename: `${core.sanitizeFilename(
-										`${artist} - ${title}`,
-									)} - cover.jpg`,
-									mimeType: "image/jpeg",
-								});
-								return { success: true };
-							}
-
-							await adapter.downloadTrack(targetUrl);
-							return { success: true };
-						})
-						.then(sendResponse)
-						.catch((err) =>
-							sendResponse({
-								success: false,
-								error: err.message || "Ошибка загрузки",
-							}),
-						);
-					return true;
-				}
-
-				return false;
-			},
-		);
+	function currentTarget() {
+		const playing = adapter.getPlayingTrackHref();
+		if (playing) return { url: playing, playlist: false };
+		const page = adapter.getPageKind();
+		return {
+			url: page === "track" || page === "playlist" ? globalThis.location.href : null,
+			playlist: page === "playlist",
+		};
 	}
+
+	async function resolveEntity({ url, playlist }) {
+		if (!url) return null;
+		const clientId = await main.getClientId();
+		if (playlist) return main.buildPlaylistMediaEntity(await main.resolvePlaylist(url, clientId));
+		const track = await main.resolveTrack(url, clientId);
+		return main.buildTrackMediaEntity(track, null, { pageUrl: url });
+	}
+
+	core.registerContentAdapter({
+		id: adapter.id,
+		onJobUpdate(job) {
+			if (adapter.session?.getJob()?.taskId === job.taskId) adapter.session.setJob(job);
+			else if (adapter.rememberJob(job)) adapter.updateButtons();
+		},
+		async getPageContext() {
+			const target = currentTarget();
+			const entity = await resolveEntity(target).catch(() => null);
+			return {
+				source: adapter.id, supported: true, entity,
+				capabilities: {
+					downloadAudio: Boolean(entity),
+					downloadTrack: Boolean(entity),
+					downloadThumbnail: Boolean(entity?.bestThumbnail),
+					downloadCollection: Boolean(target.playlist && entity),
+				},
+				job: adapter.currentJob || null,
+			};
+		},
+		async downloadCurrent(kind) {
+			const target = currentTarget();
+			if (!target.url) throw new Error("Включите трек в SoundCloud или откройте страницу трека");
+			if (kind === "thumbnail") {
+				const task = core.downloadPlanner.thumbnail(await resolveEntity(target));
+				if (!task) throw new Error("Обложка недоступна");
+				return adapter.getSession().enqueuePlan(task);
+			}
+			if (kind === "collection" || target.playlist) return adapter.downloadPlaylist(target.url);
+			return adapter.downloadTrack(target.url);
+		},
+	});
 })();

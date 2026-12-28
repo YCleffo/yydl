@@ -31,7 +31,11 @@ function fixture() {
 		clearTimeout(id) { timers.delete(id); },
 	});
 	for (const file of ["js/core/job-state.js", "js/core/media-session.js"]) vm.runInContext(source(file), ctx);
-	const session = ctx.appYaCore.createMediaSession({ source: "youtube", onUpdate: (value) => updates.push(value.getJob()) });
+	const session = ctx.appYaCore.createMediaSession({
+		source: "youtube",
+		transport: (action, data) => ctx.chrome.runtime.sendMessage({ action, data }),
+		onUpdate: (value) => updates.push(value.getJob()),
+	});
 	return { session, reads, timers, updates };
 }
 

@@ -156,6 +156,7 @@ describe("download-manager processQueue reentrance", () => {
 			},
 		});
 		ctx.globalThis = ctx;
+		run(ctx, "js/core/download-queue.js");
 		run(ctx, "js/background/download-manager.js");
 		const manager = ctx.downloadManager;
 		return manager;

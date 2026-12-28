@@ -4,112 +4,73 @@
 		const id = String(value ?? "").trim();
 		return /^\d+$/.test(id) ? id : null;
 	};
-	const rowSelectors = ["CommonTrack_root__", "HorizontalCardContainer_root__",
-		"TrackCard_root__", "TrackPlaylist_root__", "TrackAlbum_root__", "TrackRow_root__"]
-		.map((name) => `[class*="${name}"]`).join(", ");
-	const findTrackRow = (node) => node?.closest?.(rowSelectors) || node?.closest?.("[data-track-id]") || null;
-	const trackLinkId = (link) => trackId((link?.getAttribute?.("href") || link?.href || "")
-		.match(/\/track\/(\d+)(?=[/?#]|$)/)?.[1]);
-	const fiberKey = (node) =>
-		Object.keys(node || {}).find((name) => name.startsWith("__reactFiber$"));
-	function currentFiber(fiber) {
-		if (!fiber) return null;
-		let root = fiber;
-		while (root?.return) root = root.return;
-		if (fiber.alternate && root?.alternate && root.stateNode?.current === root.alternate)
-			return fiber.alternate;
-		return fiber;
+	const loginRequired = "Войдите в Яндекс Музыку и повторите скачивание.";
+	const errorMessages = Object.freeze({
+		AUTH_EXPIRED: loginRequired,
+		SITE_LOGIN_REQUIRED: loginRequired,
+		SITE_SESSION_UNAVAILABLE: "Не удалось получить ответ Яндекс Музыки. Повторите скачивание.",
+		TRACK_PREVIEW_ONLY: "Доступно только превью трека. Проверьте подписку на Яндекс Музыку.",
+		TRACK_UNAVAILABLE: "Яндекс Музыка не вернула ссылку на этот трек.",
+		AUDIO_FORMAT_UNSUPPORTED: "Сайт вернул неподдерживаемый формат аудио вместо MP3 или FLAC.",
+		MEDIA_RESPONSE_NOT_AUDIO: "Яндекс Музыка вернула пустой или неполный аудиофайл.",
+		NETWORK_ERROR: "Скачивание остановилось из-за сетевой ошибки. Попробуйте ещё раз.",
+		WRITE_FAILED: "Не удалось записать аудиофайл в папку сохранения.",
+	});
+	const profiles = Object.freeze({
+		lossless: Object.freeze({
+			id: "lossless",
+			apiQuality: "lossless",
+			codec: "flac",
+			transport: "raw",
+			ext: ".flac",
+			mime: "audio/flac",
+			description: "Lossless FLAC",
+			metadataStrategy: "vorbis",
+		}),
+		nq: Object.freeze({
+			id: "nq",
+			apiQuality: "nq",
+			codec: "mp3",
+			transport: "raw",
+			ext: ".mp3",
+			mime: "audio/mpeg",
+			description: "MP3 320 kbps",
+			metadataStrategy: "id3v2",
+		}),
+		lq: Object.freeze({
+			id: "lq",
+			apiQuality: "lq",
+			codec: "mp3",
+			transport: "raw",
+			ext: ".mp3",
+			mime: "audio/mpeg",
+			description: "MP3 192 kbps",
+			metadataStrategy: "id3v2",
+		}),
+	});
+	const QUALITY_PROFILES = Object.freeze({ ...profiles, high: profiles.nq, standard: profiles.lq });
+
+	function getQualityProfile(value) {
+		const key = String(value || "").toLowerCase();
+		return Object.hasOwn(QUALITY_PROFILES, key) ? QUALITY_PROFILES[key] : profiles.lossless;
 	}
-	function propsTrackId(props, { includeEntityMeta = false } = {}) {
-		const candidates = includeEntityMeta
-			? [props?.entityMeta, props?.track, props?.trackId]
-			: [props?.track, props?.trackId];
-		for (const value of candidates) {
-			const id = trackId(value && typeof value === "object" ? value.id : value);
-			if (id) return id;
+	const audioQuality = (value) => getQualityProfile(value).apiQuality;
+
+	function audioFormat(codec, quality, { allowM4a = false } = {}) {
+		const actual = String(codec || getQualityProfile(quality).codec).toLowerCase();
+		if (actual === "flac" || actual === "mp3") {
+			const { ext, mime } = actual === "flac" ? profiles.lossless : profiles.nq;
+			return { codec: actual, ext, mime };
 		}
-		return null;
+		if (allowM4a && (actual === "aac" || actual === "m4a"))
+			return { codec: actual, ext: ".m4a", mime: "audio/mp4" };
+		throw Object.assign(new Error(errorMessages.AUDIO_FORMAT_UNSUPPORTED), { code: "AUDIO_FORMAT_UNSUPPORTED" });
 	}
-	function ancestorTrackId(node, options = {}, maxDepth = 12) {
-		const key = fiberKey(node);
-		if (!key) return null;
-		let fiber = currentFiber(node[key]);
-		for (let depth = 0; fiber && depth < maxDepth; depth++, fiber = fiber.return) {
-			const host = fiber.stateNode;
-			if (host?.nodeType === 1 && host !== node && !node.contains?.(host)) break;
-			const id = propsTrackId(fiber.memoizedProps, options);
-			if (id) return id;
-		}
-		return null;
-	}
-	function descendantTrackId(node, options = {}) {
-		const key = fiberKey(node);
-		if (!key) return null;
-		const rootFiber = currentFiber(node[key]);
-		if (!rootFiber?.child) return null;
-		const stack = [[rootFiber.child, 0]];
-		let visited = 0;
-		while (stack.length && visited < 600) {
-			const [fiber, depth] = stack.pop();
-			visited++;
-			const id = propsTrackId(fiber.memoizedProps, options);
-			if (id) return id;
-			if (depth >= 20) continue;
-			if (fiber.sibling) stack.push([fiber.sibling, depth]);
-			if (fiber.child) stack.push([fiber.child, depth + 1]);
-		}
-		return null;
-	}
-	function nativeRowTrackId(row) {
-		// Some native cards render a title span instead of a track link, including offline cards.
-		return ancestorTrackId(row);
-	}
-	function rowTrackId(row) {
-		if (!row) return null;
-		const marked = row?.querySelector?.("[data-track-id]");
-		const link = row.querySelector?.('a[href*="/track/"]');
-		return trackId(row.dataset?.trackId ?? row.getAttribute?.("data-track-id")) ||
-			nativeRowTrackId(row) ||
-			(!link || findTrackRow(link) === row ? trackLinkId(link) : null) ||
-			(marked && findTrackRow(marked) === row
-				? trackId(marked.dataset?.trackId ?? marked.getAttribute?.("data-track-id")) : null);
-	}
-	function playingTrackId(document) {
-		const surfaces = ['[class*="PlayerBarDesktop"]', '[class*="VibePlayerBar"]',
-			'section[class*="PlayerBar"]', '[class*="VibePage_player"]',
-			'[class*="FullscreenPlayer"][class*="meta"]', '[class*="FullscreenPlayerDesktopControls"]'];
-		for (const surface of surfaces) {
-			const id = trackLinkId(document?.querySelector?.(`${surface} a[href*="/track/"]`));
-			if (id) return id;
-		}
-		// Generative playback ("Моя волна") renders the player bar without a track link.
-		// The player-bar React tree still receives the current entityMeta/track props.
-		for (const surface of surfaces) {
-			const node = document?.querySelector?.(surface);
-			if (!node) continue;
-			const id = ancestorTrackId(node, { includeEntityMeta: true }, 8) ||
-				descendantTrackId(node, { includeEntityMeta: true });
-			if (id) return id;
-		}
-		return null;
-	}
-	function menuTrackTarget(menu, document, getPlaying) {
-		const triggerId = menu?.getAttribute?.("aria-labelledby");
-		let trigger = triggerId ? document.getElementById(triggerId) : null;
-		if (!trigger && menu?.id) {
-			const escaped = globalThis.CSS?.escape?.(menu.id);
-			if (escaped || /^[\w:-]+$/.test(menu.id))
-				trigger = document.querySelector(`[aria-controls="${escaped || menu.id}"]`);
-		}
-		if (!trigger?.closest || trigger.isConnected === false) return null;
-		const row = findTrackRow(trigger);
-		if (row) return { type: "track", trackId: rowTrackId(row), trigger };
-		const player = ['[class*="PlayerBarDesktop"]', '[class*="VibePlayerBar"]',
-			'section[class*="PlayerBar"]', '[class*="VibePage_player"]',
-			'[class*="FullscreenPlayer"]'].some((selector) => trigger.closest(selector));
-		return player
-			? { type: "player", trackId: trackId(getPlaying()), trigger }
-			: { type: "other", trigger };
+
+	function collectionTrackIds(rawItems, { deduplicate = true } = {}) {
+		const items = Array.isArray(rawItems) ? rawItems : Object.values(rawItems || {});
+		const ids = items.map((item) => trackId(item?.track?.id ?? item?.id ?? item)).filter(Boolean);
+		return deduplicate ? [...new Set(ids)] : ids;
 	}
 	function collectionRoute(pathname) {
 		const album = pathname?.match(/^\/album\/(\d+)(?:\/|$)/);
@@ -117,14 +78,6 @@
 		const playlist = pathname?.match(/^\/(?:users\/([^/]+)\/)?playlists?\/(\d+)(?:\/|$)/);
 		if (!playlist) return null;
 		return { type: "playlist", id: playlist[2], owner: playlist[1] };
-	}
-	function buttonState(job) {
-		if (!job) return "idle";
-		const state = job.state || job.status;
-		if (state === "completed") return "success";
-		if (["failed", "cancelled", "interrupted", "completed_with_errors"].includes(state)) return "error";
-		if (["saving", "processing"].includes(state) || ["saving", "waiting_network"].includes(job.phase)) return "pending";
-		return Number(job.bytesReceived) > 0 ? "loading" : "pending";
 	}
 	function responseTrack(data, id) {
 		return Array.isArray(data?.result)
@@ -135,26 +88,44 @@
 		const result = data?.result;
 		const media = result?.downloadInfo;
 		if (media?.preview || result?.preview) {
-			throw Object.assign(new Error("Трек доступен только в превью. Проверьте подписку на Яндекс Музыку."),
+			throw Object.assign(new Error(errorMessages.TRACK_PREVIEW_ONLY),
 				{ code: "TRACK_PREVIEW_ONLY" });
 		}
 		if (typeof media?.url !== "string" || !media.url) {
-			throw Object.assign(new Error("Яндекс Музыка не вернула ссылку на этот трек."),
+			throw Object.assign(new Error(errorMessages.TRACK_UNAVAILABLE),
 				{ code: "TRACK_UNAVAILABLE" });
 		}
 		return media;
 	}
-	function audioQuality(value) {
-		const key = String(value || "").toLowerCase();
-		if (key === "high" || key === "nq") return "nq";
-		if (key === "standard" || key === "lq") return "lq";
-		return "lossless";
+	function normalizeTrack(raw) {
+		if (!raw || !trackId(raw.id)) return null;
+		const album = raw.albums?.[0] || {};
+		const coverUri = album.coverUri || raw.coverUri || "";
+		return {
+			id: trackId(raw.id),
+			title: String(raw.title || "Track"),
+			artists: (Array.isArray(raw.artists) ? raw.artists : [])
+				.map((a) => ({ name: String(a?.name || "") }))
+				.filter((a) => a.name),
+			albums: [
+				{
+					title: String(album.title || ""),
+					year: Number(album.year) || null,
+					genre: String(album.genre || ""),
+					coverUri: String(coverUri),
+					trackCount: Number(album.trackCount) || null,
+					trackPosition: {
+						index: Number(album.trackPosition?.index) || null,
+					},
+				},
+			],
+		};
 	}
 	function trackMetadata(track) {
 		const album = track?.albums?.[0] || {};
 		return {
 			title: track?.title,
-			artist: (track?.artists || []).map((artist) => artist.name).filter(Boolean).join(", "),
+			artist: (Array.isArray(track?.artists) ? track.artists : []).map((artist) => artist?.name).filter(Boolean).join(", "),
 			album: album.title,
 			year: album.year,
 			genre: album.genre,
@@ -175,8 +146,24 @@
 			return "";
 		}
 	}
-	const rules = Object.freeze({ trackId, findTrackRow, rowTrackId, playingTrackId, menuTrackTarget, buttonState,
-		collectionRoute, responseTrack, responseMedia, audioQuality, trackMetadata, coverUrl });
+	function trackFile(track, codec, settings = {}, collectionType, options) {
+		const metadata = trackMetadata(track);
+		const number = Number(metadata.trackNumber);
+		return {
+			...audioFormat(codec, settings.audioQuality, options),
+			metadata,
+			title: metadata.title || "Unknown Track",
+			author: metadata.artist || "Unknown Artist",
+			index: Number.isSafeInteger(number) && number > 0 ? number - 1 : null,
+			numberingTracks: collectionType === "album" && settings.numberingTracks === true,
+			coverUrl: coverUrl(track?.albums?.[0]?.coverUri || track?.coverUri, settings.coverQuality),
+		};
+	}
+	const rules = Object.freeze({
+		trackId, collectionRoute, collectionTrackIds, responseTrack, responseMedia, normalizeTrack,
+		QUALITY_PROFILES, getQualityProfile, audioQuality, audioFormat, trackMetadata, trackFile,
+		coverUrl, errorMessages,
+	});
 	if (typeof module !== "undefined" && module.exports) module.exports = rules;
 	else globalThis.appYaYandexDownload = rules;
 })();

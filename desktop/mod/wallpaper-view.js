@@ -59,12 +59,37 @@ function createGpuWave(canvas) {
 	};
 }
 
-function createWave(canvas) {
+function createMotion(doc) {
+	const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+	return {
+		animation: "wave", fps: 60, paused: false, portrait: true, source: true, queue: true, shade: 69,
+		get matches() { return reduced.matches || this.paused || this.animation === "static"; },
+		get reactive() { return this.animation === "wave" || this.animation === "pulse"; },
+		set(options) {
+			Object.assign(this, options);
+			doc.body.dataset.animation = this.animation;
+			doc.body.classList.toggle("hide-likes", this.likes === false);
+			doc.body.classList.toggle("show-seconds", this.seconds === true);
+			doc.body.style.setProperty("--background-blur", (this.blur ?? 7) + "vmin");
+			doc.body.classList.toggle("paused", this.paused);
+			doc.body.style.setProperty("--drift-steps", this.fps * 30);
+			doc.body.style.setProperty("--portrait-opacity", (100 - this.shade) / 100);
+			if (this.matches) {
+				for (const animation of doc.getAnimations()) {
+					if (animation.animationName !== "drift") animation.finish();
+				}
+			}
+		},
+	};
+}
+
+function createWave(canvas, motion = createMotion(canvas.ownerDocument)) {
 	const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 	const glow = canvas.ownerDocument.getElementById("halo");
-	let draw = createGpuWave(canvas);
+	let draw;
 	let frame;
 	let lastTime;
+	let nextFrame = 0;
 	let phase = 0;
 	let levels = [0, 0, 0];
 	let target = [0, 0, 0];
@@ -73,12 +98,14 @@ function createWave(canvas) {
 	let beat = 0;
 	let playing = false;
 
-	// Keep the same motion on systems where Chromium cannot create a GPU context.
-	if (!draw) {
+	function createDraw() {
+		const gpu = createGpuWave(canvas);
+		if (gpu) return gpu;
+		// Keep the same motion on systems where Chromium cannot create a GPU context.
 		const ctx = canvas.getContext("2d");
 		const center = canvas.width / 2;
 		let lastDraw = -Infinity;
-		draw = (phase, [bass, mids, highs], beat) => {
+		return (phase, [bass, mids, highs], beat) => {
 			if (!ctx || lastTime - lastDraw < 1000 / 30) return;
 			lastDraw = lastTime;
 			ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -100,32 +127,41 @@ function createWave(canvas) {
 	}
 
 	function animate(now) {
-		const dt = Math.min(0.05, (now - (lastTime ?? now)) / 1000);
+		frame = requestAnimationFrame(animate);
+		// Follow the display clock without drawing at 120/144/240 Hz.
+		const interval = 1000 / motion.fps;
+		if (now + 0.1 < nextFrame) return;
+		if (now - nextFrame >= interval) nextFrame = now;
+		nextFrame += interval;
+		const dt = Math.min(0.1, (now - (lastTime ?? now)) / 1000);
 		lastTime = now;
 		const blend = 1 - Math.exp(-dt * 16);
 		for (let i = 0; i < 3; i++) levels[i] += (target[i] - levels[i]) * blend;
 		attack *= Math.exp(-dt * 5);
 		beat += (attack - beat) * (1 - Math.exp(-dt * 32));
 		phase += dt * (0.55 + levels[1] * 0.5);
-		draw(phase, levels, beat);
+		if (motion.animation === "wave") {
+			draw ||= createDraw();
+			draw(phase, levels, beat);
+		}
 		const opacity = beat > 0.01 ? beat : 0;
 		if (opacity || glow.style.opacity !== "0") glow.style.opacity = opacity;
-		frame = requestAnimationFrame(animate);
 	}
 
 	function sync() {
-		if (playing && !reducedMotion.matches) {
+		if (playing && motion.reactive && !motion.matches) {
 			if (!frame) frame = requestAnimationFrame(animate);
 		} else {
 			cancelAnimationFrame(frame);
 			frame = lastTime = null;
+			nextFrame = 0;
 			glow.style.opacity = 0;
 		}
 	}
 	reducedMotion.addEventListener("change", sync);
-	canvas.addEventListener("webglcontextrestored", () => { draw = createGpuWave(canvas) || draw; });
+	canvas.addEventListener("webglcontextrestored", () => { draw = null; });
 	return (active, bands) => {
-		playing = active;
+		playing = active && motion.reactive && !motion.paused;
 		if (bands) {
 			target = bands;
 			// Respond to bass attacks above the recent average, not sustained loudness.
@@ -148,10 +184,9 @@ function swipe(old, next, direction, axis, distance) {
 	next.animate([{ transform: move(1), opacity: 0 }, { transform: "none", opacity: 1 }], options);
 }
 
-function createCover(doc, onClear) {
+function createCover(doc, motion, onClear) {
 	const front = doc.getElementById("cover");
 	const back = doc.getElementById("colors");
-	const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 	let cover;
 	return function setCover(url, direction = 1) {
 		if (url === cover) return;
@@ -172,8 +207,13 @@ function createCover(doc, onClear) {
 			while (back.children.length > 1) back.firstElementChild.remove();
 			const previous = back.firstElementChild;
 			back.append(image);
-			requestAnimationFrame(() => image.classList.add("visible"));
-			if (previous) setTimeout(() => previous.remove(), 1250);
+			if (motion.matches) {
+				image.classList.add("visible");
+				previous?.remove();
+			} else {
+				requestAnimationFrame(() => image.classList.add("visible"));
+				if (previous) setTimeout(() => previous.remove(), 1250);
+			}
 			if (onClear) {
 				const next = image.cloneNode();
 				const old = front.lastElementChild;
@@ -189,8 +229,7 @@ function createCover(doc, onClear) {
 	};
 }
 
-function createRollingText(element) {
-	const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+function createRollingText(element, motion) {
 	const digits = [];
 	let previous;
 	return (text) => {
@@ -232,6 +271,27 @@ function trackDirection(previous, next) {
 	return offset < 0 ? -1 : 1;
 }
 
+function createArtistPhoto(image) {
+	let currentCutout;
+	let fallback;
+	function display(url, cutout) {
+		image.classList.toggle("cutout", cutout);
+		image.hidden = !url;
+		if (url) image.src = url;
+		else image.removeAttribute("src");
+	}
+	image.onerror = () => {
+		if (image.classList.contains("cutout")) display(fallback, false);
+		else image.hidden = true;
+	};
+	return (photo, cutout) => {
+		if (cutout === currentCutout && photo === fallback) return;
+		currentCutout = cutout;
+		fallback = photo;
+		display(cutout || photo, Boolean(cutout));
+	};
+}
+
 function createQueueRow(queue, offset, meter, motion) {
 	const doc = queue.ownerDocument;
 	const row = queue.appendChild(doc.createElement("li"));
@@ -246,7 +306,12 @@ function createQueueRow(queue, offset, meter, motion) {
 		const info = panel.appendChild(doc.createElement("div"));
 		const title = info.appendChild(doc.createElement("strong"));
 		const artist = info.appendChild(doc.createElement("span"));
-		return { panel, art, title, artist };
+		const heart = panel.appendChild(doc.createElement("span"));
+		heart.className = "like";
+		heart.hidden = true;
+		heart.setAttribute("role", "img");
+		heart.setAttribute("aria-label", "В любимых");
+		return { panel, art, title, artist, heart };
 	});
 	if (offset === 0) {
 		row.setAttribute("aria-current", "true");
@@ -257,10 +322,14 @@ function createQueueRow(queue, offset, meter, motion) {
 	let previous;
 	return (item, direction) => {
 		if (previous?.id === item?.id && previous?.title === item?.title &&
-			previous?.artist === item?.artist && previous?.cover === item?.cover) return;
+			previous?.artist === item?.artist && previous?.cover === item?.cover) {
+			panels[active].heart.hidden = !item?.liked;
+			previous = item;
+			return;
+		}
 		const old = panels[active].panel;
 		active = 1 - active;
-		const { panel, art, title, artist } = panels[active];
+		const { panel, art, title, artist, heart } = panels[active];
 		for (const layer of [old, panel]) {
 			for (const animation of layer.getAnimations()) animation.cancel();
 		}
@@ -268,6 +337,7 @@ function createQueueRow(queue, offset, meter, motion) {
 		panel.removeAttribute("aria-hidden");
 		panel.hidden = !item;
 		if (item) {
+			heart.hidden = !item.liked;
 			title.textContent = item.title;
 			artist.textContent = item.artist;
 			if (item.cover) art.src = item.cover;
@@ -288,28 +358,35 @@ function createQueueRow(queue, offset, meter, motion) {
 	};
 }
 
-function createClock(doc) {
+function createClock(doc, motion = createMotion(doc)) {
 	doc.querySelector("main").hidden = true;
 	doc.getElementById("clock").hidden = false;
-	const showTime = createRollingText(doc.getElementById("clock-time"));
-	const showDate = createRollingText(doc.getElementById("clock-date"));
+	const source = doc.getElementById("clock-source");
+	const showPhoto = createArtistPhoto(doc.getElementById("clock-artist"));
+	const showTime = createRollingText(doc.getElementById("clock-time"), motion);
+	const showDate = createRollingText(doc.getElementById("clock-date"), motion);
 	const queue = doc.getElementById("queue");
-	const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+	const art = doc.getElementById("art");
+	doc.getElementById("clock-heading").prepend(art);
+	const wave = createWave(doc.getElementById("wave"), motion);
 	const meter = doc.createElement("div");
 	meter.id = "meter";
 	meter.setAttribute("aria-hidden", "true");
 	const bars = Array.from({ length: 3 }, () => meter.appendChild(doc.createElement("i")));
 	const rows = [-1, 0, 1, 2].map((offset) => createQueueRow(queue, offset, meter, motion));
-	const setCover = createCover(doc);
+	const setCover = createCover(doc, motion);
 	const timeFormat = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+	const secondsFormat = new Intl.DateTimeFormat("ru-RU", { timeStyle: "medium" });
 	const dateFormat = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long" });
 	let current;
+	let clockTimer;
 	function tick() {
 		const now = new Date();
-		showTime(timeFormat.format(now));
+		showTime((motion.seconds ? secondsFormat : timeFormat).format(now));
 		const day = dateFormat.format(now);
 		showDate(day[0].toUpperCase() + day.slice(1));
-		setTimeout(tick, 60000 - now.getTime() % 60000);
+		const interval = motion.seconds ? 1000 : 60000;
+		clockTimer = setTimeout(tick, interval - now.getTime() % interval);
 	}
 	tick();
 
@@ -322,23 +399,46 @@ function createClock(doc) {
 	}
 
 	return (data) => {
+		if (motion.paused) {
+			clearTimeout(clockTimer);
+			clockTimer = null;
+			wave(false);
+			return;
+		}
+		if (!clockTimer || data.title) {
+			clearTimeout(clockTimer);
+			doc.getElementById("clock-date").style.visibility = motion.date === false ? "hidden" : "";
+			tick();
+		}
 		const changed = data.title && current && data.id !== current.id;
 		const direction = changed ? trackDirection(current, data) : 0;
 		if (data.title) {
-			if (data.id !== current?.id) setLevels();
+			if (data.id !== current?.id) {
+				setLevels();
+				wave(false);
+			}
 			current = data;
+			source.textContent = motion.source ? data.source || "" : "";
+			if (motion.portrait) showPhoto(data.photo, data.cutout);
+			else showPhoto("");
+			queue.style.visibility = motion.queue ? "" : "hidden";
 			setCover(data.cover);
 		}
 		if (!current || data.id !== current.id) return;
 		if (data.levels) {
-			if (current.playing) setLevels(data.levels);
+			if (current.playing && !motion.matches) {
+				if (motion.queue) setLevels(data.levels);
+				wave(true, data.levels);
+			}
 			return;
 		}
 		if (data.playing !== undefined) {
 			current.playing = data.playing;
 			if (!data.playing) setLevels();
 		}
-		if (!data.queue) return;
+		wave(current.playing);
+		if (motion.matches) setLevels();
+		if (!data.queue || !motion.queue) return;
 		current.queue = data.queue;
 		for (const [index, show] of rows.entries()) {
 			const offset = index - 1;
@@ -347,24 +447,25 @@ function createClock(doc) {
 	};
 }
 
-function createView(doc) {
+function createView(doc, motion = createMotion(doc)) {
 	const byId = (id) => doc.getElementById(id);
 	const main = doc.querySelector("main");
 	const lyrics = byId("lyrics");
-	const photo = byId("photo");
+	const showPhoto = createArtistPhoto(byId("photo"));
+	const titleLike = byId("title-like");
 	const elapsed = byId("elapsed");
-	const wave = createWave(byId("wave"));
-	const setCover = createCover(doc, () => {
+	const wave = createWave(byId("wave"), motion);
+	const setCover = createCover(doc, motion, () => {
 		cover = "";
 		wave(false);
 	});
-	const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 	const numberFormat = new Intl.NumberFormat("ru-RU");
 	const plural = new Intl.PluralRules("ru-RU");
 	const listeners = { one: "слушатель", few: "слушателя", many: "слушателей" };
 	let track;
 	let cover;
 	let lines = [];
+	let showLyrics;
 	let active = -2;
 	let timer;
 	let timeOrigin;
@@ -373,7 +474,7 @@ function createView(doc) {
 		if (!lines.length) return;
 		const index = lines.findLastIndex((line) => line.fromSec <= position);
 		if (index === active) return;
-		const animate = active !== -2 && track.playing && !reducedMotion.matches;
+		const animate = active !== -2 && track.playing && !motion.matches;
 		const direction = index > active ? 1 : -1;
 		active = index;
 		const start = Math.max(0, Math.min(index - 1, lines.length - 3));
@@ -418,16 +519,24 @@ function createView(doc) {
 		const offset = track.playing ? (performance.now() - timeOrigin) * track.speed / 1000 : 0;
 		const position = Math.min(track.position + offset, track.duration || Infinity);
 		elapsed.style.transform = "scaleX(" + (track.duration ? position / track.duration : 0) + ")";
-		byId("time").textContent = formatTime(position);
+		const time = byId("time");
+		const value = formatTime(position);
+		if (time.textContent !== value) time.textContent = value;
 		showLine(position);
 		if (track.duration && position >= track.duration) {
 			clearInterval(timer);
+			timer = null;
 			wave(false);
 		}
 	}
 
-	photo.onerror = () => { photo.hidden = true; };
 	return (data) => {
+		if (motion.paused) {
+			clearInterval(timer);
+			timer = null;
+			wave(false);
+			return;
+		}
 		if (data.levels) {
 			if (track?.playing && cover && track.id === data.id) wave(true, data.levels);
 			return;
@@ -451,14 +560,14 @@ function createView(doc) {
 			const title = doc.querySelector("h1");
 			const artist = byId("artist");
 			title.textContent = data.title;
+			titleLike.hidden = !data.liked;
 			byId("artist").hidden = !data.artist;
 			byId("name").textContent = data.artist;
+			byId("listeners").hidden = motion.listeners === false;
 			byId("listeners").textContent = data.listeners
 				? numberFormat.format(data.listeners) + " " + listeners[plural.select(data.listeners)] + " за месяц" : "";
-			photo.hidden = !data.photo;
-			if (data.photo && photo.src !== data.photo) photo.src = data.photo;
-			if (!data.photo) photo.removeAttribute("src");
-			if (changed && track && !reducedMotion.matches) {
+			showPhoto(data.photo);
+			if (changed && track && !motion.matches) {
 				for (const [element, delay] of [[title, 0], [artist, 65]]) {
 					element.animate([
 						{ transform: "translateX(" + direction * 4 + "%)", opacity: 0 },
@@ -466,10 +575,13 @@ function createView(doc) {
 					], { duration: 460, delay, fill: "backwards", easing: "ease-out" });
 				}
 			}
-			if (changed || track.text !== data.text || JSON.stringify(track.lines) !== JSON.stringify(data.lines)) {
-				lines = data.lines?.filter((line) => line.text.trim()) || [];
+			if (changed || showLyrics !== motion.lyrics || track.text !== data.text ||
+				JSON.stringify(track.lines) !== JSON.stringify(data.lines)) {
+				showLyrics = motion.lyrics;
+				lyrics.hidden = showLyrics === false;
+				lines = lyrics.hidden ? [] : data.lines?.filter((line) => line.text.trim()) || [];
 				active = -2;
-				lyrics.textContent = lines.length ? "" : data.text?.trim() || "";
+				lyrics.textContent = lyrics.hidden || lines.length ? "" : data.text?.trim() || "";
 				lyrics.classList.toggle("plain", !lines.length);
 				main.classList.toggle("simple", !lines.length && !lyrics.textContent);
 			}
@@ -477,10 +589,14 @@ function createView(doc) {
 		track = data.title ? data : { ...track, ...data };
 		wave(track.playing && Boolean(cover));
 		timeOrigin = performance.now();
-		byId("progress").hidden = !track.duration;
+		byId("progress").hidden = motion.progress === false || !track.duration;
 		byId("duration").textContent = formatTime(track.duration);
-		clearInterval(timer);
-		if (track.playing) timer = setInterval(tick, 100);
+		const ticking = track.playing && (lines.length || !byId("progress").hidden);
+		if (ticking && !timer) timer = setInterval(tick, 100);
+		if (!ticking) {
+			clearInterval(timer);
+			timer = null;
+		}
 		tick();
 	};
 }
@@ -488,8 +604,19 @@ function createView(doc) {
 if (typeof document !== "undefined") {
 	const { ipcRenderer } = require("electron");
 	window.addEventListener("DOMContentLoaded", () => {
-		const clock = new URLSearchParams(location.search).get("view") === "clock";
-		const draw = clock ? createClock(document) : createView(document);
+		const query = new URLSearchParams(location.search);
+		const number = query.get("number");
+		if (/^\d+$/.test(number)) {
+			document.body.className = "identify";
+			document.body.textContent = number;
+			return;
+		}
+		const motion = createMotion(document);
+		const draw = query.get("view") === "clock" ? createClock(document, motion) : createView(document, motion);
+		ipcRenderer.on("appya:wallpaper:options", (_event, options) => {
+			motion.set(options);
+			if (motion.paused) draw({});
+		});
 		ipcRenderer.on("appya:wallpaper:draw", (_event, data) => {
 			if (data.playing !== undefined) document.body.classList.toggle("playing", data.playing);
 			draw(data);

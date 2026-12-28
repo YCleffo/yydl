@@ -201,6 +201,7 @@ test("Regression: Full YouTube production flow preserves merge contract and invo
 		fs.readFileSync(path.join(root, "js/background/media-jobs.js"), "utf8"),
 		bgContext,
 	);
+	runInContext(fs.readFileSync(path.join(root, "js/core/download-queue.js"), "utf8"), bgContext);
 	runInContext(
 		fs.readFileSync(
 			path.join(root, "js/background/download-manager.js"),
@@ -329,6 +330,7 @@ test("Regression: Tab mux failure causes task failure and NEVER falls back to vi
 		fs.readFileSync(path.join(root, "js/background/media-jobs.js"), "utf8"),
 		bgContext,
 	);
+	runInContext(fs.readFileSync(path.join(root, "js/core/download-queue.js"), "utf8"), bgContext);
 	runInContext(
 		fs.readFileSync(
 			path.join(root, "js/background/download-manager.js"),

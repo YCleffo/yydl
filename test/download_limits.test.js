@@ -260,7 +260,7 @@ test("one Blob save API reports browser handoff for media and text and releases 
 	);
 	vm.runInContext(
 		fs.readFileSync(
-			path.join(__dirname, "../js/core/download-runner.js"),
+			path.join(__dirname, "../js/extension/download-output.js"),
 			"utf8",
 		),
 		context,

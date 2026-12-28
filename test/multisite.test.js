@@ -115,11 +115,13 @@ describe("YouTube adapter", () => {
 		load("js/core/url-policy.js");
 		load("js/core/media.js");
 		load("js/core/download-runner.js");
+		load("js/extension/download-output.js");
 		load("js/core/job-state.js");
 		load("js/core/format-planner.js");
 		load("js/core/filename-builder.js");
 		load("js/core/download-planner.js");
 		load("js/core/media-session.js");
+		load("js/extension/content-client.js");
 		load("js/core/ui.js");
 		load("js/core/runtime.js");
 		load("js/sites/youtube/media.js");
@@ -338,7 +340,7 @@ describe("YouTube adapter", () => {
 		globalThis.chrome = {
 			runtime: {
 				sendMessage: async (message) =>
-					message.action === "appya.resolve-youtube"
+					message.action === "appya.media.resolve"
 						? (resolves.push(message.data.videoId), {
 								success: true,
 								entity: {
@@ -592,6 +594,7 @@ describe("YouTube adapter", () => {
 	});
 
 	test("direct media tasks enter the existing shared queue and deduplicate", () => {
+		load("js/core/download-queue.js");
 		load("js/background/download-manager.js");
 		const manager = globalThis.downloadManager;
 		manager.processQueue = () => {};

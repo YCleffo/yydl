@@ -24,10 +24,15 @@ test("Core and generic background contain no site names or source URL rules", ()
 	]) {
 		assert.doesNotMatch(
 			read(file),
-			/\b(?:youtube|instagram|yandex)\b/i,
+			/\b(?:youtube|instagram|yandex|soundcloud)\b|Яндекс/i,
 			file,
 		);
 	}
+});
+
+test("shared download rules delegate browser API calls to the extension", () => {
+	for (const file of productionFiles("js/core"))
+		assert.doesNotMatch(read(file), /\bchrome\b|\bbrowser\.runtime\b/, file);
 });
 
 test("service worker only bootstraps modules and dispatches messages", () => {

@@ -9,6 +9,7 @@
 			if (matches) {
 				activeDownloads.delete(message.taskId);
 				run.controller.abort();
+				core.downloadOutput.releaseBlob(message.taskId, run.runId);
 			}
 			sendResponse({ success: Boolean(matches) });
 			return true;

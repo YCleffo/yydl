@@ -2,6 +2,8 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { readDownloadCount } = require("../../js/core/download-queue.js");
+const { QUALITY_PROFILES } = require("../../js/sites/yandex/download-common.js");
 let electron;
 try {
 	electron = require("electron");
@@ -18,11 +20,46 @@ const DEFAULT_SETTINGS = Object.freeze({
 	savehistory: 1,
 	aiSuspicion: false,
 	wallpaper: false,
+	wallpaperAutoPause: true,
+	wallpaperScreens: Object.freeze([]),
 });
 
 const ALLOWED_SETTING_KEYS = new Set(Object.keys(DEFAULT_SETTINGS));
-const VALID_QUALITIES = new Set(["lossless", "nq", "lq", "high", "standard"]);
+const VALID_QUALITIES = new Set(Object.keys(QUALITY_PROFILES));
 const VALID_COVERS = new Set(["100", "200", "400", "600", "800", "1000"]);
+
+function screenOptions(item) {
+	const view = ["player", "clock", "off"].includes(item.view) ? item.view : "off";
+	const clock = view === "clock";
+	return {
+		id: item.id,
+		view,
+		animation: ["wave", "pulse", "drift", "static"].includes(item.animation)
+			? item.animation : clock ? "drift" : "wave",
+		fps: [15, 30, 60].includes(item.fps) ? item.fps : clock ? 30 : 60,
+		portrait: item.portrait !== false,
+		source: item.source !== false,
+		queue: item.queue !== false,
+		date: item.date !== false,
+		seconds: item.seconds === true,
+		lyrics: item.lyrics !== false,
+		progress: item.progress !== false,
+		listeners: item.listeners !== false,
+		likes: item.likes !== false,
+		blur: Number.isInteger(item.blur) && item.blur >= 0 && item.blur <= 15 ? item.blur : 7,
+		shade: Number.isInteger(item.shade) && item.shade >= 0 && item.shade <= 100 ? item.shade : 69,
+	};
+}
+
+function readWallpaperScreens(value) {
+	if (!Array.isArray(value)) return [];
+	const screens = new Map();
+	for (const item of value.slice(0, 64)) {
+		if (!Number.isSafeInteger(item?.id)) continue;
+		screens.set(item.id, screenOptions(item));
+	}
+	return [...screens.values()];
+}
 
 class StorageManager {
 	constructor(appDataDir, options = {}) {
@@ -54,6 +91,12 @@ class StorageManager {
 							sanitized[key] = val;
 						}
 					}
+					sanitized.downloadCount = readDownloadCount(parsed, 16);
+					if (!VALID_QUALITIES.has(sanitized.audioQuality)) sanitized.audioQuality = DEFAULT_SETTINGS.audioQuality;
+					if (typeof sanitized.numberingTracks !== "boolean") sanitized.numberingTracks = DEFAULT_SETTINGS.numberingTracks;
+					sanitized.wallpaper = sanitized.wallpaper === true;
+					sanitized.wallpaperAutoPause = sanitized.wallpaperAutoPause !== false;
+					sanitized.wallpaperScreens = readWallpaperScreens(sanitized.wallpaperScreens);
 					return sanitized;
 				}
 			}
@@ -76,11 +119,13 @@ class StorageManager {
 			}
 
 			if (key === "downloadCount") {
-				const num = parseInt(val, 10);
-				if (!isNaN(num) && num >= 1 && num <= 16) {
+				const num = Number(val);
+				if (Number.isSafeInteger(num) && num >= 1 && num <= 16) {
 					current[key] = num;
 				}
-			} else if (key === "wallpaper") {
+			} else if (key === "wallpaperScreens") {
+				current[key] = readWallpaperScreens(val);
+			} else if (key === "wallpaper" || key === "wallpaperAutoPause") {
 				current[key] = val === true;
 			} else if (key === "numberingTracks" || key === "aiSuspicion") {
 				current[key] = Boolean(val);
@@ -260,6 +305,7 @@ class StorageManager {
 }
 
 module.exports = {
+	screenOptions,
 	StorageManager,
 	DEFAULT_SETTINGS,
 	ALLOWED_SETTING_KEYS,

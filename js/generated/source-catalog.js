@@ -19,24 +19,28 @@ globalThis.appYaSourceCatalog = [
       "https://api.music.yandex.ru/*"
     ],
     "contentScripts": [
+      "js/sites/yandex/download-common.js",
       "js/sites/yandex/media.js",
       "js/sites/yandex/keyboard.js",
       "js/sites/yandex/content.js"
     ],
     "pageScripts": [
-      "js/core/icons.js",
       "js/core/sources.js",
       "js/generated/source-catalog.js",
       "js/core/url-policy.js",
       "js/core/media.js",
+      "js/core/icons.js",
       "js/core/runtime.js",
       "js/core/ui.js",
       "js/core/job-state.js",
-      "js/sites/yandex/media.js",
       "js/sites/yandex/download-common.js",
+      "js/sites/yandex/player-dom.js",
+      "js/sites/yandex/download-ui.js",
+      "js/sites/yandex/player-ui.js",
+      "js/sites/yandex/media.js",
+      "js/sites/yandex/track-request.js",
       "js/sites/yandex/session-request.js",
       "js/sites/yandex/equalizer.js",
-      "js/sites/yandex/player-ui.js",
       "js/sites/yandex/main.js"
     ],
     "styles": [
@@ -70,8 +74,8 @@ globalThis.appYaSourceCatalog = [
       "https://*.ytimg.com/*"
     ],
     "contentScripts": [
-      "js/sites/youtube/progressive.js",
       "js/sites/youtube/media.js",
+      "js/sites/youtube/progressive.js",
       "js/sites/youtube/main.js",
       "js/sites/youtube/content.js"
     ],

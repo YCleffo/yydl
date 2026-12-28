@@ -171,19 +171,10 @@
 			return this.routeVersion === version;
 		},
 		async loadQuality() {
-			if (this.qualityLoaded || !chrome.storage?.local) return;
+			if (this.qualityLoaded || !globalThis.chrome?.storage?.local) return;
 			if (!this.qualityPromise)
 				this.qualityPromise = (async () => {
-					try {
-						const result = await chrome.storage.local.get(
-							"appya_youtube_quality",
-						);
-						this.defaultQuality = /^\d{3,4}$/.test(
-							String(result.appya_youtube_quality),
-						)
-							? String(result.appya_youtube_quality)
-							: "best";
-					} catch (_) {}
+					this.defaultQuality = await core.qualityPreferences.load("appya_youtube_quality");
 					this.qualityLoaded = true;
 					this.qualityPromise = null;
 					this.updateButtons();
@@ -259,9 +250,7 @@
 		},
 		async selectQuality(value) {
 			await this.loadQuality();
-			this.defaultQuality = /^\d{3,4}$/.test(String(value))
-				? String(value)
-				: "best";
+			this.defaultQuality = core.formatPlanner.normalizeQualityPreference(value);
 			this.selectedFormatId =
 				this.defaultQuality === "best"
 					? null
@@ -269,9 +258,7 @@
 							(item) =>
 								String(item.height) === this.defaultQuality,
 						)?.id || null;
-			await chrome.storage?.local?.set({
-				appya_youtube_quality: this.defaultQuality,
-			});
+			await core.qualityPreferences.save("appya_youtube_quality", this.defaultQuality);
 			this.updateButtons();
 			return this.getSelectedMedia();
 		},
@@ -286,9 +273,7 @@
 			if (!format) throw new Error("Формат недоступен");
 			this.selectedFormatId = format.id;
 			this.defaultQuality = String(format.height || "best");
-			await chrome.storage?.local?.set({
-				appya_youtube_quality: this.defaultQuality,
-			});
+			await core.qualityPreferences.save("appya_youtube_quality", this.defaultQuality);
 			this.updateButtons();
 			return format;
 		},
@@ -381,8 +366,8 @@
 			let timeoutId = null;
 			const request = Promise.resolve(
 				chrome.runtime.sendMessage({
-					action: "appya.resolve-youtube",
-					data: { videoId },
+					action: "appya.media.resolve",
+					data: { source: this.id, videoId },
 				}),
 			);
 			const timeout =
@@ -1480,13 +1465,7 @@
 		: null;
 	if (activeAdapter) {
 		const source = core.sources.get("youtube");
-		source.fetchCredentials = "include";
 		source.getFetchReferrer = () => globalThis.location.href;
-		source.postprocessMux = (bytes) => {
-			if (!globalThis.appYaYoutubeProgressive?.remux)
-				throw new Error("MP4 finalizer is unavailable");
-			return globalThis.appYaYoutubeProgressive.remux(bytes);
-		};
 		source.prepareTabDownload = async (task, runId) => {
 			const response = await chrome.runtime.sendMessage({
 				action: "appya.youtube.network.acquire",
@@ -1504,91 +1483,26 @@
 				throw new Error(response?.error || "Не удалось очистить правило YouTube");
 		};
 	}
-	if (
-		typeof document !== "undefined" &&
-		typeof chrome !== "undefined" &&
-		chrome.runtime &&
-		activeAdapter
-	) {
-		chrome.runtime.onMessage.addListener(
-			(message, _sender, sendResponse) => {
-				if (message?.action === "appya.media-job-update") {
-					const job = message.job;
-					const id = adapter.invalidateIfChanged();
-					if (id && job?.entityId === id && (!job.source || job.source === "youtube") && !job.replacedByTaskId)
-						adapter.getSession().setJob(job);
-					return false;
-				}
-				if (message?.action === "appya.set-youtube-quality") {
-					adapter
-						.selectFormat(String(message.formatId || ""))
-						.then((format) =>
-							sendResponse({
-								success: true,
-								formatId: format.id,
-							}),
-						)
-						.catch((error) =>
-							sendResponse({
-								success: false,
-								error: error.message,
-							}),
-						);
-					return true;
-				}
-				if (message?.action === "appya.set-youtube-default-quality") {
-					adapter
-						.selectQuality(message.quality)
-						.then((format) =>
-							sendResponse({
-								success: true,
-								formatId: format?.id || null,
-							}),
-						)
-						.catch((error) =>
-							sendResponse({
-								success: false,
-								error: error.message,
-							}),
-						);
-					return true;
-				}
-				if (message?.action === "appya.get-page-context") {
-					adapter
-						.getPageContext()
-						.then(sendResponse)
-						.catch((error) =>
-							sendResponse({
-								supported: true,
-								source: "youtube",
-								videoId: adapter.getVideoId(),
-								url: location.href,
-								entity: null,
-								capabilities: { requiresAuth: false },
-								error: error.message,
-							}),
-						);
-					return true;
-				}
-				if (message?.action === "appya.download-current-media") {
-					adapter
-						.requestDownload(
-							message.kind || "video",
-							message.formatId || null,
-						)
-						.then((result) => sendResponse(result))
-						.catch((error) =>
-							sendResponse({
-								success: false,
-								error: error.message,
-							}),
-						);
-					return true;
-				}
-
-				return false;
+	if (typeof document !== "undefined" && globalThis.chrome?.runtime && activeAdapter) {
+		core.registerContentAdapter({
+			id: adapter.id,
+			getPageContext: () => adapter.getPageContext(),
+			downloadCurrent: (kind, formatId) => adapter.requestDownload(kind || "video", formatId || null),
+			onJobUpdate(job) {
+				const id = adapter.invalidateIfChanged();
+				if (id && job.entityId === id && !job.replacedByTaskId) adapter.getSession().setJob(job);
 			},
-		);
+			actions: {
+				async "appya.set-youtube-quality"(message) {
+					const format = await adapter.selectFormat(String(message.formatId || ""));
+					return { success: true, formatId: format.id };
+				},
+				async "appya.set-youtube-default-quality"(message) {
+					const format = await adapter.selectQuality(message.quality);
+					return { success: true, formatId: format?.id || null };
+				},
+			},
+		});
 		const runtime = core.startSiteRuntime
 			? core.startSiteRuntime({ adapter: activeAdapter })
 			: null;

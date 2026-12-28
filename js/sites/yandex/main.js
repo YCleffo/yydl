@@ -13,11 +13,7 @@
 	let pageRequest = null;
 	let mediaStateRevision = 0;
 	const yandexDownload = globalThis.appYaYandexDownload;
-	const trackJobs = new Map();
-	const pendingTrackRequests = new Set();
 	const downloadRequests = new Map();
-	const dirtyTrackIds = new Set();
-	let downloadRenderFrame = null;
 	let downloadRequestCounter = 0;
 
 	function notifyStateChange(key, value) {
@@ -82,17 +78,7 @@
 		console.log("[appYa/core] Initializing AppYa universal UI");
 		if (settings && typeof localStorage !== "undefined") {
 			try {
-				const allowed = new Set([
-					"downloadFolder",
-					"coverQuality",
-					"audioQuality",
-					"downlodadCount",
-					"numberingTracks",
-					"aiSuspicion",
-				]);
-				for (const [k, v] of Object.entries(settings))
-					if (allowed.has(k))
-						localStorage.setItem("aYa_setting_" + k, v);
+				localStorage.setItem("aYa_setting_aiSuspicion", settings.aiSuspicion === true);
 			} catch (_) {}
 		}
 		monitorAudioConstructor();
@@ -150,7 +136,7 @@
 
 	function getCurrentlyPlayingTrackId() {
 		if (typeof document === "undefined") return currentTrackId;
-		const id = yandexDownload.playingTrackId(document);
+		const id = globalThis.appYaYandexDom.playingTrackId(document);
 		if (id) currentTrackId = id;
 		return currentTrackId;
 	}
@@ -363,54 +349,16 @@
 
 	// --- Download Controls UI & Synchronizers ---
 
-	function setButtonState(btn, state, options = {}) {
-		if (!btn) return;
-		globalThis.appYaCore.setDownloadButtonState(btn, state, {
-			...options,
-			icons: appYa.icons,
-		});
-	}
-
-	function renderTrackDownloadButton(btn) {
-		const trackId = btn.dataset.appyaTrackId || "";
-		const job = trackJobs.get(trackId);
-		const state = pendingTrackRequests.has(trackId) &&
-			(!job || ["success", "error"].includes(yandexDownload.buttonState(job)))
-			? "pending" : yandexDownload.buttonState(job);
-		const percent = state === "loading" && Number.isFinite(job?.percent)
-			? Math.max(0, Math.min(99, Math.floor(job.percent))) : null;
-		const idle = btn.dataset.appyaDownload === "track" ? "Скачать трек как файл" : "Скачать текущий трек";
-		const description = {
-			idle, success: "Трек скачан", error: job?.error || "Не удалось скачать трек.",
-			pending: job?.phase === "waiting_network" ? "Ожидаем сеть"
-				: ["saving", "processing"].includes(job?.state) ? "Сохраняем файл"
-					: job?.state === "queued" ? "В очереди" : "Подготовка скачивания",
-			loading: percent === null ? "Скачиваем трек" : `Скачиваем трек: ${percent}%`,
-		}[state];
-		const signature = `${trackId}|${state}|${description}`;
-		if (btn.dataset.appyaRenderKey === signature) return;
-		setButtonState(btn, state, {
-			label: percent === null ? undefined : `${percent}%`,
-			labelClassName: "yandex-download-progress",
-			progress: percent,
-			title: description,
-		});
-		btn.setAttribute("aria-label", description);
-		btn.title = description;
-		btn.dataset.appyaRenderKey = signature;
-	}
-
-	function updateTrackButtons(trackId) {
-		dirtyTrackIds.add(trackId);
-		const refresh = () => {
-			downloadRenderFrame = null;
-			for (const btn of document.querySelectorAll?.("[data-appya-track-id]") || [])
-				if (dirtyTrackIds.has(btn.dataset.appyaTrackId)) renderTrackDownloadButton(btn);
-			dirtyTrackIds.clear();
-		};
-		if (!window.requestAnimationFrame) refresh();
-		else if (downloadRenderFrame === null) downloadRenderFrame = window.requestAnimationFrame(refresh);
-	}
+	const downloads = globalThis.createYandexDownloads({
+		icons: appYa.icons,
+		showNotice: showDownloadNotice,
+		submitTrack: (trackId) => submitYandexDownload({ type: "track", trackId }),
+		submitCollection: ({ type, title, trackIds }) => {
+			if (!trackIds?.length) throw new Error("Не удалось определить треки коллекции.");
+			return submitYandexDownload({ type, title, trackIds });
+		},
+	});
+	const { setButtonState, renderTrackDownloadButton, requestTrack: downloadTrackById } = downloads;
 
 	let downloadNoticeTimer;
 	function showDownloadNotice(message, error = true) {
@@ -428,22 +376,6 @@
 		downloadNoticeTimer = setTimeout(() => notice.remove(), 4500);
 	}
 
-	function acceptDownloadJob(id, job) {
-		const previous = trackJobs.get(id);
-		const next = globalThis.appYaCore.jobState.merge(previous, job);
-		if (!next || next === previous) return;
-		trackJobs.delete(id);
-		trackJobs.set(id, next);
-		if (trackJobs.size > 150) {
-			const finished = [...trackJobs].find(([, entry]) =>
-				["success", "error"].includes(yandexDownload.buttonState(entry)));
-			if (finished) trackJobs.delete(finished[0]);
-		}
-		updateTrackButtons(id);
-		if (next.state === "failed" && (previous?.state !== "failed" || previous?.generation !== next.generation))
-			showDownloadNotice(next.error || "Не удалось скачать трек.");
-	}
-
 	window.addEventListener?.("message", (event) => {
 		if (event.source !== window || event.origin !== location.origin ||
 			event.data?.source !== "appya-yandex-content") return;
@@ -451,11 +383,14 @@
 			downloadRequests.get(event.data.requestId)?.(event.data);
 			return;
 		}
+		if (event.data.type === "download-batch") {
+			downloads.acceptCollection(event.data.requestId, event.data.batch);
+			return;
+		}
 		if (event.data.type !== "download-job") return;
 		const job = event.data.job;
-		const id = yandexDownload.trackId(job?.entityId);
-		if (!id || job.source !== "yandex" || job.kind !== "audio") return;
-		acceptDownloadJob(id, job);
+		if (job?.source === "yandex" && job.kind === "audio")
+			downloads.acceptTrack(job.entityId, job);
 	});
 
 	function submitYandexDownload(data) {
@@ -465,7 +400,9 @@
 			function finish(response) {
 				downloadRequests.delete(requestId);
 				clearTimeout(timer);
-				if (response?.accepted) resolve(response);
+				if (response?.accepted) resolve({
+					...response, jobId: response.observeBatch ? requestId : undefined,
+				});
 				else reject(new Error(response?.error || "Расширение не подтвердило скачивание. Обновите страницу и повторите."));
 			}
 			downloadRequests.set(requestId, finish);
@@ -480,38 +417,6 @@
 		});
 	}
 
-	async function downloadTrackById(value) {
-		const id = yandexDownload.trackId(value);
-		if (!id) throw new Error("Не удалось определить трек.");
-		if (pendingTrackRequests.has(id)) return true;
-		pendingTrackRequests.add(id);
-		updateTrackButtons(id);
-		try {
-			const response = await submitYandexDownload({ type: "track", trackId: id });
-			if (Number.isSafeInteger(response.generation))
-				acceptDownloadJob(id, { source: "yandex", kind: "audio", entityId: id,
-					taskId: response.taskId, generation: response.generation, revision: 0, state: "queued", phase: "queued" });
-			return true;
-		}
-		finally {
-			pendingTrackRequests.delete(id);
-			updateTrackButtons(id);
-		}
-	}
-
-	const extractTrackIds = (rawItems) => {
-		const items = Array.isArray(rawItems)
-			? rawItems
-			: Object.values(rawItems || {});
-		return Array.from(
-			new Set(
-				items
-					.map((t) => yandexDownload.trackId(t?.id ?? t))
-					.filter(Boolean),
-			),
-		);
-	};
-
 	function getCurrentCollectionInfo() {
 		const pageData = currentMediaPage;
 		const pathname = window.location.pathname;
@@ -520,23 +425,15 @@
 		const collection = route && pageData[route.type];
 		if (!collection) return null;
 		const meta = collection.meta || {};
-		const trackIds = extractTrackIds(collection.items);
+		const trackIds = yandexDownload.collectionTrackIds(collection.items);
 		const title = route.type === "album"
 			? ((meta.title || "Album").replace(/:/g, "_") + (meta.year ? ` - ${meta.year}` : "")).trim()
 			: (meta.title || "Playlist").trim();
 		return { type: route.type, title, trackIds, downloadName: `${route.type}/${title}`, total: trackIds.length };
 	}
 
-	async function requestCollectionDownload(info = getCurrentCollectionInfo(), button) {
-		if (!info?.trackIds?.length) throw new Error("Не удалось определить треки коллекции.");
-		setButtonState(button, "pending");
-		try {
-			await submitYandexDownload({ type: info.type, title: info.title, trackIds: info.trackIds });
-			showDownloadNotice("Коллекция добавлена в очередь.", false);
-			return true;
-		} finally {
-			setButtonState(button, "idle");
-		}
+	function requestCollectionDownload(info = getCurrentCollectionInfo(), button) {
+		return downloads.requestCollection(info, button);
 	}
 
 	const playerUI = globalThis.createYandexPlayerUI({
@@ -545,8 +442,9 @@
 		getCurrentlyPlayingTrackId,
 		getCurrentCollectionInfo,
 		renderTrackDownloadButton,
+		syncCollectionButton: downloads.syncCollectionButton,
 		showDownloadNotice,
-		downloadTrackById: (id) => appYa.downloadTrackById(id),
+		downloadTrackById: (id, button) => appYa.downloadTrackById(id, button),
 		requestCollectionDownload: (info, button) => appYa.requestCollectionDownload(info, button),
 	});
 

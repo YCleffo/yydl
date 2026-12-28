@@ -2,7 +2,10 @@
 	const YANDEX_PAGE_SCRIPTS =
 		globalThis.appYaSourceCatalog?.find((source) => source.id === "yandex")
 			?.pageScripts || [];
-	const source = globalThis.appYaCore.sources.get("yandex");
+	const core = globalThis.appYaCore;
+	const source = core.sources.get("yandex");
+	const rules = globalThis.appYaYandexDownload;
+	source.errorMessages = rules.errorMessages;
 	let resolverTabId = null;
 	let openingResolverTab = null;
 	const isYandexTab = (tab) => {
@@ -45,21 +48,11 @@
 		action: "appya.yandex.resolve-track", trackId,
 		settings: { audioQuality: settings.audioQuality, coverQuality: settings.coverQuality },
 	});
-	const beforeDeadline = async (start, delay) => {
-		let timer;
-		try {
-			return await Promise.race([Promise.resolve().then(start), new Promise((_, reject) => {
-				timer = setTimeout(() => reject(new Error("Yandex page did not answer")), delay);
-			})]);
-		} finally { clearTimeout(timer); }
-	};
+	const beforeDeadline = core.withResponseTimeout;
 	const closeIdleResolverTab = () => {
 		if (!resolverTabId) return;
 		setTimeout(async () => {
-			const busy = [...(globalThis.downloadManager?.queue || []),
-				...(globalThis.downloadManager?.activeItems?.values?.() || [])]
-				.some((item) => item.request?.source === "yandex");
-			if (busy || !resolverTabId) return;
+			if (globalThis.downloadManager?.hasPendingSource("yandex") || !resolverTabId) return;
 			const id = resolverTabId;
 			resolverTabId = null;
 			try { await chrome.tabs.remove(id); } catch (_) {}
@@ -90,12 +83,9 @@
 					await new Promise((resolve) => setTimeout(resolve, 500));
 			}
 			if (!response?.success) {
-				const error = new Error(
-					response?.code === "SITE_LOGIN_REQUIRED"
-						? "Войдите в Яндекс Музыку и повторите скачивание."
-						: "Не удалось получить медиа через текущую сессию сайта.",
-				);
-				error.code = response?.code || "SITE_SESSION_UNAVAILABLE";
+				const code = response?.code || "SITE_SESSION_UNAVAILABLE";
+				const error = new Error(rules.errorMessages[code] || rules.errorMessages.SITE_SESSION_UNAVAILABLE);
+				error.code = code;
 				throw error;
 			}
 			return response.result;
@@ -110,46 +100,40 @@
 				settings,
 				request.pageUrl,
 			);
-			if (
-				!inputData?.download ||
-				!["mp3", "flac"].includes(inputData.codec)
-			)
-				throw new Error("Missing media URL for track " + trackId);
+			if (!inputData?.download)
+				throw Object.assign(new Error(rules.errorMessages.TRACK_UNAVAILABLE), { code: "TRACK_UNAVAILABLE" });
 			const track = inputData.trackinfo || {};
-			const album = track.albums?.[0] || {};
-			const metadata = globalThis.appYaYandexDownload.trackMetadata(track);
-			const { artist } = metadata;
-			const folder = globalThis.appYaCore.buildMediaFolder(
+			const dir = request.resolverData.playlistName;
+			const file = rules.trackFile(track, inputData.codec, settings,
+				String(dir || "").startsWith("album/") ? "album" : "playlist");
+			const { metadata } = file;
+			const folder = core.buildMediaFolder(
 				settings?.downloadFolder || "music/",
 				{
-					dir: request.resolverData.playlistName,
-					genre: album.genre,
-					year: album.year || new Date().getFullYear(),
-					artist,
+					dir,
+					genre: metadata.genre,
+					year: metadata.year || new Date().getFullYear(),
+					artist: metadata.artist,
 					first_artist: track.artists?.[0]?.name,
-					album: album.title,
+					album: metadata.album,
 				},
 			);
 			const entity = {
 				source: "yandex",
 				id: trackId,
 				pageUrl: request.pageUrl,
-				title: track.title || "Track",
-				author: artist,
+				title: file.title,
+				author: file.author,
 				outputFolder: folder,
-				numberingTracks: settings?.numberingTracks === true &&
-					String(request.resolverData.playlistName || "").startsWith("album/"),
+				numberingTracks: file.numberingTracks,
 				items: [],
 			};
 			const item = {
 				id: trackId,
 				kind: "audio",
-				index:
-					Number(album.trackPosition?.index) > 0
-						? Number(album.trackPosition.index) - 1
-						: null,
+				index: file.index,
 				metadata,
-				coverUrl: inputData.coverUrl,
+				coverUrl: inputData.coverUrl || file.coverUrl,
 				requireCover: false,
 				representations: [
 					{
@@ -157,38 +141,36 @@
 						kind: "audio",
 						role: "audio",
 						url: inputData.download,
-						container: inputData.codec,
-						mime:
-							inputData.codec === "flac"
-								? "audio/flac"
-								: "audio/mpeg",
+						container: file.codec,
+						mime: file.mime,
 						hasAudio: true,
 						hasVideo: false,
 					},
 				],
 			};
 			entity.items.push(item);
-			return globalThis.appYaCore.downloadPlanner.plan({ entity, item });
+			return core.downloadPlanner.plan({ entity, item });
 		},
 	};
 
-	globalThis.appYaCore.sources.get("yandex").resolveRequest = (
-		request,
-		tabId,
-		settings,
-	) => yandexResolver.resolveRequest(request, tabId, settings);
+	source.resolveRequest = (request, tabId, settings) =>
+		yandexResolver.resolveRequest(request, tabId, settings);
 
 	if (globalThis.messageRouter?.register) {
 		const router = globalThis.messageRouter;
 		router.PAGE_SCRIPTS = YANDEX_PAGE_SCRIPTS;
 
 		router.register("inject_parser", (_msg, sender, sendResponse) => {
+			if (!router.isSourceTab(source, sender)) {
+				sendResponse({ success: false });
+				return true;
+			}
 			sendResponse({
 				success: true,
 				message: "modular parser OK",
 				tabId: sender?.tab?.id,
 			});
-			if (!sender?.tab?.id || !chrome.scripting) return true;
+			if (!chrome.scripting) return true;
 			chrome.storage.local
 				.get("app_setting")
 				.then((store) => {
@@ -210,7 +192,7 @@
 											appYa.init(settings);
 										}
 									},
-									args: [store.app_setting || null],
+									args: [store.app_setting ? { aiSuspicion: store.app_setting.aiSuspicion === true } : null],
 									world: "MAIN",
 								})
 								.catch(console.error);

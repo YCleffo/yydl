@@ -564,68 +564,6 @@
 		}
 	}
 
-	const activeBlobUrls = new Map();
-	globalThis.chrome?.runtime?.onMessage?.addListener?.((message) => {
-		if (message?.action !== "appya.media-job-update") return false;
-		const job = message.job;
-		if (!core.jobState.isTerminal(job)) return false;
-		const output = activeBlobUrls.get(job.taskId);
-		if (output && output.runId === job.processingRunId) {
-			URL.revokeObjectURL(output.url);
-			activeBlobUrls.delete(job.taskId);
-		}
-		return false;
-	});
-
-	async function saveBlob(
-		bytesOrBlob,
-		{
-			filename = "media.bin",
-			mimeType = "application/octet-stream",
-			task = null,
-			signal = null,
-			runId,
-		} = {},
-	) {
-		if (signal?.aborted) throw cancelled();
-		if (typeof document === "undefined" || !document.body || !bytesOrBlob)
-			throw new Error("Document is unavailable for saving");
-		const blob =
-			bytesOrBlob instanceof Blob
-				? bytesOrBlob
-				: new Blob([bytesOrBlob], { type: mimeType });
-		const blobUrl = URL.createObjectURL(blob);
-		const anchor = document.createElement("a");
-		const taskId = task ? core.createMediaTaskId(task) : null;
-		try {
-			if (task) {
-				const reserved = await chrome.runtime.sendMessage({
-					action: "appya.media.blob.reserve",
-					data: { task, blobUrl, runId },
-				});
-				if (!reserved?.success)
-					throw Object.assign(
-						new Error("Browser download tracking is unavailable"),
-						{ code: "BROWSER_TRACKING_UNAVAILABLE" },
-					);
-			}
-			if (signal?.aborted) throw cancelled();
-			if (taskId) activeBlobUrls.set(taskId, { url: blobUrl, runId });
-			anchor.href = blobUrl;
-			anchor.download = filename;
-			document.body.appendChild(anchor);
-			anchor.click();
-			if (!taskId) setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
-			return { success: true, pending: true, tracked: Boolean(taskId) };
-		} catch (error) {
-			URL.revokeObjectURL(blobUrl);
-			if (taskId && activeBlobUrls.get(taskId)?.url === blobUrl) activeBlobUrls.delete(taskId);
-			throw error;
-		} finally {
-			anchor.remove();
-		}
-	}
-
 	async function yieldToUi() {
 		return new Promise((resolve) => {
 			if (typeof requestAnimationFrame !== "function") {
@@ -656,7 +594,8 @@
 			fetchCredentials = "omit",
 			fetchReferrer = null,
 			postprocessMux = null,
-			saveOutput = saveBlob,
+			saveOutput = core.saveBlob,
+			reportProgress = core.reportDownloadProgress,
 			onJobUpdate = null,
 			showToast = null,
 			signal = null,
@@ -695,11 +634,7 @@
 		onJobUpdate?.(currentJob);
 
 		const sendProgress = (data) => {
-			if (signal?.aborted) return;
-			globalThis.chrome?.runtime?.sendMessage?.(
-				{ action: "appya.media.progress", data: { ...data, runId } },
-				() => void globalThis.chrome?.runtime?.lastError,
-			);
+			if (!signal?.aborted) reportProgress?.({ ...data, runId });
 		};
 		const updateNetworkPhase = (phase) => {
 			if (currentJob.phase === phase) return;
@@ -1074,6 +1009,5 @@
 	}
 
 	core.fetchBinaryWithProgress = fetchBinaryWithProgress;
-	core.saveBlob = saveBlob;
 	core.executeTabDownload = executeTabDownload;
 })();

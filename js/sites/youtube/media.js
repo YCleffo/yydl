@@ -428,6 +428,15 @@
 		if (!core.sources.has("youtube")) {
 			core.sources.register({
 				id: "youtube",
+				offscreenProcessing: true,
+				processedTimeoutMs: 120000,
+				extendTimeoutOnProgress: true,
+				fetchCredentials: "include",
+				postprocessMux(bytes) {
+					if (!globalThis.appYaYoutubeProgressive?.remux)
+						throw new Error("MP4 finalizer is unavailable");
+					return globalThis.appYaYoutubeProgressive.remux(bytes);
+				},
 				urlPolicy: youtubePolicy,
 				// Short audio tracks can stall on a plain GET. Request small, resumable ranges.
 				mergeAudioRangeChunkBytes: 512 * 1024,

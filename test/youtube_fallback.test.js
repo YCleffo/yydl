@@ -59,6 +59,7 @@ test("failed adaptive YouTube fetch retries a muxed direct format through the ta
 			},
 		},
 	});
+	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/core/download-queue.js"), "utf8"), context);
 	const file = path.join(__dirname, "..", "js/background/download-manager.js");
 	vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
 	await context.downloadManager.downloadMediaTask(task, 9);

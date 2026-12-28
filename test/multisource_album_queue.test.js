@@ -33,6 +33,7 @@ test("music album and Instagram gallery share bounded queue across tabs", async 
 		chrome: { action: { setBadgeText() {}, setBadgeBackgroundColor() {} },
 			storage: { local: { get: async () => ({ app_setting: { downlodadCount: 4 } }) } } },
 	});
+	run(context, "js/core/download-queue.js");
 	run(context, "js/background/download-manager.js");
 	const manager = context.downloadManager;
 	manager.downloadMediaTask = (task, tabId) => new Promise((resolve) => {
@@ -60,6 +61,8 @@ test("music album and Instagram gallery share bounded queue across tabs", async 
 	assert.equal(Object.keys(tracker.jobs).length, 78);
 	assert.equal(peakProcessed, 1);
 	assert.ok(peakTotal <= 4);
+	assert.equal(manager.hasPendingSource("yandex"), true);
+	assert.equal(manager.hasPendingSource("soundcloud"), false);
 	assert.ok(started.some((item) => item.id.startsWith("instagram:")), "gallery is not blocked behind the album");
 	assert.equal((await manager.getQueueSnapshot()).length, 78);
 	for (let round = 0; round < 100 && manager.activeCount + manager.queue.length; round++) {
@@ -69,6 +72,7 @@ test("music album and Instagram gallery share bounded queue across tabs", async 
 		await tick();
 	}
 	assert.equal(manager.activeCount + manager.queue.length, 0);
+	assert.equal(manager.hasPendingSource("yandex"), false);
 	assert.equal(peakProcessed, 1);
 	assert.ok(peakTotal <= 4);
 });
@@ -105,6 +109,7 @@ test("Yandex resolver uses a temporary inactive site tab after original navigati
 		} },
 	});
 	run(context, "js/sites/yandex/download-common.js");
+	run(context, "js/background/response-timeout.js");
 	run(context, "js/sites/yandex/background.js");
 	const plan = await source.resolveRequest({
 		resolverData: { trackId: "123", playlistName: "Album" },
@@ -114,15 +119,70 @@ test("Yandex resolver uses a temporary inactive site tab after original navigati
 	assert.equal(created.length, 1);
 	assert.equal(created[0].active, false);
 	assert.equal(requests, 2);
-	context.downloadManager = { queue: [], activeItems: new Map() };
+	context.downloadManager = { hasPendingSource: (id) => id === "yandex" };
+	source.closeIdleResolverTab();
+	await tick();
+	assert.deepEqual(removed, []);
+	context.downloadManager.hasPendingSource = () => false;
 	source.closeIdleResolverTab();
 	await tick();
 	assert.deepEqual(removed, [99]);
 });
 
+test("overlapping albums keep the first destination until cancellation releases the shared track", async () => {
+	const updates = [];
+	const context = vm.createContext({
+		URL, console, setTimeout, clearTimeout,
+		chrome: { tabs: { sendMessage: (id, message) => updates.push([id, message]) } },
+	});
+	for (const file of [
+		"js/core/sources.js", "js/generated/source-catalog.js", "js/core/url-policy.js", "js/core/media.js",
+		"js/core/download-planner.js", "js/sites/yandex/media.js", "js/core/download-queue.js",
+		"js/background/download-manager.js",
+	]) run(context, file);
+	const manager = context.downloadManager;
+	manager.processQueue = () => {};
+	let generation = 0;
+	let acknowledge;
+	context.mediaJobTracker = {
+		reserveGeneration: () => ++generation,
+		queue: async () => {},
+		cancel: async (id, version) => {
+			await new Promise((resolve) => { acknowledge = resolve; });
+			manager.recordBatchTerminal(id, "cancelled", version);
+			return true;
+		},
+	};
+	const plan = (album) => context.appYaCore.downloadPlanner.defer({
+		source: "yandex", entityId: "123", pageUrl: "https://music.yandex.ru/track/123",
+		resolverData: { trackId: "123", playlistName: "album/" + album },
+	});
+	const first = manager.enqueueMany([plan("First")], 11);
+	assert.equal(first.accepted, 1);
+	assert.equal(manager.enqueueMany([plan("Second")], 12).accepted, 0);
+	assert.equal(manager.queue[0].request.resolverData.playlistName, "album/First");
+	const cancellation = manager.cancelBatch(first.batchId);
+	await tick();
+	assert.equal(manager.enqueueMany([plan("Second")], 12).accepted, 0);
+	acknowledge();
+	assert.equal((await cancellation).cancelled, 1);
+	assert.equal(updates[0][0], 11);
+	assert.equal(updates[0][1].batch.status, "cancelled");
+	const retry = manager.enqueueMany([plan("Second")], 12);
+	assert.equal(retry.accepted, 1);
+	const taskId = manager.queue[0].taskId;
+	manager.recordBatchTerminal(taskId, "completed", 1);
+	assert.equal(manager.getBatch(retry.batchId).pending, 1);
+	manager.recordBatchTerminal(taskId, "completed", 2);
+	assert.equal(manager.getBatch(retry.batchId).completed, 1);
+	assert.equal(updates[1][0], 12);
+});
+
 test("site offscreen processor accepts music and Instagram jobs from separate tabs", async () => {
-	const sources = new Map([["yandex", { offscreenProcessing: true }],
-		["instagram", { offscreenProcessing: true }]]);
+	const sources = new Map([
+		["yandex", { offscreenProcessing: true }], ["instagram", { offscreenProcessing: true }],
+		["youtube", { offscreenProcessing: true }], ["soundcloud", { offscreenProcessing: true }],
+	]);
 	const handlers = new Map();
 	let created = 0;
 	let tabMessages = 0;
@@ -142,15 +202,25 @@ test("site offscreen processor accepts music and Instagram jobs from separate ta
 		},
 		messageRouter: { register(action, handler) { handlers.set(action, handler); } },
 	});
+	run(context, "js/background/response-timeout.js");
 	run(context, "js/background/site-offscreen.js");
 	const music = sources.get("yandex").dispatchProcessed({ taskId: "music" }, 11);
 	const image = sources.get("instagram").dispatchProcessed({ taskId: "instagram" }, 22);
+	const video = sources.get("youtube").dispatchProcessed({ taskId: "video" }, 33);
+	const audio = sources.get("soundcloud").dispatchProcessed({ taskId: "audio" }, 44);
 	await tick();
 	const result = handlers.get("appya.site.offscreen.result");
 	result({ data: { taskId: "music", runId: requests.find((m) => m.job.taskId === "music").runId, success: true, pending: true } },
 		{ url: "chrome-extension://test/html/media-offscreen.html" }, () => {});
 	result({ data: { taskId: "instagram", runId: requests.find((m) => m.job.taskId === "instagram").runId, success: true, pending: true } },
 		{ url: "chrome-extension://test/html/media-offscreen.html" }, () => {});
+	for (const taskId of ["video", "audio"]) {
+		const runId = requests.find((message) => message.job.taskId === taskId).runId;
+		result({ data: { taskId, runId, success: true, pending: true } },
+			{ url: "chrome-extension://test/html/media-offscreen.html" }, () => {});
+	}
+	assert.equal((await video).pending, true);
+	assert.equal((await audio).pending, true);
 	assert.equal((await music).pending, true);
 	assert.equal((await image).pending, true);
 	assert.equal(created, 1);
@@ -187,7 +257,8 @@ test("a lost offscreen reply releases the queue and cannot be accepted for a ret
 		},
 		messageRouter: { register(action, handler) { handlers.set(action, handler); } },
 	});
-	for (const file of ["download-manager.js", "site-offscreen.js"]) run(context, `js/background/${file}`);
+	run(context, "js/core/download-queue.js");
+	for (const file of ["download-manager.js", "response-timeout.js", "site-offscreen.js"]) run(context, `js/background/${file}`);
 	const manager = context.downloadManager;
 	const task = (taskId) => ({ taskId, source: "yandex", processors: [{ type: "audio-tag" }] });
 	manager.enqueue(task("B"), 1);
@@ -198,7 +269,7 @@ test("a lost offscreen reply releases the queue and cannot be accepted for a ret
 	const c = requests.find((m) => m.job?.taskId === "C");
 	assert.ok(c, "C entered the processor after B stalled");
 	assert.ok(requests.some((m) => m.action === "cancel" && m.runId === b.runId));
-	assert.deepEqual(failed, [["B", "SITE_DOWNLOAD_TIMEOUT"], ["B", "SITE_DOWNLOAD_TIMEOUT"]]);
+	assert.deepEqual(failed, [["B", "SITE_DOWNLOAD_TIMEOUT"]]);
 	assert.equal(deliver("C", c.runId), true);
 	await tick();
 	assert.deepEqual(completed, ["C"]);
@@ -247,6 +318,9 @@ test("offscreen save registers the resolved filename before Chrome chooses it", 
 		},
 		messageRouter: { register(action, handler) { handlers.set(action, handler); } },
 	});
+	run(context, "js/core/download-queue.js");
+	run(context, "js/background/download-manager.js");
+	run(context, "js/background/response-timeout.js");
 	run(context, "js/background/site-offscreen.js");
 	const running = context.appYaCore.sources.get("yandex").dispatchProcessed(task, 1);
 	await tick();
@@ -256,10 +330,65 @@ test("offscreen save registers the resolved filename before Chrome chooses it", 
 		{ url: "chrome-extension://test/html/media-offscreen.html" },
 		(value) => { response = value; },
 	);
+	await tick();
 	assert.equal(response.success, true);
 	handlers.get("appya.site.offscreen.result")({ data: { taskId: task.taskId, runId, success: true, pending: true } },
 		{ url: "chrome-extension://test/html/media-offscreen.html" }, () => {});
 	assert.equal((await running).success, true);
+});
+
+test("cancelling an old offscreen handoff cannot remove or release the retry's Blob", async () => {
+	const listeners = [];
+	const revoked = [];
+	const replies = new Map();
+	const results = [];
+	const task = { taskId: "same", source: "yandex", processors: [{ type: "audio-tag" }] };
+	let serial = 0;
+	const context = vm.createContext({
+		AbortController, Blob, setInterval, clearInterval,
+		URL: { createObjectURL: () => "blob:" + ++serial, revokeObjectURL: (url) => revoked.push(url) },
+		appYaCore: {
+			sources: new Map([["yandex", { offscreenProcessing: true }]]),
+			createMediaTaskId: (job) => job.taskId,
+			validateDownloadTask: (job) => job,
+			jobState: { isTerminal: (job) => job.state === "completed" },
+			executeTabDownload: (job, options) => options.saveOutput(new Uint8Array([1]), { task: job }),
+		},
+		chrome: { runtime: {
+			onMessage: { addListener: (listener) => listeners.push(listener) },
+			async sendMessage(message) {
+				if (message.action === "appya.site.offscreen.save")
+					return new Promise((resolve) => replies.set(message.data.runId, resolve));
+				results.push(message.data);
+				return { success: true };
+			},
+		} },
+	});
+	run(context, "js/extension/download-output.js");
+	run(context, "js/background/site-offscreen-document.js");
+	const send = (message) => {
+		let response;
+		for (const listener of listeners) listener(message, {}, (value) => { response = value; });
+		return response;
+	};
+	const command = (action, runId) => send({ target: "appya.site.offscreen", action, runId, job: task, taskId: task.taskId });
+	const finish = (processingRunId) => send({
+		action: "appya.media-job-update", job: { taskId: task.taskId, state: "completed", processingRunId },
+	});
+	assert.equal(command("run", "old").accepted, true);
+	assert.equal(command("cancel", "old").success, true);
+	assert.equal(command("run", "new").accepted, true);
+	replies.get("old")({ success: false });
+	await tick();
+	finish("old");
+	assert.deepEqual(revoked, ["blob:1"]);
+	assert.equal(command("run", "third").success, false);
+	replies.get("new")({ success: true });
+	await tick();
+	assert.deepEqual(results.map((result) => result.runId), ["new"]);
+	assert.deepEqual(revoked, ["blob:1"]);
+	finish("new");
+	assert.deepEqual(revoked, ["blob:1", "blob:2"]);
 });
 
 test("site offscreen document saves a tagged track and keeps its Blob until Chrome finishes", async () => {
@@ -294,10 +423,11 @@ test("site offscreen document saves a tagged track and keeps its Blob until Chro
 			},
 		} },
 	});
+	run(context, "js/extension/download-output.js");
 	run(context, "js/background/site-offscreen-document.js");
 	let accepted;
 	for (const listener of listeners) {
-		listener({ target: "appya.site.offscreen", action: "run", job: task }, {},
+		listener({ target: "appya.site.offscreen", action: "run", job: task, runId: "run-1" }, {},
 			(value) => { accepted = value; });
 	}
 	assert.equal(accepted.accepted, true);
@@ -308,7 +438,7 @@ test("site offscreen document saves a tagged track and keeps its Blob until Chro
 		true);
 	assert.deepEqual(revoked, []);
 	for (const listener of listeners) {
-		listener({ action: "appya.media-job-update", job: { taskId: task.taskId, state: "completed" } },
+		listener({ action: "appya.media-job-update", job: { taskId: task.taskId, processingRunId: "run-1", state: "completed" } },
 			{}, () => {});
 	}
 	assert.deepEqual(revoked, ["blob:chrome-extension://test/track"]);

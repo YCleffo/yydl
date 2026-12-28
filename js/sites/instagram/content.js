@@ -202,11 +202,7 @@
 
 		async ensureQualityPreference() {
 			if (this.qualityLoaded) return this.defaultQuality;
-			this.defaultQuality =
-				await core.formatPlanner.loadQualityPreference(
-					"appya_instagram_quality",
-					"best",
-				);
+			this.defaultQuality = await core.qualityPreferences.load("appya_instagram_quality");
 			this.qualityLoaded = true;
 			return this.defaultQuality;
 		},
@@ -230,13 +226,7 @@
 				Array.isArray(items) ? items : entity?.items || [],
 				{ quality: this.selectedQuality || this.defaultQuality },
 			);
-			this.showToast(
-				result.failed
-					? `Добавлено: ${result.accepted}, пропущено: ${result.failed}`
-					: result.accepted > 1
-						? `Добавлено в загрузки: ${result.accepted}`
-						: "Добавлено в загрузки",
-			);
+			this.showToast(core.jobState.describeBatch(result));
 			return result;
 		},
 
@@ -720,8 +710,9 @@
 			const h = hints || this.scopeMediaHints(scope);
 			try {
 				const response = await chrome.runtime.sendMessage({
-					action: "appya.instagram.resolve-main",
+					action: "appya.media.resolve",
 					data: {
+						source: this.source,
 						pageRef,
 						activeDomSource,
 						activeKind,
@@ -2696,11 +2687,7 @@
 					const q = core.formatPlanner.getNumericQuality(rep);
 					this.selectedQuality = q || null;
 					this.defaultQuality = q ? `${q}` : "best";
-					try {
-						chrome.storage?.local?.set({
-							appya_instagram_quality: this.defaultQuality,
-						});
-					} catch (_) {}
+					core.qualityPreferences.save("appya_instagram_quality", this.defaultQuality).catch(() => {});
 					const fl = core.formatPlanner.label(rep);
 					anchor.dataset.quality = fl;
 					anchor
@@ -3494,16 +3481,12 @@
 		},
 
 		async setDefaultQuality(quality) {
-			const value = String(quality || "best");
+			const value = core.formatPlanner.normalizeQualityPreference(quality);
 			this.defaultQuality = value;
 			this.qualityLoaded = true;
 			this.selectedFormatId = null;
 			this.selectedQuality = null;
-			try {
-				await chrome.storage.local.set({
-					appya_instagram_quality: value,
-				});
-			} catch (_) {}
+			await core.qualityPreferences.save("appya_instagram_quality", value).catch(() => {});
 			const pageRef = this.getPageRef();
 			if (pageRef) await this.resolveCurrent();
 			else await this.syncFeed();
@@ -3806,79 +3789,17 @@
 	const activeAdapter = adapter.matchesLocation(globalThis.location)
 		? adapter
 		: null;
-	if (
-		typeof document !== "undefined" &&
-		typeof chrome !== "undefined" &&
-		chrome.runtime &&
-		activeAdapter
-	) {
-		chrome.runtime.onMessage.addListener(
-			(message, _sender, sendResponse) => {
-				if (message?.action === "appya.media-job-update") {
-					if (message.job?.source === "instagram") {
-						adapter.getSession().setJob(message.job);
-					}
-					return false;
-				}
-				if (message?.action === "appya.get-page-context") {
-					adapter
-						.getPageContext()
-						.then(sendResponse)
-						.catch((error) =>
-							sendResponse({
-								supported: true,
-								source: "instagram",
-								url: location.href,
-								entity: null,
-								capabilities: { requiresAuth: false },
-								error: error.message,
-							}),
-						);
-					return true;
-				}
-
-				if (message?.action === "appya.set-instagram-quality") {
-					adapter
-						.setQuality(message.formatId)
-						.then(sendResponse)
-						.catch((error) =>
-							sendResponse({
-								success: false,
-								error: error.message,
-							}),
-						);
-					return true;
-				}
-				if (message?.action === "appya.set-instagram-default-quality") {
-					adapter
-						.setDefaultQuality(message.quality)
-						.then(sendResponse)
-						.catch((error) =>
-							sendResponse({
-								success: false,
-								error: error.message,
-							}),
-						);
-					return true;
-				}
-				if (message?.action === "appya.download-current-media") {
-					adapter
-						.downloadCurrent(
-							message.kind || "media",
-							message.formatId || null,
-						)
-						.then(sendResponse)
-						.catch((error) =>
-							sendResponse({
-								success: false,
-								error: error.message,
-							}),
-						);
-					return true;
-				}
-				return false;
+	if (typeof document !== "undefined" && globalThis.chrome?.runtime && activeAdapter) {
+		core.registerContentAdapter({
+			id: adapter.source,
+			getPageContext: () => adapter.getPageContext(),
+			downloadCurrent: (kind, formatId) => adapter.downloadCurrent(kind, formatId),
+			onJobUpdate: (job) => adapter.getSession().setJob(job),
+			actions: {
+				"appya.set-instagram-quality": (message) => adapter.setQuality(message.formatId),
+				"appya.set-instagram-default-quality": (message) => adapter.setDefaultQuality(message.quality),
 			},
-		);
+		});
 		globalThis.__appYaInstagramRuntime = core.startSiteRuntime
 			? core.startSiteRuntime({ adapter: activeAdapter })
 			: null;

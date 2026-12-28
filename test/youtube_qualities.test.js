@@ -36,10 +36,11 @@ function runInContext(source, context, options) {
 				() => context.appYaCore?.buildMediaFilename,
 			],
 			["js/core/media-session.js", () => context.appYaCore?.MediaSession],
+			["js/extension/content-client.js", () => context.appYaCore?.registerContentAdapter],
+			["js/extension/download-output.js", () => context.appYaCore?.saveBlob],
 			[
 				"js/core/download-runner.js",
 				() =>
-					context.appYaCore?.saveBlob &&
 					context.appYaCore?.executeTabDownload,
 			],
 			["js/core/ui.js", () => context.appYaCore?.showToast],
@@ -188,7 +189,7 @@ test("YouTube adapter exposes all available qualities (including 1080p/4K adapti
 				},
 			},
 			async sendMessage(message) {
-				if (message.action === "appya.resolve-youtube")
+				if (message.action === "appya.media.resolve")
 					return { success: true, entity };
 				if (message.action === "appya.media.download") {
 					tasks.push(message.data);
@@ -238,6 +239,7 @@ test("YouTube adapter exposes all available qualities (including 1080p/4K adapti
 		"js/core/url-policy.js",
 		"js/core/media.js",
 		"js/core/download-runner.js",
+		"js/extension/download-output.js",
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
 		"js/core/ui.js",
@@ -1097,7 +1099,7 @@ test("YouTube adapter allows selecting and downloading 144p, 240p, and higher re
 		runtime: {
 			onMessage: { addListener() {} },
 			async sendMessage(message) {
-				if (message.action === "appya.resolve-youtube")
+				if (message.action === "appya.media.resolve")
 					return { success: true, entity };
 				if (message.action === "appya.media.download") {
 					tasks.push(message.data);
@@ -1141,6 +1143,7 @@ test("YouTube adapter allows selecting and downloading 144p, 240p, and higher re
 		"js/core/url-policy.js",
 		"js/core/media.js",
 		"js/core/download-runner.js",
+		"js/extension/download-output.js",
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
 		"js/core/ui.js",
@@ -1318,6 +1321,7 @@ test("YouTube adapter injects Shorts download button into reel-action-bar-view-m
 		"js/core/url-policy.js",
 		"js/core/media.js",
 		"js/core/download-runner.js",
+		"js/extension/download-output.js",
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
 		"js/core/ui.js",
@@ -1623,6 +1627,7 @@ test("YouTube Shorts button renders circular action button with SVG and handles 
 			revokeObjectURL() {},
 		}),
 		Blob,
+		appYaYoutubeProgressive: { remux: (bytes) => bytes },
 		fetch: async (url) => {
 			const makeBox = (type, payload) => {
 				const size = 8 + payload.length;
@@ -1690,10 +1695,7 @@ test("YouTube Shorts button renders circular action button with SVG and handles 
 		chrome: {
 			storage: { local: { get: async () => ({}) } },
 			runtime: {
-				sendMessage: async (message) =>
-					message.action === "appya.media.blob.reserve"
-						? { success: true }
-						: undefined,
+				sendMessage: async () => ({ success: true }),
 				onMessage: {
 					addListener(fn) {
 						tabMessageListener = fn;
@@ -1721,6 +1723,10 @@ test("YouTube Shorts button renders circular action button with SVG and handles 
 		context,
 	);
 	runInContext(
+		fs.readFileSync(path.join(root, "js/extension/download-output.js"), "utf8"),
+		context,
+	);
+	runInContext(
 		fs.readFileSync(path.join(root, "js/core/ui.js"), "utf8"),
 		context,
 	);
@@ -1733,23 +1739,7 @@ test("YouTube Shorts button renders circular action button with SVG and handles 
 		context,
 	);
 	runInContext(
-		fs.readFileSync(path.join(root, "js/core/sources.js"), "utf8"),
-		context,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/url-policy.js"), "utf8"),
-		context,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/media.js"), "utf8"),
-		context,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/sites/youtube/media.js"), "utf8"),
-		context,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/download-client.js"), "utf8"),
+		fs.readFileSync(path.join(root, "js/extension/download-client.js"), "utf8"),
 		context,
 	);
 
@@ -1788,7 +1778,7 @@ test("YouTube Shorts button renders circular action button with SVG and handles 
 
 	assert.equal(handled, true);
 	await new Promise((r) => setTimeout(r, 50));
-	assert.ok(responseResult?.success, "download-via-tab reported success");
+	assert.ok(responseResult?.success, responseResult?.error || "download-via-tab reported success");
 	assert.ok(downloadedBlob, "Merged blob was created");
 });
 
@@ -2229,7 +2219,7 @@ test("Regression: one click survives resolver retries and uses a fresh audio sel
 		runtime: {
 			onMessage: { addListener() {} },
 			async sendMessage(message) {
-				if (message.action === "appya.resolve-youtube")
+				if (message.action === "appya.media.resolve")
 					return {
 						success: true,
 						entity: ++resolveCalls <= 3 ? entityEmpty
@@ -2275,6 +2265,7 @@ test("Regression: one click survives resolver retries and uses a fresh audio sel
 		"js/core/url-policy.js",
 		"js/core/media.js",
 		"js/core/download-runner.js",
+		"js/extension/download-output.js",
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
 		"js/core/ui.js",

@@ -3,65 +3,9 @@
 const crypto = require("node:crypto");
 const rules = require("../../js/sites/yandex/download-common.js");
 
-const API_BASE = "https://api.music.yandex.ru/";
-const SECRET_KEY = "kzqU4XhfCaY6B6JTHODeq5";
-
-const QUALITY_PROFILES = Object.freeze({
-	lossless: Object.freeze({
-		id: "lossless",
-		apiQuality: "lossless",
-		codec: "flac",
-		transport: "raw",
-		ext: ".flac",
-		mime: "audio/flac",
-		description: "Lossless FLAC",
-		metadataStrategy: "vorbis",
-	}),
-	nq: Object.freeze({
-		id: "nq",
-		apiQuality: "nq",
-		codec: "mp3",
-		transport: "raw",
-		ext: ".mp3",
-		mime: "audio/mpeg",
-		description: "MP3 320 kbps",
-		metadataStrategy: "id3v2",
-	}),
-	lq: Object.freeze({
-		id: "lq",
-		apiQuality: "lq",
-		codec: "mp3",
-		transport: "raw",
-		ext: ".mp3",
-		mime: "audio/mpeg",
-		description: "MP3 192 kbps",
-		metadataStrategy: "id3v2",
-	}),
-	high: Object.freeze({
-		id: "nq",
-		apiQuality: "nq",
-		codec: "mp3",
-		transport: "raw",
-		ext: ".mp3",
-		mime: "audio/mpeg",
-		description: "MP3 320 kbps",
-		metadataStrategy: "id3v2",
-	}),
-	standard: Object.freeze({
-		id: "lq",
-		apiQuality: "lq",
-		codec: "mp3",
-		transport: "raw",
-		ext: ".mp3",
-		mime: "audio/mpeg",
-		description: "MP3 192 kbps",
-		metadataStrategy: "id3v2",
-	}),
-});
-
-function getQualityProfile(qualityKey) {
-	return QUALITY_PROFILES[rules.audioQuality(qualityKey)];
-}
+const requests = require("../../js/sites/yandex/track-request.js");
+const { API_BASE, SECRET_KEY } = requests;
+const { QUALITY_PROFILES, getQualityProfile } = rules;
 
 class YandexMusicApi {
 	constructor(tokenProvider, options = {}) {
@@ -72,29 +16,8 @@ class YandexMusicApi {
 			options.maxRetries !== undefined ? options.maxRetries : 2;
 	}
 
-	_getToken() {
-		const token =
-			typeof this.tokenProvider === "function"
-				? this.tokenProvider()
-				: this.tokenProvider;
-		if (!token) {
-			const err = new Error("Authorization required");
-			err.code = "AUTH_REQUIRED";
-			throw err;
-		}
-		const tokenStr = typeof token === "object" ? token.access_token : token;
-		if (!tokenStr) {
-			const err = new Error("Authorization required");
-			err.code = "AUTH_REQUIRED";
-			throw err;
-		}
-		return tokenStr;
-	}
-
 	async _getAuthHeaders() {
-		const headers = {
-			"X-Yandex-Music-Client": "YandexMusicDesktopAppWindows/2",
-		};
+		const headers = { ...requests.clientHeaders };
 		let hasAuth = false;
 
 		let token = null;
@@ -126,9 +49,7 @@ class YandexMusicApi {
 		}
 
 		if (!hasAuth) {
-			const err = new Error(
-				"Войдите в Яндекс Музыку и повторите скачивание.",
-			);
+			const err = new Error(rules.errorMessages.SITE_LOGIN_REQUIRED);
 			err.code = "SITE_LOGIN_REQUIRED";
 			throw err;
 		}
@@ -178,20 +99,7 @@ class YandexMusicApi {
 	async getFileInfo(trackId, quality = "lossless", signal) {
 		const headers = await this._getAuthHeaders();
 		const profile = getQualityProfile(quality);
-		const ts = Math.floor(Date.now() / 1000);
-		const dataToSign = `${ts}${trackId}${profile.apiQuality}${profile.codec}${profile.transport}`;
-		const sign = this._generateSign(SECRET_KEY, dataToSign);
-
-		const params = new URLSearchParams({
-			ts: String(ts),
-			trackId: String(trackId),
-			quality: profile.apiQuality,
-			codecs: profile.codec,
-			transports: profile.transport,
-			sign: sign,
-		});
-
-		const url = `${API_BASE}get-file-info?${params.toString()}&byVectorserver=1`;
+		const url = API_BASE + await requests.fileInfoPath(trackId, profile, this._generateSign);
 		const res = await this._fetchWithRetry(url, { headers, signal });
 
 		if (!res.ok) {
@@ -206,7 +114,7 @@ class YandexMusicApi {
 
 	async getTrackInfo(trackId, signal) {
 		const headers = await this._getAuthHeaders();
-		const url = `${API_BASE}tracks?trackIds=${trackId}&byVectorserver=1`;
+		const url = API_BASE + requests.trackInfoPath(trackId);
 		const res = await this._fetchWithRetry(url, { headers, signal });
 		if (!res.ok) {
 			const err = new Error(`tracks failed: HTTP ${res.status}`);
@@ -216,12 +124,12 @@ class YandexMusicApi {
 		}
 		const track = rules.responseTrack(res.data, trackId);
 		if (track?.preview) rules.responseMedia({ result: { preview: true } });
-		return track;
+		return rules.normalizeTrack(track);
 	}
 
 	async getCredits(trackId) {
 		const headers = await this._getAuthHeaders();
-		const url = `${API_BASE}tracks/${trackId}/credits/?byVectorserver=1`;
+		const url = API_BASE + requests.creditsPath(trackId);
 		try {
 			const res = await this._fetchWithRetry(url, { headers });
 			if (!res.ok) return [];
@@ -245,22 +153,9 @@ class YandexMusicApi {
 		const result = data.result || null;
 		if (!result) return null;
 
-		// Extract authoritative track IDs list
-		const trackIds = [];
-		if (Array.isArray(result.volumes)) {
-			for (const vol of result.volumes) {
-				if (Array.isArray(vol)) {
-					for (const t of vol) {
-						if (t && t.id) trackIds.push(String(t.id));
-					}
-				}
-			}
-		} else if (Array.isArray(result.tracks)) {
-			for (const t of result.tracks) {
-				if (t && t.id) trackIds.push(String(t.id));
-			}
-		}
-		result.authoritativeTrackIds = trackIds;
+		// The API is authoritative, including repeated entries across volumes.
+		const items = Array.isArray(result.volumes) ? result.volumes.flat() : result.tracks;
+		result.authoritativeTrackIds = rules.collectionTrackIds(items, { deduplicate: false });
 		return result;
 	}
 
@@ -277,16 +172,7 @@ class YandexMusicApi {
 					const data = res.data;
 					const result = data.result || null;
 					if (result) {
-						const trackIds = [];
-						if (Array.isArray(result.tracks)) {
-							for (const item of result.tracks) {
-								const t = item.track || item;
-								if (t && (t.id || item.id)) {
-									trackIds.push(String(t.id || item.id));
-								}
-							}
-						}
-						result.authoritativeTrackIds = trackIds;
+						result.authoritativeTrackIds = rules.collectionTrackIds(result.tracks, { deduplicate: false });
 						return result;
 					}
 				}

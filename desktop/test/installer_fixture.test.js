@@ -291,7 +291,6 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		const root = path.resolve(__dirname, "../..");
 		const sources = {
 			"equalizer.js": "js/sites/yandex/equalizer.js",
-			"preload.js": "desktop/mod/preload.js",
 			"wallpaper-view.js": "desktop/mod/wallpaper-view.js",
 			"wallpaper.html": "desktop/mod/wallpaper.html",
 		};

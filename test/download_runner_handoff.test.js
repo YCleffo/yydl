@@ -74,6 +74,7 @@ function setup({ stalledCover = false, reserveSuccess = true, audioBytes = new U
 		},
 	});
 	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/core/download-runner.js"), "utf8"), context);
+	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/extension/download-output.js"), "utf8"), context);
 	const run = (overrides = {}) => context.appYaCore.executeTabDownload({
 		source: "yandex",
 		url: "https://storage.yandex.net/track.mp3",

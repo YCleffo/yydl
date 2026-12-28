@@ -40,6 +40,7 @@ test("large ready YouTube MP4 uses Downloads API without tab processing", async 
 		"js/core/format-planner.js",
 		"js/core/filename-builder.js",
 		"js/core/download-planner.js",
+		"js/core/download-queue.js",
 		"js/background/download-manager.js",
 	])
 		vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, {

@@ -45,9 +45,11 @@ function createTestContext(overrides = {}) {
 		"js/core/download-planner.js",
 		"js/core/filename-builder.js",
 		"js/core/download-runner.js",
+		"js/extension/download-output.js",
 		"js/core/runtime.js",
 		"js/core/ui.js",
 		"js/core/media-session.js",
+		"js/extension/content-client.js",
 		"js/core/mp4-muxer.js",
 		"js/core/audio-tagger.js",
 		"js/vendor/browser-id3-writer.6.0.0.js",
@@ -436,7 +438,7 @@ describe("SoundCloud Integration Tests", () => {
 		assert.equal(resolved.metadata.title, "Бонни");
 		assert.equal(resolved.metadata.artist, "MiyaGi");
 		assert.equal(resolved.metadata.album, "Single");
-		assert.equal(resolved.metadata.year, 2017);
+		assert.equal(resolved.metadata.year, "2017");
 		assert.equal(resolved.processors[0]?.type, "audio-tag");
 	});
 
@@ -810,6 +812,60 @@ describe("SoundCloud Integration Tests", () => {
 		};
 		await adapter.downloadTrack("https://soundcloud.com/artist/retry");
 		assert.equal(adapter.jobsByTrack.get("2189301319").state, "queued", "retrying a failed track must work while another track is active");
+	});
+
+	test("playlist popup waits for the queue, reports partial acceptance and allows retry", async () => {
+		const ctx = createTestContext({
+			location: new URL("https://soundcloud.com/artist/sets/album"),
+			document: { documentElement: {}, querySelector: () => null, querySelectorAll: () => [] },
+		});
+		const main = ctx.appYaSoundcloudMain;
+		main.getClientId = async () => "fixture";
+		main.resolvePlaylist = async () => ({
+			id: 77, title: "Test", user: { username: "Artist" },
+			artwork_url: "https://i1.sndcdn.com/artworks-large.jpg",
+			tracks: [{ id: 1, title: "First" }, { id: 2, title: "Second" }, null],
+		});
+		const notices = [];
+		ctx.appYaCore.showToast = (message) => notices.push(message);
+		vm.runInContext(fs.readFileSync(path.join(root, "js/sites/soundcloud/content.js"), "utf8"), ctx);
+		const ask = (kind) => new Promise((resolve) => {
+			for (const listener of ctx.messageListeners)
+				listener({ action: "appya.download-current-media", kind }, {}, resolve);
+		});
+		let reply;
+		const sent = [];
+		ctx.chrome.runtime.sendMessage = (message) => {
+			sent.push(message);
+			return new Promise((resolve) => { reply = resolve; });
+		};
+		let answered = false;
+		const first = ask("collection").then((value) => { answered = true; return value; });
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(answered, false);
+		assert.equal(sent[0].action, "appya.media.download-many");
+		assert.equal(sent[0].data.plans[1].filename, "Artist - Test/02. SoundCloud Artist - Second.mp3");
+		reply({ success: false, accepted: 0, failed: 2, error: "Очередь занята" });
+		assert.equal((await first).success, false);
+		assert.equal(notices.at(-1), "Очередь занята");
+		const retry = ask("collection");
+		await new Promise((resolve) => setImmediate(resolve));
+		reply({ success: true, batchId: "batch-2", accepted: 1, failed: 1 });
+		const result = await retry;
+		assert.equal(result.accepted, 1);
+		assert.equal(result.failed, 2);
+		assert.equal(result.batchId, "batch-2");
+		assert.equal(notices.at(-1), "Добавлено: 1, пропущено: 2");
+
+		const cover = ask("thumbnail");
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(sent[2].action, "appya.media.download");
+		assert.equal(sent[2].data.kind, "image");
+		assert.equal(sent[2].data.url, "https://i1.sndcdn.com/artworks-t500x500.jpg");
+		assert.equal(sent[2].data.filename, "Artist - Test - cover.jpg");
+		reply({ success: true, taskId: "image-77" });
+		assert.equal((await cover).taskId, "image-77");
+		ctx.appYaSites.soundcloud.session.stopPolling();
 	});
 
 	test("SoundCloud: getPlayingTrackHref and buildTrackMediaEntity resolverData", () => {

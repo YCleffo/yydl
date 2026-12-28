@@ -49,6 +49,17 @@
 	core.jobState = {
 		states: STATES,
 		kindLabel(kind) { return ({ video: "Видео", audio: "Аудио", image: "Фото" })[kind] || "Медиа"; },
+		describeBatch({ accepted, failed }) {
+			return failed
+				? `Добавлено: ${accepted}, пропущено: ${failed}`
+				: accepted > 1 ? `Добавлено в загрузки: ${accepted}` : "Добавлено в загрузки";
+		},
+		describeBatchResult({ completed, failed, cancelled }) {
+			const parts = [`Скачано: ${completed}`];
+			if (failed) parts.push(`ошибок: ${failed}`);
+			if (cancelled) parts.push(`отменено: ${cancelled}`);
+			return parts.join(", ");
+		},
 		describe(job = {}) {
 			const name = this.kindLabel(job.kind);
 			if (job.state === "completed") return `${name} скачано — 100%`;

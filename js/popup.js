@@ -261,7 +261,7 @@
 					button,
 					currentStatus,
 					"success",
-					"Добавлено в очередь загрузок",
+					Number.isSafeInteger(result.accepted) ? core.jobState.describeBatch(result) : "Добавлено в очередь загрузок",
 				);
 			}
 		} catch (error) {

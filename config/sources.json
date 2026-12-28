@@ -24,34 +24,27 @@
 			"coreModules": [
 				"audio-tagging"
 			],
+			"mediaScript": "js/sites/yandex/media.js",
+			"modelScripts": [
+				"js/sites/yandex/download-common.js"
+			],
+			"playerScripts": [
+				"js/sites/yandex/player-dom.js",
+				"js/sites/yandex/download-ui.js",
+				"js/sites/yandex/player-ui.js"
+			],
 			"contentScripts": [
-				"js/sites/yandex/media.js",
 				"js/sites/yandex/keyboard.js",
 				"js/sites/yandex/content.js"
 			],
 			"pageScripts": [
-				"js/core/icons.js",
-				"js/core/sources.js",
-				"js/generated/source-catalog.js",
-				"js/core/url-policy.js",
-				"js/core/media.js",
-				"js/core/runtime.js",
-				"js/core/ui.js",
-				"js/core/job-state.js",
-				"js/sites/yandex/media.js",
-				"js/sites/yandex/download-common.js",
+				"js/sites/yandex/track-request.js",
 				"js/sites/yandex/session-request.js",
 				"js/sites/yandex/equalizer.js",
-				"js/sites/yandex/player-ui.js",
 				"js/sites/yandex/main.js"
 			],
 			"backgroundScripts": [
-				"js/sites/yandex/download-common.js",
-				"js/sites/yandex/media.js",
 				"js/sites/yandex/background.js"
-			],
-			"popupScripts": [
-				"js/sites/yandex/media.js"
 			],
 			"runAt": "document_start",
 			"capabilities": {
@@ -89,9 +82,11 @@
 				"audio-tagging",
 				"mp3-encoding"
 			],
+			"mediaScript": "js/sites/youtube/media.js",
+			"processingScripts": [
+				"js/sites/youtube/progressive.js"
+			],
 			"contentScripts": [
-				"js/sites/youtube/progressive.js",
-				"js/sites/youtube/media.js",
 				"js/sites/youtube/main.js",
 				"js/sites/youtube/content.js"
 			],
@@ -99,12 +94,8 @@
 				"js/sites/youtube/capture.js"
 			],
 			"backgroundScripts": [
-				"js/sites/youtube/media.js",
 				"js/sites/youtube/main.js",
 				"js/sites/youtube/background.js"
-			],
-			"popupScripts": [
-				"js/sites/youtube/media.js"
 			],
 			"runAt": "document_idle",
 			"pageRunAt": "document_start",
@@ -191,19 +182,15 @@
 				"muxing",
 				"page-bridge"
 			],
+			"mediaScript": "js/sites/instagram/media.js",
 			"contentScripts": [
-				"js/sites/instagram/media.js",
 				"js/sites/instagram/content.js"
 			],
 			"pageScripts": [
 				"js/sites/instagram/main.js"
 			],
 			"backgroundScripts": [
-				"js/sites/instagram/media.js",
 				"js/sites/instagram/background.js"
-			],
-			"popupScripts": [
-				"js/sites/instagram/media.js"
 			],
 			"runAt": "document_idle",
 			"pageRunAt": "document_start",
@@ -282,9 +269,11 @@
 				"audio-tagging",
 				"mp3-encoding"
 			],
+			"mediaScript": "js/sites/soundcloud/media.js",
+			"processingScripts": [
+				"js/sites/soundcloud/audio.js"
+			],
 			"contentScripts": [
-				"js/sites/soundcloud/media.js",
-				"js/sites/soundcloud/audio.js",
 				"js/sites/soundcloud/main.js",
 				"js/sites/soundcloud/content.js"
 			],
@@ -292,12 +281,8 @@
 				"js/sites/soundcloud/capture.js"
 			],
 			"backgroundScripts": [
-				"js/sites/soundcloud/media.js",
 				"js/sites/soundcloud/main.js",
 				"js/sites/soundcloud/background.js"
-			],
-			"popupScripts": [
-				"js/sites/soundcloud/media.js"
 			],
 			"runAt": "document_idle",
 			"pageRunAt": "document_start",

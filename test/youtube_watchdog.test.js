@@ -14,7 +14,8 @@ function fixture({ offscreen = true, ignoreAckFor = null } = {}) {
 	let nextId = 0;
 	let documentOpen = false;
 	let listener;
-	const source = { validateTaskSender: () => true };
+	const source = { offscreenProcessing: true, processedTimeoutMs: 120000, extendTimeoutOnProgress: true,
+		validateTaskSender: () => true };
 	const sent = [];
 	const terminal = [];
 	const started = [];
@@ -72,7 +73,8 @@ function fixture({ offscreen = true, ignoreAckFor = null } = {}) {
 			downloads: { download(_options, callback) { callback(101); } },
 		},
 	});
-	for (const file of ["js/background/dispatcher.js", "js/background/download-manager.js", "js/sites/youtube/background.js"])
+	for (const file of ["js/background/dispatcher.js", "js/core/download-queue.js", "js/background/download-manager.js", "js/sites/youtube/background.js",
+		"js/background/response-timeout.js", "js/background/site-offscreen.js"])
 		vm.runInContext(fs.readFileSync(path.join(base, file), "utf8"), context, { filename: file });
 	const manager = context.downloadManager;
 	const handle = (action, data, sender = offscreenSender) => new Promise((resolve) => {
@@ -93,9 +95,10 @@ function fixture({ offscreen = true, ignoreAckFor = null } = {}) {
 	};
 	const job = (taskId) => ({ taskId, source: "youtube", url: "https://r.googlevideo.com/videoplayback",
 		pageUrl: "https://www.youtube.com/watch?v=abcdefghijk", filename: `${taskId}.mp4`, processors: [{ type: "metadata" }] });
-	const requests = (id) => sent.filter((message) => message.job?.taskId === id);
-	const result = (taskId, runId) => handle("appya.youtube.offscreen.result", { taskId, runId, success: true, pending: true });
-	return { manager, tracker, sent, terminal, started, advance, job, requests, result, handle, timers };
+	const requests = (id) => sent.filter((message) => message.job?.taskId === id &&
+		["run", "appya.download-via-tab"].includes(message.action));
+	const result = (taskId, runId) => handle("appya.site.offscreen.result", { taskId, runId, success: true, pending: true });
+	return { manager, tracker, sent, terminal, started, advance, job, requests, result, handle, timers, source, chrome: context.chrome };
 }
 
 test("lost offscreen result fails the first YouTube job, frees the queue, and cannot finish a retry", async () => {
@@ -117,7 +120,7 @@ test("lost offscreen result fails the first YouTube job, frees the queue, and ca
 	const retry = f.requests("A")[1];
 	assert.notEqual(retry.runId, first.runId);
 	assert.equal((await f.result("A", first.runId)).success, false);
-	assert.equal((await f.handle("appya.youtube.offscreen.save", {
+	assert.equal((await f.handle("appya.site.offscreen.save", {
 		task: f.job("A"), runId: first.runId, blobUrl: "blob:chrome-extension://test/old",
 	})).success, false);
 	assert.equal(f.started.length, 0);
@@ -126,6 +129,58 @@ test("lost offscreen result fails the first YouTube job, frees the queue, and ca
 	assert.equal((await f.result("A", retry.runId)).success, true);
 	await timerTick();
 	assert.equal(f.manager.activeProcessedCount, 0);
+	assert.equal(f.timers.size, 0);
+});
+
+test("the browser callback after a cancelled handoff cannot attach a native download to a retry", async () => {
+	const f = fixture();
+	let callback;
+	const cancelled = [];
+	f.chrome.downloads.download = (_options, done) => { callback = done; };
+	f.chrome.downloads.cancel = (id) => cancelled.push(id);
+	f.tracker.cancel = async (id) => {
+		f.tracker.jobs[id].state = "cancelled";
+		f.source.onJobTerminal(f.tracker.jobs[id]);
+		return true;
+	};
+	f.manager.enqueue(f.job("A"), 1);
+	await timerTick();
+	const { runId } = f.requests("A")[0];
+	const data = { task: f.job("A"), runId, blobUrl: "blob:chrome-extension://test/first" };
+	const handoff = f.handle("appya.site.offscreen.save", data);
+	assert.equal((await f.handle("appya.site.offscreen.save", data)).success, false);
+	assert.equal(await f.manager.cancel("A"), true);
+	await timerTick();
+	assert.equal(f.manager.enqueue(f.job("A"), 1), 1);
+	await timerTick();
+	callback(123);
+	assert.equal((await handoff).success, false);
+	assert.deepEqual(cancelled, [123]);
+	assert.equal(f.started.length, 0);
+	assert.equal((await f.result("A", f.requests("A")[1].runId)).success, true);
+	await timerTick();
+	assert.equal(f.manager.activeCount, 0);
+});
+
+test("offscreen fetch failure falls back to one validated tab with a new run ID", async () => {
+	const f = fixture();
+	f.manager.enqueue(f.job("A"), 7);
+	await timerTick();
+	const first = f.requests("A")[0];
+	await f.handle("appya.site.offscreen.result", {
+		taskId: "A", runId: first.runId, success: false, code: "MEDIA_FETCH_FAILED",
+	});
+	await timerTick();
+	const tab = f.requests("A")[1];
+	assert.equal(tab.action, "appya.download-via-tab");
+	assert.equal(tab.tabId, 7);
+	assert.notEqual(tab.runId, first.runId);
+	const progress = { task: f.job("A"), runId: tab.runId, phase: "video", bytesReceived: 99 };
+	assert.equal((await f.handle("appya.media.progress", progress, { tab: { id: 8 } })).success, false);
+	assert.equal((await f.handle("appya.media.progress", progress, { tab: { id: 7 } })).success, true);
+	tab.respond({ success: true, pending: true });
+	await timerTick();
+	assert.equal(f.manager.activeCount, 0);
 	assert.equal(f.timers.size, 0);
 });
 
@@ -140,7 +195,7 @@ test("YouTube watchdog extends on forward progress, but heartbeat and repeated b
 	await f.advance(110000);
 	assert.equal(f.manager.activeProcessedCount, 1, "long download stays alive while receiving bytes");
 	assert.equal((await report(100)).success, true);
-	await f.handle("appya.youtube.offscreen.heartbeat", {});
+	await f.handle("appya.site.offscreen.heartbeat", {});
 	await f.advance(10000);
 	assert.deepEqual(f.terminal, [{ id: "video", code: "SITE_DOWNLOAD_TIMEOUT" }]);
 	assert.equal(f.manager.activeProcessedCount, 0);

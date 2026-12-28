@@ -68,7 +68,6 @@
 							"error",
 							"unsupported",
 							"failed",
-							"cancelled",
 							"interrupted",
 					  ].includes(phase)
 					? "error"
@@ -98,22 +97,7 @@
 			"muxing",
 			"loading",
 		].includes(phase);
-		button.setAttribute(
-			"aria-busy",
-			[
-				"pending",
-				"resolving",
-				"queued",
-				"downloading",
-				"processing",
-				"saving",
-				"waiting_network",
-				"muxing",
-				"loading",
-			].includes(phase)
-				? "true"
-				: "false",
-		);
+		button.setAttribute("aria-busy", String(button.disabled));
 
 		if (label) {
 			let labelNode =

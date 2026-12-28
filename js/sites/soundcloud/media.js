@@ -105,9 +105,8 @@
 			filenameStrategy(params, { sanitize }) {
 				const { author, title, kind } = params;
 				const prefix = author ? `${sanitize(author, 60)} - ` : "";
-				const main = sanitize(`${prefix}${title || "track"}`, 160);
-				if (kind === "image" || kind === "thumbnail") return main;
-				return main;
+				const suffix = kind === "image" || kind === "thumbnail" ? " - cover" : "";
+				return sanitize(`${prefix}${title || "track"}`, 160 - suffix.length) + suffix;
 			},
 			validateTaskSender(task, sender) {
 				if (!task || !sender?.tab?.url) return false;

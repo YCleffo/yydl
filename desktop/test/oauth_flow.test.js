@@ -11,7 +11,7 @@ const {
 	OAUTH_URL,
 } = require("../mod/oauth.js");
 const { StorageManager } = require("../mod/storage.js");
-const { assertTrustedSender } = require("../mod/main.js");
+const { assertTrustedSender, collectionRequest } = require("../mod/main.js");
 const { isTrustedOrigin } = require("../mod/preload.js");
 
 describe("Desktop OAuth Flow and Token Handling", () => {
@@ -124,16 +124,27 @@ describe("Desktop IPC Sender Validation & Preload Isolation (Req 10, 11, 40, 52)
 		);
 	});
 
-	test("assertTrustedSender accepts trusted music-application://desktop (Req 11 & 52)", () => {
-		const trustedFrameEvent = {
-			senderFrame: { url: "music-application://desktop/index.html" },
-		};
-		assert.doesNotThrow(() => assertTrustedSender(trustedFrameEvent));
+	test("only the top-level desktop document may issue IPC commands", () => {
+		const frame = { url: "music-application://desktop/index.html" };
+		const sender = { mainFrame: frame, getURL: () => frame.url };
+		assert.doesNotThrow(() => assertTrustedSender({ senderFrame: frame, sender }));
+		assert.throws(() => assertTrustedSender({ senderFrame: { ...frame }, sender }), /ACCESS_DENIED/);
+		assert.throws(() => assertTrustedSender({ sender }), /ACCESS_DENIED/);
+		for (const url of [
+			"music-application://desktop.example/", "music-application://desktop@external.test/",
+			"music-application://desktop:8080/", "music-application://desktop-other/",
+		]) {
+			frame.url = url;
+			assert.throws(() => assertTrustedSender({ senderFrame: frame, sender }), /ACCESS_DENIED/);
+		}
+	});
 
-		const trustedSenderEvent = {
-			sender: { getURL: () => "music-application://desktop/" },
-		};
-		assert.doesNotThrow(() => assertTrustedSender(trustedSenderEvent));
+	test("the main process accepts only a collection reference from the renderer", () => {
+		assert.deepEqual(collectionRequest({ type: "playlist", id: 8, owner: "abc-1", title: "List", trackIds: ["1"] }),
+			{ type: "playlist", id: "8", owner: "abc-1", title: "List" });
+		assert.throws(() => collectionRequest({ type: "album", id: "1/2" }), /Invalid collection ID/);
+		assert.throws(() => collectionRequest({ type: "playlist", id: "1", owner: "../foo" }), /Invalid playlist owner/);
+		assert.throws(() => collectionRequest({ type: "track", id: "1" }), /Invalid collection type/);
 	});
 
 	test("Preload isTrustedOrigin only matches music-application://desktop (Req 10 & 40)", () => {
@@ -151,7 +162,13 @@ describe("Desktop IPC Sender Validation & Preload Isolation (Req 10, 11, 40, 52)
 			global.window = {
 				location: { href: "music-application://desktop/main.html" },
 			};
+			global.window.top = global.window;
 			assert.equal(isTrustedOrigin(), true);
+			global.window.location.href = "music-application://desktop.other";
+			assert.equal(isTrustedOrigin(), false);
+			global.window.location.href = "music-application://desktop/main.html";
+			global.window.top = {};
+			assert.equal(isTrustedOrigin(), false);
 		} finally {
 			global.window = origWindow;
 		}

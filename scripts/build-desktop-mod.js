@@ -3,6 +3,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const esbuild = require("esbuild");
+const { playerScripts } = require("./module-lists.js");
+const yandex = require("../config/sources.json").sources.find((source) => source.id === "yandex");
 
 const root = path.resolve(__dirname, "..");
 const outputDir = path.join(root, "build/desktop");
@@ -14,11 +16,11 @@ function assemble(sources) {
 	return content.join("\n\n") + "\n";
 }
 
-function buildDesktopModules() {
-	const main = esbuild.buildSync({
+function bundleDesktopEntry(name) {
+	const result = esbuild.buildSync({
 		absWorkingDir: root,
-		entryPoints: ["desktop/mod/main.js"],
-		outfile: path.join(outputDir, "main.js"),
+		entryPoints: ["desktop/mod/" + name],
+		outfile: path.join(outputDir, name),
 		bundle: true,
 		platform: "node",
 		target: "node20",
@@ -26,21 +28,22 @@ function buildDesktopModules() {
 		legalComments: "inline",
 		write: false,
 	});
+	return result.outputFiles[0].contents;
+}
+
+function buildDesktopModules() {
 	// The renderer runs the shared page scripts in the same order as the extension.
 	return {
-		"main.js": main.outputFiles[0].contents,
+		"main.js": bundleDesktopEntry("main.js"),
+		"preload.js": bundleDesktopEntry("preload.js"),
 		"renderer.js": assemble([
-			"js/core/icons.js",
-			"js/core/runtime.js",
-			"js/core/ui.js",
-			"js/sites/yandex/download-common.js",
+			...playerScripts(yandex),
 			"js/sites/yandex/keyboard.js",
-			"js/sites/yandex/player-ui.js",
 			"desktop/mod/renderer.js",
 			"desktop/mod/taskbar-player.js",
 			"desktop/mod/wallpaper-player.js",
 		]),
-		"styles.css": assemble(["css/yandex.css", "desktop/mod/styles.css"]),
+		"styles.css": assemble([...yandex.styles, "desktop/mod/styles.css"]),
 	};
 }
 

@@ -4,7 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const managerSource = fs.readFileSync(path.join(__dirname, "../js/background/download-manager.js"), "utf8");
+const managerSource = ["js/core/download-queue.js", "js/background/download-manager.js"]
+	.map((file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8")).join("\n");
 const deferred = () => {
 	let resolve;
 	let reject;
@@ -93,7 +94,7 @@ test("YouTube adapter creates one offscreen worker for tabs opened together", as
 	let documentExists = false;
 	const runIds = new Map();
 	const handlers = new Map();
-	const source = {};
+	const source = { offscreenProcessing: true };
 	const context = vm.createContext({
 		console,
 		setTimeout,
@@ -123,10 +124,12 @@ test("YouTube adapter creates one offscreen worker for tabs opened together", as
 	});
 	const adapterSource = fs.readFileSync(path.join(__dirname, "../js/sites/youtube/background.js"), "utf8");
 	vm.runInContext(adapterSource, context);
+	for (const file of ["response-timeout.js", "site-offscreen.js"])
+		vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/background", file), "utf8"), context);
 	const pendingA = source.dispatchProcessed({ taskId: "a" }, 101);
 	const pendingB = source.dispatchProcessed({ taskId: "b" }, 202);
 	await tick();
-	const resultHandler = handlers.get("appya.youtube.offscreen.result");
+	const resultHandler = handlers.get("appya.site.offscreen.result");
 	resultHandler({ data: { taskId: "a", runId: runIds.get("a"), success: true, pending: true } },
 		{ url: "chrome-extension://test/html/media-offscreen.html" }, () => {});
 	resultHandler({ data: { taskId: "b", runId: runIds.get("b"), success: true, pending: true } },
@@ -146,6 +149,7 @@ test("offscreen worker hands a Blob to the browser and retains it until download
 	let resultMessage = null;
 	const task = { taskId: "media:youtube:first", source: "youtube", url: "https://example.test/a", filename: "a.mp4", processors: [{ type: "metadata" }] };
 	const core = {
+		sources: new Map([["youtube", { offscreenProcessing: true, fetchCredentials: "include" }]]),
 		validateDownloadTask: (value) => value,
 		createMediaTaskId: (value) => value.taskId,
 		jobState: { isTerminal: (job) => job?.state === "completed" },
@@ -167,18 +171,19 @@ test("offscreen worker hands a Blob to the browser and retains it until download
 		chrome: { runtime: {
 			onMessage: { addListener: (listener) => listeners.push(listener) },
 			async sendMessage(message) {
-				if (message.action === "appya.youtube.offscreen.save") saved = message.data;
-				if (message.action === "appya.youtube.offscreen.result") resultMessage = message.data;
+				if (message.action === "appya.site.offscreen.save") saved = message.data;
+				if (message.action === "appya.site.offscreen.result") resultMessage = message.data;
 				return { success: true };
 			},
 		} },
 		setInterval,
 		clearInterval,
 	});
-	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/sites/youtube/offscreen.js"), "utf8"), context);
+	for (const file of ["extension/download-output.js", "background/site-offscreen-document.js"])
+		vm.runInContext(fs.readFileSync(path.join(__dirname, "../js", file), "utf8"), context);
 	const response = deferred();
 	for (const listener of listeners) {
-		listener({ target: "appya.youtube.offscreen", action: "run", job: task, runId: "run-1" }, {}, response.resolve);
+		listener({ target: "appya.site.offscreen", action: "run", job: task, runId: "run-1" }, {}, response.resolve);
 	}
 	const accepted = await response.promise;
 	assert.equal(accepted.accepted, true);
@@ -202,7 +207,7 @@ test("background accepts a finished offscreen Blob only from its own document", 
 	const downloads = [];
 	const pendingFilenames = [];
 	const tracked = [];
-	const source = {};
+	const source = { offscreenProcessing: true };
 	let runId;
 	const context = vm.createContext({
 		console,
@@ -234,10 +239,12 @@ test("background accepts a finished offscreen Blob only from its own document", 
 			for (const action of Array.isArray(actions) ? actions : [actions]) handlers.set(action, handler);
 		} },
 	});
-	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/sites/youtube/background.js"), "utf8"), context);
+	for (const file of ["core/download-queue.js", "background/download-manager.js",
+		"sites/youtube/background.js", "background/response-timeout.js", "background/site-offscreen.js"])
+		vm.runInContext(fs.readFileSync(path.join(__dirname, "../js", file), "utf8"), context);
 	const running = source.dispatchProcessed(task, 101);
 	await tick();
-	const save = handlers.get("appya.youtube.offscreen.save");
+	const save = handlers.get("appya.site.offscreen.save");
 	const data = { task, blobUrl: "blob:chrome-extension://test/one", runId };
 	let rejected;
 	save({ data }, { url: "https://www.youtube.com/watch?v=example" }, (reply) => { rejected = reply; });
@@ -254,7 +261,7 @@ test("background accepts a finished offscreen Blob only from its own document", 
 });
 
 test("queued YouTube URL is refreshed before use without changing the selected format", async () => {
-	const source = {};
+	const source = { offscreenProcessing: true };
 	const task = { source: "youtube", entityId: "abcdefghijk", itemId: "abcdefghijk:0",
 		kind: "video", formatId: "137", url: "https://rr.googlevideo.com/v?expire=1",
 		filename: "selected-4k.mp4", title: "Selected video" };

@@ -30,6 +30,8 @@ test("Yandex content bridge returns normalized current media and uses the existi
 				actions.push(message);
 				const result = message.action === "appya.media.download"
 					? { success: true, generation: 42, taskId: "track-42" }
+					: message.action === "appya.media.download-many"
+						? { success: true, accepted: message.data.plans.length, failed: 0 }
 					: { success: true };
 				if (callback) callback(result);
 				return Promise.resolve(result);
@@ -137,6 +139,9 @@ test("Yandex content bridge returns normalized current media and uses the existi
 		"js/core/format-planner.js",
 		"js/core/filename-builder.js",
 		"js/core/download-planner.js",
+		"js/core/media-session.js",
+		"js/extension/content-client.js",
+		"js/sites/yandex/download-common.js",
 		"js/sites/yandex/media.js",
 		"js/sites/yandex/keyboard.js",
 		"js/sites/yandex/content.js",
@@ -258,6 +263,37 @@ test("Yandex content bridge returns normalized current media and uses the existi
 	assert.equal(accepted.accepted, true);
 	assert.equal(accepted.generation, 42);
 	assert.equal(accepted.taskId, "track-42");
+
+	const send = chrome.runtime.sendMessage;
+	chrome.runtime.sendMessage = async (message) => message.action === "appya.media.download-many"
+		? { success: true, batchId: "album-1", accepted: 1, failed: 1 } : send(message);
+	await downloadMessageListener({
+		source: context.window, origin: location.origin, data: {
+			source: "appya-yandex-page", type: "download-request", requestId: "album",
+			request: { type: "album", trackIds: ["123", "123", "124"] },
+		},
+	});
+	const albumReply = posted.find((item) => item.requestId === "album");
+	assert.equal(albumReply.accepted, true);
+	assert.equal(albumReply.count, 1);
+	assert.equal(albumReply.failed, 1);
+	assert.equal(albumReply.batchId, undefined);
+	assert.equal(albumReply.observeBatch, true);
+	assert.equal(actions.some((m) => m.action === "appya.media.batch.get" && m.data.batchId === "album-1"), true);
+	const update = {
+		batchId: "album-1", accepted: 1, completed: 1, failed: 0, cancelled: 0,
+		pending: 0, status: "completed", path: "C:/private", token: "secret",
+	};
+	listener({ action: "appya.media-batch-update", batch: { ...update, batchId: "another" } });
+	listener({ action: "appya.media-batch-update", batch: update });
+	listener({ action: "appya.media-batch-update", batch: update });
+	const summaries = posted.filter((item) => item.type === "download-batch");
+	assert.equal(summaries.length, 1);
+	assert.equal(summaries[0].requestId, "album");
+	assert.deepEqual(structuredClone(summaries[0].batch), {
+		accepted: 1, completed: 1, failed: 0, cancelled: 0, pending: 0, status: "completed",
+	});
+	chrome.runtime.sendMessage = send;
 
 	location.pathname = "/album/38155818/track/142752326";
 	player = {

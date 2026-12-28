@@ -5,45 +5,12 @@ const root = path.resolve(__dirname, "..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const write = (file, text) => fs.writeFileSync(path.join(root, file), text);
 const unique = (items) => [...new Set(items)];
-const coreContent = [
-	"js/core/icons.js",
-	"js/core/sources.js",
-	"js/generated/source-catalog.js",
-	"js/core/url-policy.js",
-	"js/core/media.js",
-	"js/core/job-state.js",
-	"js/core/format-planner.js",
-	"js/core/download-planner.js",
-	"js/core/filename-builder.js",
-	"js/core/download-runner.js",
-	"js/core/runtime.js",
-	"js/core/ui.js",
-	"js/core/media-session.js",
-];
-const optionalCore = {
-	"audio-tagging": [
-		"js/core/audio-tagger.js",
-		"js/vendor/browser-id3-writer.6.0.0.js",
-	],
-	muxing: ["js/core/mp4-muxer.js", "js/core/muxer-registry.js", "js/sites/youtube/progressive.js"],
-	"page-bridge": ["js/core/page-bridge.js"],
-	"mp3-encoding": ["js/vendor/lamejs.1.2.7.js", "js/core/audio-encoder.js"],
-};
-const coreBackground = [
-	"js/core/sources.js",
-	"js/generated/source-catalog.js",
-	"js/core/url-policy.js",
-	"js/core/media.js",
-	"js/core/job-state.js",
-	"js/core/format-planner.js",
-	"js/core/filename-builder.js",
-	"js/core/download-planner.js",
-	"js/core/media-session.js",
-	"js/core/audio-tagger.js",
-	"js/core/mp4-muxer.js",
-	"js/core/muxer-registry.js",
-];
+const {
+	coreContent, coreBackground, corePopup, optionalCore, expandSource, offscreenScripts,
+} = require("./module-lists.js");
 const commonBackground = [
+	"js/core/download-queue.js",
+	"js/background/response-timeout.js",
 	"js/background/dispatcher.js",
 	"js/background/media-jobs.js",
 	"js/background/download-manager.js",
@@ -72,20 +39,28 @@ function validate(config) {
 			"contentScripts",
 			"pageScripts",
 			"backgroundScripts",
-			"popupScripts",
 			"coreModules",
 		])
 			if (!Array.isArray(source[key]))
 				throw new Error(`${source.id}.${key} must be an array`);
+		for (const key of ["modelScripts", "playerScripts", "processingScripts", "popupScripts"])
+			if (source[key] != null && !Array.isArray(source[key]))
+				throw new Error(`${source.id}.${key} must be an array`);
+		if (source.playerScripts && (!source.mediaScript || !source.modelScripts))
+			throw new Error(`Incomplete player declaration: ${source.id}`);
 		for (const feature of source.coreModules)
 			if (!optionalCore[feature])
 				throw new Error(`Unknown Core module: ${feature}`);
 		for (const file of [
 			...source.styles,
+			...(source.mediaScript ? [source.mediaScript] : []),
+			...(source.modelScripts || []),
+			...(source.playerScripts || []),
+			...(source.processingScripts || []),
 			...source.contentScripts,
 			...source.pageScripts,
 			...source.backgroundScripts,
-			...source.popupScripts,
+			...(source.popupScripts || []),
 		]) {
 			if (
 				!file.startsWith(`js/sites/${source.id}/`) &&
@@ -121,7 +96,7 @@ function generatedContent(source) {
 			...coreContent,
 			...source.coreModules.flatMap((feature) => optionalCore[feature]),
 			...source.contentScripts,
-			"js/core/download-client.js",
+			"js/extension/download-client.js",
 		]),
 		run_at: source.runAt || "document_idle",
 	});
@@ -129,7 +104,7 @@ function generatedContent(source) {
 }
 
 function buildPlan(config) {
-	const sources = validate(config);
+	const sources = validate(config).map(expandSource);
 	const siteBackground = sources.flatMap(
 		(source) => source.backgroundScripts,
 	);
@@ -144,27 +119,29 @@ function buildPlan(config) {
 	const hosts = unique(
 		sources.flatMap((source) => [...source.matches, ...source.permissions]),
 	);
-	return { sources, background, content, hosts };
+	return { sources, background, content, hosts, offscreen: unique(offscreenScripts(sources)) };
 }
 
-function replacePopupScripts(popup, sources) {
+function replaceScriptBlock(html, name, scripts) {
 	const marker = /^[\t ]*<!-- BEGIN GENERATED SITE SCRIPTS -->[\s\S]*?^[\t ]*<!-- END GENERATED SITE SCRIPTS -->/m;
-	const match = marker.exec(popup);
-	if (!match) throw new Error("Popup script block not found");
+	const match = marker.exec(html);
+	if (!match) throw new Error(`${name} script block not found`);
 	const indent = /^[\t ]*/.exec(match[0])[0];
-	const tags = [
-		"js/generated/source-catalog.js",
-		...sources.flatMap((source) => source.popupScripts),
-	]
+	const tags = unique(scripts)
 		.map((file) => `${indent}<script src="../${file}"></script>`)
 		.join("\n");
 	const block = `${indent}<!-- BEGIN GENERATED SITE SCRIPTS -->\n${tags}\n${indent}<!-- END GENERATED SITE SCRIPTS -->`;
-	return popup.replace(match[0], block);
+	return html.replace(match[0], block);
+}
+
+function replacePopupScripts(popup, sources) {
+	return replaceScriptBlock(popup, "Popup", [...corePopup, ...sources.flatMap((source) => source.popupScripts)]);
 }
 
 function generate(config = JSON.parse(read("config/sources.json"))) {
-	const { sources, background, content, hosts } = buildPlan(config);
+	const { sources, background, content, hosts, offscreen } = buildPlan(config);
 	const popup = replacePopupScripts(read("html/popup.html"), sources);
+	const processing = replaceScriptBlock(read("html/media-offscreen.html"), "Offscreen", offscreen);
 	for (const file of ["manifest.json", "manifest_Firefox.json"]) {
 		const manifest = JSON.parse(read(file));
 		manifest.content_scripts = content;
@@ -223,6 +200,7 @@ function generate(config = JSON.parse(read("config/sources.json"))) {
 	);
 
 	write("html/popup.html", popup);
+	write("html/media-offscreen.html", processing);
 	return {
 		sources: sources.length,
 		content: content.length,

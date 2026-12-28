@@ -193,8 +193,10 @@ function createTestCoreContext() {
 		"js/core/filename-builder.js",
 		"js/core/page-bridge.js",
 		"js/core/download-runner.js",
+		"js/extension/download-output.js",
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
+		"js/extension/content-client.js",
 		"js/core/ui.js",
 		"js/sites/youtube/media.js",
 		"js/sites/instagram/media.js",
@@ -403,14 +405,8 @@ describe("YYIdl Core unified architecture", () => {
 		);
 
 		// Storage preferences
-		await core.formatPlanner.saveQualityPreference(
-			"test_site_quality",
-			"720",
-		);
-		const loaded = await core.formatPlanner.loadQualityPreference(
-			"test_site_quality",
-			"best",
-		);
+		await core.qualityPreferences.save("test_site_quality", "720");
+		const loaded = await core.qualityPreferences.load("test_site_quality");
 		assert.equal(loaded, "720");
 	});
 

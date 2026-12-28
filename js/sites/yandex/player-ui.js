@@ -2,7 +2,7 @@
 
 (() => {
 	function createYandexPlayerUI(appYa) {
-		const yandexDownload = globalThis.appYaYandexDownload;
+		const playerDom = globalThis.appYaYandexDom;
 		const { getCurrentlyPlayingTrackId, getCurrentCollectionInfo,
 			renderTrackDownloadButton, showDownloadNotice } = appYa;
 
@@ -58,25 +58,24 @@
 			btn.addEventListener("click", async (event) => {
 				event.preventDefault();
 				event.stopPropagation();
-				const rowTrackId = downloadType === "track" ? yandexDownload.rowTrackId(yandexDownload.findTrackRow(btn)) : null;
-				if (rowTrackId && btn.dataset.appyaTrackId !== rowTrackId) {
-					btn.dataset.appyaTrackId = rowTrackId;
+				const collection = downloadType === "album" || downloadType === "playlist";
+				const id = downloadType === "track" ? playerDom.rowTrackId(playerDom.findTrackRow(btn))
+					: collection ? null : getCurrentlyPlayingTrackId();
+				if (id && btn.dataset.appyaTrackId !== String(id)) {
+					btn.dataset.appyaTrackId = String(id);
 					renderTrackDownloadButton(btn);
 				}
-				if (btn.disabled || btn.getAttribute("aria-busy") === "true")
-					return;
+				if (btn.disabled || btn.getAttribute("aria-busy") === "true") return;
 
 				try {
-					if (downloadType === "album" || downloadType === "playlist") {
+					if (collection) {
 						const info = getCurrentCollectionInfo();
 						if (info?.type !== downloadType) throw new Error("Не удалось определить коллекцию.");
 						await appYa.requestCollectionDownload(info, btn);
 						return;
 					}
-					const activeTrackId = downloadType === "track" ? rowTrackId
-						: getCurrentlyPlayingTrackId();
-					if (!activeTrackId) throw new Error("Не удалось определить трек.");
-					await appYa.downloadTrackById(String(activeTrackId), btn);
+					if (!id) throw new Error("Не удалось определить трек.");
+					await appYa.downloadTrackById(String(id), btn);
 				} catch (error) {
 					showDownloadNotice(error.message);
 				}
@@ -198,7 +197,7 @@
 			);
 
 			controlBars.forEach((controlsBar) => {
-				const trackRow = yandexDownload.findTrackRow(controlsBar);
+				const trackRow = playerDom.findTrackRow(controlsBar);
 
 				if (!trackRow) return;
 				const offlineWrapper = controlsBar.querySelector('[class*="CommonControlsBar_downloadIcon__"]');
@@ -209,7 +208,7 @@
 					offlineIcon.setAttribute("aria-label", "Офлайн-копия в Яндекс Музыке");
 					offlineIcon.parentElement?.setAttribute("title", "Офлайн-копия в Яндекс Музыке. Это не сохранённый аудиофайл.");
 				}
-				const trackId = yandexDownload.rowTrackId(trackRow);
+				const trackId = playerDom.rowTrackId(trackRow);
 				if (!trackId) {
 					controlsBar.querySelector('[data-appya-download="track"]')?.remove();
 					return;
@@ -1214,11 +1213,12 @@
 			if (typeof document === "undefined") return;
 			for (const cfg of HEADER_CONFIGS) {
 				const container = document.querySelector(cfg.containerSel);
-				if (
-					!container ||
-					container.querySelector(`[data-appya-download="${cfg.type}"]`)
-				)
+				if (!container) continue;
+				const existing = container.querySelector(`[data-appya-download="${cfg.type}"]`);
+				if (existing) {
+					appYa.syncCollectionButton(existing);
 					continue;
+				}
 				const btn = createDownloadButton(null, cfg.type, cfg.label);
 				const refBtn = container.querySelector(
 					'button[aria-label*="Закрепить" i], button[aria-label*="Нравится" i], button[aria-haspopup="menu"], button:not([data-appya-download])',
@@ -1250,7 +1250,7 @@
 		}
 
 		function resolveContextMenuTarget(menu) {
-			const target = yandexDownload.menuTrackTarget(menu, document, getCurrentlyPlayingTrackId);
+			const target = playerDom.menuTrackTarget(menu, document, getCurrentlyPlayingTrackId);
 			if (!target) return null;
 			if (target.type !== "other") return target.trackId ? {
 				...target, label: target.type === "track" ? "Скачать трек" : "Скачать текущий трек",

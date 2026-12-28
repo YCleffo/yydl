@@ -36,6 +36,7 @@ test("collection uses one generic batch request in item order", async () => {
 		},
 	});
 	run(context, "js/core/media-session.js");
+	run(context, "js/extension/content-client.js");
 	const session = core.createMediaSession({ source: "instagram" });
 	const result = await session.downloadMany({ id: "post", items: [] }, [
 		{ id: "first" },
@@ -49,6 +50,17 @@ test("collection uses one generic batch request in item order", async () => {
 		Array.from(sent[0].data.plans, (plan) => plan.itemId),
 		["first", "second", "third"],
 	);
+});
+
+test("batch submissions reject an empty acknowledgement and do not start a poll", async () => {
+	const context = vm.createContext({});
+	run(context, "js/core/media-session.js");
+	const session = context.appYaCore.createMediaSession({
+		source: "fixture",
+		transport: async () => ({ success: true, accepted: 0, failed: 2 }),
+	});
+	await assert.rejects(session.enqueuePlans([{ id: 1 }, { id: 2 }]), /Не удалось добавить/);
+	assert.equal(session.getJob(), null);
 });
 
 test("batch dispatcher validates each task and enqueues through the one manager", () => {
@@ -104,6 +116,7 @@ test("generic batch tracks partial success and cancels only unfinished children"
 				`media:fixture:${task.itemId}:image:original`,
 		},
 	});
+	run(context, "js/core/download-queue.js");
 	run(context, "js/background/download-manager.js");
 	const manager = context.downloadManager;
 	manager.enqueue = (task) => (task.itemId === "duplicate" ? 0 : 1);
@@ -162,6 +175,7 @@ test("large processed jobs use one memory slot while direct browser downloads co
 			},
 		},
 	});
+	run(context, "js/core/download-queue.js");
 	run(context, "js/background/download-manager.js");
 	const manager = context.downloadManager;
 	manager.downloadMediaTask = (task) =>

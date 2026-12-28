@@ -4,6 +4,8 @@
 	class MediaSession {
 		constructor(options = {}) {
 			this.source = options.source || null;
+			this.transport = options.transport || core.mediaTransport;
+			this.observe = options.observe !== false;
 			this.adapter = options.adapter || null;
 			this.isCurrentEntity = options.isCurrentEntity || null;
 			this.onUpdate =
@@ -64,13 +66,17 @@
 			return core.jobState.isActive(this.currentJob);
 		}
 
+		async request(action, data) {
+			if (!this.transport) throw new Error("Связь с загрузчиком недоступна");
+			return this.transport(action, data);
+		}
+
 		async cancel(taskId = this.currentJob?.taskId) {
 			if (!taskId) return false;
 			const scope = this._scope;
 			const generation = this.currentJob?.taskId === taskId ? this.currentJob.generation : undefined;
-			const result = await chrome.runtime.sendMessage({
-				action: "appya.media.cancel",
-				data: { taskId, ...(generation == null ? {} : { generation }) },
+			const result = await this.request("appya.media.cancel", {
+				taskId, ...(generation == null ? {} : { generation }),
 			});
 			if (result?.success && scope === this._scope && generation == null &&
 				this.currentJob?.generation == null && this.currentJob?.taskId === taskId)
@@ -87,10 +93,7 @@
 		}
 
 		async cancelBatch(batchId) {
-			return chrome.runtime.sendMessage({
-				action: "appya.media.batch.cancel",
-				data: { batchId },
-			});
+			return this.request("appya.media.batch.cancel", { batchId });
 		}
 
 		async download(entity, item, selection = {}) {
@@ -106,15 +109,12 @@
 
 		async enqueuePlan(task) {
 			const scope = this._scope;
-			const response = await chrome.runtime.sendMessage({
-				action: "appya.media.download",
-				data: task,
-			});
+			const response = await this.request("appya.media.download", task);
 			if (!response?.success)
 				throw new Error(
 					response?.error || "Не удалось начать загрузку",
 				);
-			if (scope !== this._scope || (this.isCurrentEntity && !this.isCurrentEntity(task.entityId))) return response;
+			if (!this.observe || scope !== this._scope || (this.isCurrentEntity && !this.isCurrentEntity(task.entityId))) return response;
 			this.setJob({
 				taskId: response.taskId,
 				...(Number.isSafeInteger(response.generation) ? { generation: response.generation, revision: 0 } : {}),
@@ -136,7 +136,6 @@
 			items = entity?.items || [],
 			selection = {},
 		) {
-			const scope = this._scope;
 			const plans = [];
 			const errors = [];
 			for (const item of items) {
@@ -152,25 +151,28 @@
 						error: "Для этого элемента не найден доступный файл",
 					});
 			}
+			return this.enqueuePlans(plans, { entityId: entity.id, errors });
+		}
+
+		async enqueuePlans(plans, { entityId, errors = [] } = {}) {
 			if (!plans.length)
-				throw new Error(
-					errors[0]?.error || "Не удалось добавить медиа в загрузки",
-				);
-			const response = await chrome.runtime.sendMessage({
-				action: "appya.media.download-many",
-				data: { plans },
-			});
-			if (!response?.success)
-				throw new Error(
-					response?.error || "Не удалось добавить медиа в загрузки",
-				);
-			if (scope === this._scope && (!this.isCurrentEntity || this.isCurrentEntity(entity.id)))
-				this.startPolling(() => entity.id);
+				throw new Error(errors[0]?.error || "Не удалось сформировать список загрузок");
+			const scope = this._scope;
+			const response = await this.request("appya.media.download-many", { plans });
+			if (!response?.success || !Number.isSafeInteger(response.accepted) ||
+				response.accepted < 1 || response.accepted > plans.length) {
+				throw new Error(response?.error || response?.errors?.[0]?.error ||
+					"Не удалось добавить медиа в загрузки");
+			}
+			if (this.observe && entityId && scope === this._scope &&
+				(!this.isCurrentEntity || this.isCurrentEntity(entityId))) {
+				this.startPolling(() => entityId);
+			}
 			return {
 				success: true,
 				batchId: response.batchId,
 				accepted: response.accepted,
-				failed: errors.length + (response.failed || 0),
+				failed: errors.length + plans.length - response.accepted,
 				errors: [...errors, ...(response.errors || [])],
 			};
 		}
@@ -189,13 +191,7 @@
 
 		async loadJob(entityId, itemId = null) {
 			const source = this.source || this.adapter?.source;
-			if (
-				!source ||
-				!entityId ||
-				typeof chrome === "undefined" ||
-				!chrome.runtime?.sendMessage
-			)
-				return null;
+			if (!source || !entityId || !this.transport) return null;
 			const scope = this._scope;
 			const selected = String(this.currentJob?.entityId) === String(entityId) ? this.currentJob : null;
 			const key = JSON.stringify([source, entityId, itemId, selected?.taskId, selected?.kind, selected?.generation]);
@@ -204,10 +200,9 @@
 			this._lookup = lookup;
 			lookup.promise = (async () => {
 				try {
-					const response = await chrome.runtime.sendMessage({
-						action: "appya.media.job.get",
-						data: { source, entityId, itemId,
-							...(selected ? { taskId: selected.taskId, kind: selected.kind } : {}) },
+					const response = await this.request("appya.media.job.get", {
+						source, entityId, itemId,
+						...(selected ? { taskId: selected.taskId, kind: selected.kind } : {}),
 					});
 					if (scope !== this._scope || this._lookup !== lookup || (this.isCurrentEntity && !this.isCurrentEntity(entityId)))
 						return null;

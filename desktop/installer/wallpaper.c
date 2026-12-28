@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <dwmapi.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -152,6 +153,45 @@ static bool ReadBytes(HANDLE pipe, void *dst, DWORD bytes) {
         out += read;
     }
     return true;
+}
+
+// A maximized window covers the desktop work area. The taskbar may still be visible.
+static BOOL CALLBACK CheckCoverage(HWND window, LPARAM data) {
+    const RECT *area = (const RECT *)data;
+    if (!IsWindowVisible(window) || IsIconic(window) || window == GetShellWindow()) return TRUE;
+    LONG extra = GetWindowLongW(window, GWL_EXSTYLE);
+    if (extra & (WS_EX_TRANSPARENT | WS_EX_LAYERED)) return TRUE;
+    RECT bounds;
+    if (!GetWindowRect(window, &bounds) || bounds.left > area->left || bounds.top > area->top ||
+        bounds.right < area->right || bounds.bottom < area->bottom) return TRUE;
+
+    wchar_t name[64];
+    if (GetClassNameW(window, name, ARRAYSIZE(name)) &&
+        (!wcscmp(name, L"WorkerW") || !wcscmp(name, L"Progman") || !wcscmp(name, L"Shell_TrayWnd"))) return TRUE;
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return TRUE;
+    if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds))) &&
+        (bounds.left > area->left || bounds.top > area->top ||
+         bounds.right < area->right || bounds.bottom < area->bottom)) return TRUE;
+    return FALSE;
+}
+
+// Only the coverage bit leaves this process. No window titles or pixels are read.
+int WatchWallpaperVisibility(void) {
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (GetFileType(input) != FILE_TYPE_PIPE || GetFileType(output) != FILE_TYPE_PIPE) return 1;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    POINT point;
+    while (ReadBytes(input, &point, sizeof(point))) {
+        MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+        HMONITOR display = MonitorFromPoint(point, MONITOR_DEFAULTTONULL);
+        BYTE covered = display && GetMonitorInfoW(display, &monitor) &&
+            !EnumWindows(CheckCoverage, (LPARAM)&monitor.rcWork);
+        DWORD written;
+        if (!WriteFile(output, &covered, 1, &written, NULL) || written != 1) break;
+    }
+    return 0;
 }
 
 static bool DrawFrame(Wallpaper *wall, HANDLE input, const Frame *frame) {

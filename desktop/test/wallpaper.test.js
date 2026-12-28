@@ -3,7 +3,96 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { observePlayer, readQueue } = require("../mod/wallpaper-player");
+const { EventEmitter } = require("node:events");
+const { PassThrough } = require("node:stream");
 const { normalizeUpdate } = require("../mod/wallpaper");
+
+test("display settings and window coverage apply per monitor and resume the latest track", async (t) => {
+	const app = new EventEmitter();
+	app.whenReady = async () => {};
+	const screen = new EventEmitter();
+	const primary = { id: 5, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 };
+	const second = { id: -2, bounds: { x: -1280, y: 0, width: 1280, height: 720 }, scaleFactor: 1.5 };
+	let displays = [second, primary];
+	screen.getPrimaryDisplay = () => primary;
+	screen.getAllDisplays = () => displays;
+	const windows = [];
+	class BrowserWindow extends EventEmitter {
+		constructor(options) {
+			super();
+			this.options = options;
+			this.webContents = new EventEmitter();
+			this.webContents.setWindowOpenHandler = () => {};
+			this.messages = [];
+			this.webContents.send = (name, data) => this.messages.push([name, data]);
+			windows.push(this);
+		}
+		async loadFile(_file, { query }) { this.query = query; }
+		showInactive() { this.visible = true; }
+		setIgnoreMouseEvents(value) { this.ignoreMouse = value; }
+		getNativeWindowHandle() { return Buffer.alloc(8); }
+		isDestroyed() { return this.closed; }
+		destroy() { this.closed = true; this.emit("closed"); }
+	}
+	const childProcess = require("node:child_process");
+	const filename = require.resolve("../mod/wallpaper");
+	const original = require.cache[filename];
+	delete require.cache[filename];
+	let visibility;
+	t.mock.method(childProcess, "spawn", (_exe, [arg]) => {
+		const child = new EventEmitter();
+		child.stdin = new PassThrough();
+		child.stdout = new PassThrough();
+		if (arg === "/wallpaper-visibility") visibility = child;
+		else queueMicrotask(() => child.emit("close", 0));
+		return child;
+	});
+	const { createWallpaper } = require("../mod/wallpaper");
+	require.cache[filename] = original;
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	const settings = { wallpaper: true, wallpaperAutoPause: true, wallpaperScreens: [] };
+	const wallpaper = createWallpaper({ app, screen, BrowserWindow }, { dataDir: ".", getSettings: () => settings }, () => {});
+	t.after(() => app.emit("before-quit"));
+	const spectrum = [];
+	const sender = { isDestroyed: () => false, send: (_name, value) => spectrum.push(value) };
+	await Promise.resolve();
+	assert.deepEqual(wallpaper.getScreens().map(({ id, view, animation, fps }) => [id, view, animation, fps]), [
+		[5, "player", "wave", 60], [-2, "clock", "drift", 30],
+	]);
+	wallpaper.update(sender, { id: "1", title: "First", playing: true });
+	await new Promise(setImmediate);
+	const [player, clock] = windows;
+	assert.equal(player.query.view, "player");
+	assert.equal(clock.query.view, "clock");
+	assert.equal(visibility.stdin.read(8).readInt32LE(0), 0);
+	assert.equal(visibility.stdin.read(8).readInt32LE(0), -1280);
+	visibility.stdout.write(Buffer.from([1, 0]));
+	wallpaper.update(sender, { id: "2", title: "Second", playing: true });
+	assert.equal(player.messages.at(-1)[1].paused, true);
+	assert.equal(clock.messages.at(-1)[1].title, "Second");
+	t.mock.timers.tick(600);
+	visibility.stdout.write(Buffer.from([0, 1]));
+	assert.equal(player.messages.at(-1)[1].title, "Second");
+	assert.equal(clock.messages.at(-1)[1].paused, true);
+	wallpaper.setSettings({ ...settings, wallpaperAutoPause: false, wallpaperScreens: [
+		{ id: 5, view: "player", animation: "static", fps: 15 }, { id: -2, view: "off" },
+	] });
+	assert.equal(clock.closed, true);
+	assert.equal(player.closed, undefined);
+	assert.equal(player.messages.at(-2)[1].animation, "static");
+	assert.equal(spectrum.at(-1), false);
+	assert.equal(visibility.stdin.destroyed, true);
+	displays = [primary];
+	screen.emit("display-removed");
+	displays = [primary, second];
+	screen.emit("display-added");
+	assert.equal(windows.length, 2);
+	await wallpaper.identify();
+	assert.deepEqual(windows.slice(2).map((win) => win.query.number), ["1", "2"]);
+	assert.ok(windows.slice(2).every((win) => win.visible && win.ignoreMouse));
+	t.mock.timers.tick(2500);
+	assert.ok(windows.slice(2).every((win) => win.closed));
+});
 
 test("observation follows the player, ignores stale artist data and stops when disabled", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
@@ -92,8 +181,19 @@ test("the second screen follows shuffled playback order and short queues", async
 		order: { value: [5, 1, 6, 2, 4, 3, 0] },
 		index: { value: 3 },
 	};
-	const root = { isRootModel: true, sonataState: { entityMeta: items[2].entity.data.meta } };
-	const context = { memoizedValue: { state: { queueState: queue } } };
+	const likes = new Set(["2", "6"]);
+	const meta = items[2].entity.data.meta;
+	meta.artists[0].cutoutCover = { uri: "avatars.yandex.net/artist/%%" };
+	meta.cutoutCover = { uri: "avatars.yandex.net/track/%%" };
+	const root = {
+		isRootModel: true,
+		sonataState: { entityMeta: meta, contextType: "vibe" },
+		library: { isTrackLiked: (id) => likes.has(id) },
+	};
+	const currentContext = { value: { data: {
+		type: "vibe", meta: { session: { wave: { seeds: ["user:onyourwave"] } } },
+	} } };
+	const context = { memoizedValue: { state: { queueState: queue, currentContext } } };
 	const bar = {
 		__reactFiber$test: {
 			memoizedProps: { value: root },
@@ -108,6 +208,10 @@ test("the second screen follows shuffled playback order and short queues", async
 	await Promise.resolve();
 	assert.deepEqual(updates[0].queue.map((item) => item.title), ["6", "4", "3"]);
 	assert.deepEqual(readQueue(queue, "4"), []);
+	assert.equal(updates[0].source, "Моя волна");
+	assert.equal(updates[0].cutout, "https://avatars.yandex.net/track/orig");
+	assert.equal(updates[0].liked, true);
+	assert.deepEqual(updates[0].queue.map((item) => item.liked), [true, false, false]);
 	queue.order.value = [2, 3];
 	queue.index.value = 0;
 	t.mock.timers.tick(250);
@@ -117,6 +221,20 @@ test("the second screen follows shuffled playback order and short queues", async
 	queue.order.value = [2];
 	t.mock.timers.tick(250);
 	assert.deepEqual(updates[2], { id: "2", queue: [] });
+	delete meta.cutoutCover;
+	root.sonataState.contextType = "playlist";
+	currentContext.value.data = { type: "playlist", meta: { title: "В дороге" } };
+	t.mock.timers.tick(250);
+	assert.equal(updates.at(-1).source, "В дороге");
+	assert.equal(updates.at(-1).cutout, "https://avatars.yandex.net/artist/orig");
+	root.sonataState.contextType = "artist";
+	currentContext.value.data = { type: "artist", meta: { artist: { name: "IOWA" } } };
+	t.mock.timers.tick(250);
+	assert.equal(updates.at(-1).source, "IOWA");
+	likes.delete("2");
+	t.mock.timers.tick(250);
+	assert.equal(updates.at(-1).liked, false);
+	assert.equal(updates.at(-1).id, "2");
 });
 
 test("wallpaper samples the active source separately from the playback clock", async (t) => {
@@ -138,11 +256,13 @@ test("wallpaper samples the active source separately from the playback clock", a
 			disconnect: (node) => connections.delete(node),
 		},
 	};
+	let setReactive;
 	const media = { metadata: { title: "Track" }, playbackState: "playing" };
 	observePlayer({
 		getSettings: async () => ({ wallpaper: true }),
 		onSettingsChanged() {},
 		sendWallpaper: (data) => updates.push(normalizeUpdate(data)),
+		onWallpaperSpectrum: (fn) => { setReactive = fn; },
 	}, {
 		querySelector: (selector) => selector === "audio" ? audio : null,
 		querySelectorAll: () => [],
@@ -151,6 +271,14 @@ test("wallpaper samples the active source separately from the playback clock", a
 	await Promise.resolve();
 	t.mock.timers.tick(100);
 	assert.deepEqual(updates.at(-1), { id: "Track", levels: [1, 128 / 255, 64 / 255] });
+	assert.equal(updates.length, 2);
+	assert.ok(connections.has(analyser));
+	setReactive(false);
+	assert.equal(connections.size, 0);
+	t.mock.timers.tick(250);
+	assert.equal(connections.size, 0);
+	setReactive(true);
+	t.mock.timers.tick(250);
 	assert.ok(connections.has(analyser));
 	media.playbackState = "paused";
 	t.mock.timers.tick(500);
@@ -163,10 +291,12 @@ test("wallpaper only accepts Yandex image URLs and bounds the playback clock", (
 	const update = normalizeUpdate({
 		id: "3", title: "Title", cover: "avatars.yandex.net/cover/%%",
 		photo: "https://avatars.yandex.net.example.org/photo", position: -4, speed: NaN,
+		cutout: "https://avatars.yandex.net.example.org/cutout/%%",
 		lyrics: { lines: [{ text: "late", fromSec: 5 }, { text: "early", fromSec: 1 }] },
 	});
 	assert.equal(update.cover, "https://avatars.yandex.net/cover/1000x1000");
 	assert.equal(update.photo, "");
+	assert.equal(update.cutout, "");
 	assert.equal(update.position, 0);
 	assert.equal(update.speed, 1);
 	assert.equal(update.lines[0].text, "early");

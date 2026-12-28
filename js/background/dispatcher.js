@@ -1,7 +1,25 @@
 (() => {
 	const handlers = new Map();
 
+	function validTaskSender(task, sender) {
+		const source = task && globalThis.appYaCore.sources.get(task.source);
+		if (!source) return false;
+		try {
+			return !source.validateTaskSender || source.validateTaskSender(task, sender);
+		} catch {
+			return false;
+		}
+	}
+
 	const messageRouter = (globalThis.messageRouter = {
+		isSourceTab(source, sender) {
+			if (!source || !sender?.tab?.id || !sender.tab.url) return false;
+			try {
+				return source.matchesLocation(new URL(sender.tab.url));
+			} catch {
+				return false;
+			}
+		},
 		register(action, handler) {
 			if (Array.isArray(action)) {
 				for (const a of action) handlers.set(a, handler);
@@ -46,11 +64,7 @@
 				});
 				return true;
 			}
-			const site = core.sources.get(task.source);
-			const isValidSender = site?.validateTaskSender
-				? site.validateTaskSender(task, sender)
-				: true;
-			if (!isValidSender) {
+			if (!validTaskSender(task, sender)) {
 				sendResponse({
 					success: false,
 					error: "Некорректный отправитель задачи",
@@ -98,12 +112,7 @@
 			const errors = [];
 			for (const candidate of input) {
 				const task = core.validateDownloadTask(candidate);
-				const site = task && core.sources.get(task.source);
-				if (
-					!task ||
-					(site?.validateTaskSender &&
-						!site.validateTaskSender(task, sender))
-				) {
+				if (!validTaskSender(task, sender)) {
 					errors.push({
 						itemId: candidate?.itemId || null,
 						error: "Некорректная задача скачивания",
@@ -196,15 +205,8 @@
 				sameOrigin = blobUrl.startsWith(`blob:${pageOrigin}/`);
 			} catch (_) {}
 			const source = task && core.sources.get(task.source);
-			let senderAllowed = false;
-			try {
-				senderAllowed = Boolean(
-					source &&
-					(source.validateTaskSender
-						? source.validateTaskSender(task, sender)
-						: source.matchesLocation?.(new URL(sender.tab.url))),
-				);
-			} catch (_) {}
+			const senderAllowed = source?.validateTaskSender
+				? validTaskSender(task, sender) : messageRouter.isSourceTab(source, sender);
 			const success = Boolean(
 				sameOrigin &&
 				senderAllowed &&
@@ -274,13 +276,16 @@
 	messageRouter.register(
 		"appya.media.resolve",
 		(message, sender, sendResponse) => {
-			const source = globalThis.appYaCore.sources.get(
-				message.data?.source,
-			);
-			if (typeof source?.resolve === "function")
-				return source.resolve(message, sender, sendResponse);
-			sendResponse({ success: false, error: "Unknown media source" });
-			return true;
+			const source = globalThis.appYaCore.sources.get(message.data?.source);
+			if (typeof source?.resolve !== "function") {
+				sendResponse({ success: false, error: "Unknown media source" });
+				return true;
+			}
+			if (!messageRouter.isSourceTab(source, sender)) {
+				sendResponse({ success: false, error: "Некорректный отправитель запроса" });
+				return true;
+			}
+			return source.resolve(message, sender, sendResponse);
 		},
 	);
 })();

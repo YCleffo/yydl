@@ -56,7 +56,7 @@ function fixture() {
 			onMessage: { addListener(fn) { listener = fn; } },
 			async sendMessage(message) {
 				const id = message.data?.entityId;
-				if (message.action === "appya.resolve-youtube")
+				if (message.action === "appya.media.resolve")
 					return { success: true, entity: entity(message.data.videoId) };
 				if (message.action === "appya.media.job.get") {
 					if (deferredLookups.has(id)) {
@@ -91,7 +91,9 @@ function fixture() {
 		"js/core/sources.js", "js/generated/source-catalog.js", "js/core/url-policy.js",
 		"js/core/media.js", "js/core/job-state.js", "js/core/format-planner.js",
 		"js/core/filename-builder.js", "js/core/download-planner.js", "js/core/media-session.js",
-		"js/core/download-runner.js", "js/core/ui.js", "js/core/runtime.js",
+		"js/extension/content-client.js",
+		"js/core/download-runner.js",
+		"js/extension/download-output.js", "js/core/ui.js", "js/core/runtime.js",
 		"js/sites/youtube/media.js", "js/sites/youtube/main.js", "js/sites/youtube/content.js",
 	]) vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
 	const adapter = context.appYaSites.youtube;

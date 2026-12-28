@@ -24,6 +24,7 @@ function makeManager({ concurrency = 4, tracker, sources, log = console }) {
 			storage: { local: { get: async () => ({ app_setting: { downlodadCount: concurrency } }) } },
 		},
 	});
+	run(context, "js/core/download-queue.js");
 	run(context, "js/background/download-manager.js");
 	return context.downloadManager;
 }

@@ -368,6 +368,55 @@ button[aria-label*="Beta "] {
 	gap: var(--ym-spacer-size-xs, 0.5rem);
 }
 
+.appYa-wallpaper-panel,
+#appya-wallpaper-clock {
+	display: grid;
+	gap: 1rem;
+}
+
+.appYa-wallpaper-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	gap: .75rem;
+	flex-wrap: wrap;
+}
+
+.appYa-wallpaper-field {
+	display: grid;
+	gap: .45rem;
+	min-width: 0;
+	font-size: .9rem;
+}
+
+#appya-wallpaper-motion .appYa-wallpaper-field {
+	flex: 1 1 9rem;
+}
+
+#appya-wallpaper-clock {
+	border-block: 1px solid var(--ym-outline-color-primary-disabled, #ffffff14);
+	padding-block: 1rem;
+}
+
+#appya-wallpaper-shade output {
+	float: right;
+	font-variant-numeric: tabular-nums;
+}
+
+#appya-wallpaper-shade input {
+	width: 100%;
+	margin: 0;
+	accent-color: var(--ym-controls-color-primary-default-enabled, #fc0);
+	cursor: pointer;
+}
+
+.appYa-wallpaper-panel[hidden],
+.appYa-wallpaper-panel [hidden],
+.appYa-modal-section[hidden] {
+	display: none;
+}
+
 .appYa-modal-label {
 	font-size: 0.8rem;
 	font-weight: var(--ym-font-weight-bold, 700);

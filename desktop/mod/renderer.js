@@ -10,7 +10,10 @@
 		require("../../js/core/icons.js");
 		require("../../js/core/runtime.js");
 		require("../../js/core/ui.js");
+		require("../../js/core/job-state.js");
 		globalThis.appYaYandexDownload = require("../../js/sites/yandex/download-common.js");
+		globalThis.appYaYandexDom = require("../../js/sites/yandex/player-dom.js");
+		globalThis.createYandexDownloads = require("../../js/sites/yandex/download-ui.js");
 		globalThis.createYandexPlayerUI = require("../../js/sites/yandex/player-ui.js");
 		keys = require("../../js/sites/yandex/keyboard.js");
 		keys.installSpacePlayPauseHotkey();
@@ -25,27 +28,6 @@
 	};
 
 	let currentTrackId = null;
-	const trackDownloadStates = new Map();
-	const pendingTrackRequests = new Set();
-	const collectionJobs = new Map();
-	const renderTrackDownloadState = (btn) => {
-		if (!btn?.dataset || ["album", "playlist"].includes(btn.dataset.appyaDownload)) return;
-		const state = trackDownloadStates.get(btn?.dataset?.appyaTrackId);
-		if (!state && btn.dataset.state && btn.dataset.state !== "idle") {
-			setButtonState(btn, "idle");
-			return;
-		}
-		if (
-			state &&
-			(btn.dataset.state !== state.state ||
-				btn.dataset.appyaProgress !==
-					(Number.isFinite(state.percent)
-						? String(state.percent)
-						: undefined))
-		) {
-			setButtonState(btn, state.state, state.percent, state.savedFile);
-		}
-	};
 
 	const showToast = (message, isError = false) => {
 		const existing = document.querySelector(".appYa-toast");
@@ -63,147 +45,51 @@
 		}, 3500);
 	};
 
-	const setButtonState = (btn, state, percent = null, savedFile = null) => {
-		if (!btn) return;
-		const idle = {
-			album: "Скачать альбом",
-			playlist: "Скачать плейлист",
-			track: "Скачать трек как файл",
-		}[btn.dataset.appyaDownload] || "Скачать текущий трек как файл";
-		const description = {
-			idle,
-			pending: "Подготовка скачивания",
-			loading: Number.isFinite(percent) ? "Скачиваем трек: " + percent + "%" : "Скачиваем трек",
-			success: savedFile ? "Сохранён файл " + savedFile.name : "Скачивание завершено",
-			error: "Ошибка скачивания",
-		}[state];
-		globalThis.appYaCore.setDownloadButtonState(btn, state, {
-			icons,
-			label: state === "loading" && Number.isFinite(percent) ? percent + "%" : undefined,
-			labelClassName: "yandex-download-progress",
-			progress: state === "loading" ? percent : null,
-			title: description,
-		});
-		btn.setAttribute("aria-label", description);
-		btn.setAttribute("title", savedFile?.path || description);
-	};
-
-	const renderTrackButtons = (trackId) => {
-		for (const button of document.querySelectorAll("[data-appya-download]"))
-			if (button.dataset.appyaTrackId === trackId) renderTrackDownloadState(button);
-	};
-
-	const errorMessages = {
-		AUTH_EXPIRED: "Войдите в Яндекс Музыку и повторите скачивание.",
-		SITE_LOGIN_REQUIRED: "Войдите в Яндекс Музыку и повторите скачивание.",
-		TRACK_PREVIEW_ONLY: "Доступно только превью трека. Проверьте подписку на Яндекс Музыку.",
-		TRACK_UNAVAILABLE: "Яндекс Музыка не вернула ссылку на этот трек.",
-		NETWORK_ERROR: "Скачивание остановилось из-за сетевой ошибки. Попробуйте ещё раз.",
-		MEDIA_RESPONSE_NOT_AUDIO: "Яндекс Музыка вернула пустой или неполный аудиофайл.",
-		WRITE_FAILED: "Не удалось записать аудиофайл в папку сохранения.",
-	};
-	const handleTrackDownload = async (value, btn) => {
-		const trackId = yandexDownload.trackId(value);
-		if (!trackId || !window.appYaDesktop) {
-			showToast(trackId ? "Связь с AppYa недоступна." : "Не удалось определить трек.", true);
-			return;
-		}
-		if (pendingTrackRequests.has(trackId)) return;
-		pendingTrackRequests.add(trackId);
-		const previous = trackDownloadStates.get(trackId);
-		if (!previous || ["success", "error"].includes(previous.state))
-			trackDownloadStates.set(trackId, { state: "pending" });
-		if (btn) renderTrackDownloadState(btn);
-		renderTrackButtons(trackId);
-		try {
+	const downloads = globalThis.createYandexDownloads({
+		icons,
+		showNotice: showToast,
+		async submitTrack(trackId) {
+			if (!window.appYaDesktop) throw new Error("Связь с AppYa недоступна.");
 			const result = await window.appYaDesktop.downloadTrack(trackId);
-			if (!result?.accepted || !result.jobId) throw new Error("Загрузка не была принята");
-		} catch (err) {
-			trackDownloadStates.set(trackId, { state: "error" });
-			if (btn) renderTrackDownloadState(btn);
-			renderTrackButtons(trackId);
-			showToast(`Ошибка скачивания: ${err.message || "Неизвестная ошибка"}`, true);
-		} finally {
-			pendingTrackRequests.delete(trackId);
-		}
-	};
+			if (!result?.jobId) throw new Error("Загрузка не была принята.");
+			return { ...result, taskId: result.jobId };
+		},
+		async submitCollection(info) {
+			if (!window.appYaDesktop) throw new Error("Связь с AppYa недоступна.");
+			try {
+				const result = await window.appYaDesktop.downloadCollection(info);
+				if (!result?.jobId) throw new Error("Загрузка не была принята.");
+				return result;
+			} catch (error) {
+				if (/AUTH|Authorization|SITE_LOGIN_REQUIRED/.test(error.message)) openSettingsModal();
+				throw error;
+			}
+		},
+	});
 
-	function renderCollectionJob(job, button) {
-		const state = yandexDownload.buttonState(job);
-		const percent = job.total > 0 && job.completed > 0
-			? Math.min(99, Math.floor(job.completed * 100 / job.total)) : null;
-		setButtonState(button, state, percent);
-		if (state === "success" || state === "error") {
-			collectionJobs.delete(job.jobId);
-			showToast(state === "success" ? "Коллекция скачана." : "Не удалось скачать все треки коллекции.", state === "error");
-		}
-	}
-	const latestCollectionJobs = new Map();
+	const setButtonState = (button, state, percent, savedFile) =>
+		downloads.setButtonState(button, state, { percent, savedFile });
 	window.appYaDesktop?.onDownloadProgress?.((job) => {
 		if (!job?.jobId) return;
 		if (job.type !== "single") {
-			latestCollectionJobs.delete(job.jobId);
-			latestCollectionJobs.set(job.jobId, job);
-			if (latestCollectionJobs.size > 30) latestCollectionJobs.delete(latestCollectionJobs.keys().next().value);
-			if (collectionJobs.has(job.jobId)) renderCollectionJob(job, collectionJobs.get(job.jobId));
+			downloads.acceptCollection(job.jobId, job);
 			return;
 		}
-		const trackId = yandexDownload.trackId(job.trackId);
-		if (!trackId) return;
-		const previous = trackDownloadStates.get(trackId);
-		if (previous?.jobId === job.jobId && ["success", "error"].includes(previous.state)) return;
+		const phase = { preparing: "resolving", transferring: "downloading" }[job.phase] ||
+			job.phase || (job.bytesReceived > 0 ? "downloading" : "resolving");
+		let state = job.status === "active" ? phase : job.status;
+		let error = yandexDownload.errorMessages[job.errorCode];
 		const savedFile = job.status === "completed" && job.savedFile?.name && job.savedFile?.path &&
 			Number(job.savedFile.bytes) > 0 ? job.savedFile : null;
-		const unconfirmed = job.status === "completed" && !savedFile;
-		const state = unconfirmed ? "error" : yandexDownload.buttonState(job);
-		const percent = state === "loading" && Number.isFinite(job.percent) ? job.percent : null;
-		trackDownloadStates.delete(trackId);
-		trackDownloadStates.set(trackId, { jobId: job.jobId, state, percent, savedFile });
-		if (trackDownloadStates.size > 150) {
-			const finished = [...trackDownloadStates].find(([, entry]) => ["success", "error"].includes(entry.state));
-			if (finished) trackDownloadStates.delete(finished[0]);
+		if (state === "completed" && !savedFile) {
+			state = "failed";
+			error = "Не удалось подтвердить запись аудиофайла.";
 		}
-		renderTrackButtons(trackId);
-		if (state === "success") showToast(`Файл сохранён: ${savedFile.name}`);
-		if (unconfirmed) showToast("Не удалось подтвердить запись аудиофайла.", true);
-		if (job.status === "failed") showToast(errorMessages[job.errorCode] || "Не удалось скачать трек.", true);
+		downloads.acceptTrack(job.trackId, {
+			taskId: job.jobId, generation: job.generation, revision: job.revision,
+			state, phase, bytesReceived: job.bytesReceived, percent: job.percent, error, savedFile,
+		});
 	});
-
-	const handleCollectionDownload = async (info, btn) => {
-		if (!window.appYaDesktop) {
-			showToast("Bridge AppYa недоступен", true);
-			return;
-		}
-		if (btn) setButtonState(btn, "pending");
-		try {
-			const res = await window.appYaDesktop.downloadCollection(info);
-			if (!res?.accepted || !res.jobId)
-				throw new Error("Загрузка не была принята");
-			collectionJobs.set(res.jobId, btn);
-			if (latestCollectionJobs.has(res.jobId)) renderCollectionJob(latestCollectionJobs.get(res.jobId), btn);
-			const countMsg = res?.total ? ` (${res.total} треков)` : "";
-			showToast(`Загрузка коллекции начата${countMsg}`);
-		} catch (err) {
-			console.error("[AppYa/renderer] Collection download error:", err);
-			if (btn) {
-				setButtonState(btn, "error");
-				setTimeout(() => setButtonState(btn, "idle"), 2000);
-			}
-			if (
-				err.message &&
-				(err.message.includes("AUTH") ||
-					err.message.includes("Authorization"))
-			) {
-				showToast("Требуется авторизация в AppYa Settings", true);
-				openSettingsModal();
-			} else {
-				showToast(
-					`Ошибка скачивания: ${err.message || "Ошибка"}`,
-					true,
-				);
-			}
-		}
-	};
 
 	const getCurrentlyPlayingTrackId = () => {
 		if (
@@ -213,7 +99,7 @@
 		) {
 			return module.exports.currentTrackId;
 		}
-		const id = yandexDownload.playingTrackId(document);
+		const id = globalThis.appYaYandexDom.playingTrackId(document);
 		if (id) currentTrackId = id;
 		return currentTrackId;
 	};
@@ -236,10 +122,11 @@
 		equalizer: globalThis.appYaEqualizer,
 		getCurrentlyPlayingTrackId,
 		getCurrentCollectionInfo,
-		renderTrackDownloadButton: renderTrackDownloadState,
-		showDownloadNotice: showToast,
-		downloadTrackById: handleTrackDownload,
-		requestCollectionDownload: handleCollectionDownload,
+		renderTrackDownloadButton: downloads.renderTrackDownloadButton,
+		syncCollectionButton: downloads.syncCollectionButton,
+		showDownloadNotice: (message) => showToast(message, true),
+		downloadTrackById: downloads.requestTrack,
+		requestCollectionDownload: downloads.requestCollection,
 	});
 	const { createSidebarItem } = playerUI;
 
@@ -405,17 +292,179 @@
 		userArea.appendChild(btn);
 	};
 
-	window.appYaDesktop?.onWallpaperError?.((message) => {
-		const checkbox = document.querySelector("#appya-wallpaper-check");
-		if (checkbox) checkbox.checked = false;
-		showToast(message, true);
-	});
+	window.appYaDesktop?.onWallpaperError?.((message) => showToast(message, true));
+
+	const setupWallpaperSettings = (card, initial) => {
+		const bridge = window.appYaDesktop;
+		const button = card.querySelector("#appya-wallpaper-options");
+		const enabled = card.querySelector("#appya-wallpaper-check");
+		const panel = document.createElement("div");
+		panel.className = "appYa-wallpaper-panel";
+		panel.hidden = true;
+		panel.innerHTML = `
+			<div class="appYa-wallpaper-row">
+				<button type="button" class="appYa-btn" id="appya-wallpaper-back">← Назад</button>
+				<button type="button" class="appYa-btn appYa-btn-primary" id="appya-wallpaper-identify">Показать номера</button>
+			</div>
+			<label class="appYa-wallpaper-field">Экран
+				<select class="appYa-select" id="appya-wallpaper-screen"></select>
+			</label>
+			<label class="appYa-wallpaper-field">На рабочем столе
+				<select class="appYa-select" name="view">
+					<option value="player">Плеер</option>
+					<option value="clock">Часы и очередь</option>
+					<option value="off">Выключено</option>
+				</select>
+			</label>
+			<div class="appYa-wallpaper-row" id="appya-wallpaper-motion">
+				<label class="appYa-wallpaper-field">Анимация
+					<select class="appYa-select" name="animation">
+						<option value="wave">Волна</option>
+						<option value="pulse">Пульс</option>
+						<option value="drift">Плавный фон</option>
+						<option value="static">Статика</option>
+					</select>
+				</label>
+				<label class="appYa-wallpaper-field" id="appya-wallpaper-fps">Частота кадров
+					<select class="appYa-select" name="fps">
+						<option value="15">15 FPS</option>
+						<option value="30">30 FPS</option>
+						<option value="60">60 FPS</option>
+					</select>
+				</label>
+			</div>
+			<div id="appya-wallpaper-clock">
+				${[["portrait", "Фото исполнителя"], ["source", "Источник над часами"], ["queue", "Очередь треков"]]
+					.map(([name, text]) => `<label class="appYa-switch-label">
+						<input type="checkbox" class="appYa-checkbox" name="${name}">
+						<span class="appYa-switch-slider"></span>${text}
+					</label>`).join("")}
+				<label class="appYa-wallpaper-field" id="appya-wallpaper-shade">
+					<span>Затемнение фото <output></output></span>
+					<input type="range" min="0" max="100" step="1" name="shade">
+				</label>
+			</div>
+			<label class="appYa-switch-label">
+				<input type="checkbox" class="appYa-checkbox" id="appya-wallpaper-pause">
+				<span class="appYa-switch-slider"></span>Приостанавливать анимацию, когда экран закрыт окном
+			</label>
+		`;
+		card.appendChild(panel);
+		const find = (selector) => panel.querySelector(selector);
+		const screen = find("#appya-wallpaper-screen");
+		const pause = find("#appya-wallpaper-pause");
+		const shade = find('[name="shade"]');
+		const controls = panel.querySelectorAll("[name]");
+		let settings = initial;
+		let screens = [];
+		let selected;
+		let saving = false;
+
+		function showScreen() {
+			selected = screens.find((item) => String(item.id) === screen.value);
+			pause.checked = settings.wallpaperAutoPause !== false;
+			enabled.checked = settings.wallpaper === true;
+			find('[name="view"]').disabled = !selected;
+			if (!selected) {
+				find("#appya-wallpaper-motion").hidden = true;
+				find("#appya-wallpaper-clock").hidden = true;
+				return;
+			}
+			const values = settings.wallpaperScreens?.find((item) => item.id === selected.id) || selected;
+			for (const control of controls) {
+				if (control.type === "checkbox") control.checked = values[control.name];
+				else control.value = values[control.name];
+			}
+			find("#appya-wallpaper-motion").hidden = values.view === "off";
+			find("#appya-wallpaper-fps").hidden = values.animation === "static";
+			find("#appya-wallpaper-clock").hidden = values.view !== "clock";
+			find("#appya-wallpaper-shade").hidden = !values.portrait;
+			find("output").textContent = shade.value + "%";
+		}
+
+		function showScreens(items) {
+			const previous = screen.value;
+			screens = items;
+			screen.replaceChildren();
+			for (const item of items) {
+				const option = document.createElement("option");
+				option.value = String(item.id);
+				option.textContent = `Экран ${item.number}${item.number === 1 ? " · Основной" : ""} · ${item.width} × ${item.height}`;
+				if (item.label) option.textContent += " · " + item.label;
+				screen.appendChild(option);
+			}
+			if (items.some((item) => String(item.id) === previous)) screen.value = previous;
+			showScreen();
+		}
+
+		async function save(partial) {
+			if (saving) return;
+			saving = true;
+			for (const control of [enabled, pause, ...controls]) control.disabled = true;
+			try {
+				settings = await bridge.updateSettings(partial);
+			} catch {
+				showToast("Не удалось сохранить настройку обоев", true);
+			}
+			for (const control of [enabled, pause, ...controls]) control.disabled = false;
+			saving = false;
+			showScreen();
+		}
+
+		function togglePanel(open) {
+			panel.hidden = !open;
+			for (const section of card.querySelectorAll(".appYa-modal-section")) section.hidden = open;
+			card.scrollTop = 0;
+			(open ? screen : button).focus();
+		}
+		button.addEventListener("click", async () => {
+			try {
+				settings = await bridge.getSettings();
+				showScreens(await bridge.getWallpaperScreens());
+				togglePanel(true);
+			} catch {
+				showToast("Не удалось получить список экранов", true);
+			}
+		});
+		find("#appya-wallpaper-back").addEventListener("click", () => togglePanel(false));
+		find("#appya-wallpaper-identify").addEventListener("click", async () => {
+			try {
+				await bridge.identifyWallpaperScreens();
+			} catch {
+				showToast("Не удалось показать номера экранов", true);
+			}
+		});
+		screen.addEventListener("change", showScreen);
+		shade.addEventListener("input", () => { find("output").textContent = shade.value + "%"; });
+		enabled.addEventListener("change", () => save({ wallpaper: enabled.checked }));
+		pause.addEventListener("change", () => save({ wallpaperAutoPause: pause.checked }));
+		for (const control of controls) {
+			control.addEventListener("change", () => {
+				const config = { id: selected.id };
+				for (const input of controls) {
+					config[input.name] = input.type === "checkbox" ? input.checked :
+						input.type === "range" || input.name === "fps" ? Number(input.value) : input.value;
+				}
+				const others = (settings.wallpaperScreens || []).filter((item) => item.id !== selected.id);
+				save({ wallpaperScreens: [...others, config] });
+			});
+		}
+		const unsubscribe = bridge.onWallpaperScreensChanged?.(showScreens);
+		const unsubscribeSettings = bridge.onSettingsChanged?.((updated) => {
+			settings = updated;
+			if (!saving) showScreen();
+		});
+		return () => {
+			unsubscribe?.();
+			unsubscribeSettings?.();
+		};
+	};
 
 	const openSettingsModal = async () => {
 		if (!window.appYaDesktop) return;
 
 		const existing = document.querySelector(".appYa-modal-overlay");
-		if (existing) existing.remove();
+		if (existing) existing.querySelector(".appYa-modal-close")?.click();
 
 		const settingsNavItem = document.querySelector(".appYa-nav-settings");
 		if (settingsNavItem) {
@@ -472,12 +521,13 @@
 				<button type="button" class="appYa-btn appYa-btn-primary" id="appya-equalizer-btn">Эквалайзер</button>
 			</div>
 
-			<div class="appYa-modal-section">
+			<div class="appYa-modal-section appYa-wallpaper-row">
 				<label class="appYa-switch-label">
 					<input type="checkbox" class="appYa-checkbox" id="appya-wallpaper-check" ${settings.wallpaper === true ? "checked" : ""} />
 					<span class="appYa-switch-slider"></span>
 					<span>Музыка на рабочем столе</span>
 				</label>
+				<button type="button" class="appYa-btn" id="appya-wallpaper-options">Настроить</button>
 			</div>
 
 			<div class="appYa-modal-section">
@@ -509,8 +559,10 @@
 		syncSettingsButton();
 
 		// Event handlers
+		const cleanupWallpaper = setupWallpaperSettings(card, settings);
 		let onKeyDown = null;
 		const closeModal = () => {
+			cleanupWallpaper();
 			overlay.remove();
 			if (
 				onKeyDown &&
@@ -589,21 +641,6 @@
 			});
 		});
 
-		const wallpaperCheck = overlay.querySelector("#appya-wallpaper-check");
-		wallpaperCheck?.addEventListener("change", async () => {
-			wallpaperCheck.disabled = true;
-			try {
-				const saved = await window.appYaDesktop.updateSettings({
-					wallpaper: wallpaperCheck.checked,
-				});
-				wallpaperCheck.checked = saved.wallpaper === true;
-			} catch {
-				wallpaperCheck.checked = !wallpaperCheck.checked;
-				showToast("Не удалось сохранить настройку обоев", true);
-			} finally {
-				wallpaperCheck.disabled = false;
-			}
-		});
 
 		const numberingCheck = overlay.querySelector("#appya-numbering-check");
 		numberingCheck.addEventListener("change", async (e) => {
@@ -638,7 +675,7 @@
 
 	const syncDownloadControls = () => {
 		playerUI.syncPlayerUI();
-		document.querySelectorAll("[data-appya-download]").forEach(renderTrackDownloadState);
+		document.querySelectorAll("[data-appya-download]").forEach(downloads.renderTrackDownloadButton);
 		syncSettingsButton();
 	};
 

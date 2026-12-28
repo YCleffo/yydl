@@ -33,7 +33,28 @@
 		return null;
 	}
 
-	function readQueue(queue, id) {
+	function playbackSource(state, playerState) {
+		const context = playerState?.currentContext?.value?.data;
+		const type = state?.contextType || context?.type;
+		const meta = context?.type === type ? context?.meta : null;
+		if (type === "vibe" || state?.isVibeContext) {
+			const wave = meta?.session?.wave;
+			const seeds = wave?.seeds || meta?.seeds;
+			if (seeds?.length === 1 && seeds[0] === "user:onyourwave") return "Моя волна";
+			return wave?.title || meta?.title || "Моя волна";
+		}
+		if (type === "artist") return meta?.artist?.name || meta?.name || "";
+		if (type === "generative") return meta?.title || "Генеративная музыка";
+		if (type === "various") return state?.entityMeta?.mainAlbum?.title || meta?.title || "";
+		return meta?.title || meta?.name || "";
+	}
+
+	function isLiked(meta, library) {
+		if (meta?.id == null) return false;
+		return (library?.isTrackLiked?.(String(meta?.id)) ?? meta?.isLiked) === true;
+	}
+
+	function readQueue(queue, id, library) {
 		const items = queue?.entityList?.value;
 		const order = queue?.order?.value;
 		const index = queue?.index?.value;
@@ -49,6 +70,7 @@
 				offset,
 				id: String(meta.id),
 				title: meta.title,
+				liked: isLiked(meta, library),
 				artist: Array.isArray(meta.artists) ? meta.artists.map((artist) => artist.name).join(", ") : "",
 				cover: meta.coverUri || "",
 			});
@@ -56,7 +78,7 @@
 		return neighbors;
 	}
 
-	function readTrack(root, media, audio) {
+	function readTrack(root, media, audio, playerState) {
 		const state = root?.sonataState;
 		const meta = state?.entityMeta;
 		const session = media?.metadata;
@@ -70,11 +92,14 @@
 		const duration = state?.duration ?? (meta?.durationMs / 1000 || audio?.duration || 0);
 		const playing = state ? state.isPlaying : media?.playbackState === "playing";
 		return {
+			source: playbackSource(state, playerState),
+			liked: isLiked(meta, root?.library),
 			id: String(meta?.id || title),
 			title,
 			artist: artists?.map((item) => item.name).join(", ") || session?.artist || "",
 			artistId: artist?.id,
 			photo: artist?.coverUri || "",
+			cutout: meta?.cutoutCover?.uri || artist?.cutoutCover?.uri || "",
 			cover,
 			playing,
 			position,
@@ -130,6 +155,7 @@
 		let analyser;
 		let bins;
 		let edges;
+		let lastLevels;
 		let timer;
 		let id;
 
@@ -145,7 +171,7 @@
 				capture.node.context.close().catch(() => {});
 				capture = null;
 			}
-			source = analyser = bins = null;
+			source = analyser = bins = lastLevels = null;
 		}
 
 		function streamSource(audio) {
@@ -170,6 +196,8 @@
 				}
 				return peak / 255;
 			});
+			if (lastLevels?.every((level, index) => level === levels[index])) return;
+			lastLevels = levels;
 			bridge.sendWallpaper({ id, levels });
 		}
 
@@ -181,6 +209,7 @@
 				disconnect();
 				return;
 			}
+			if (id !== track.id) lastLevels = null;
 			id = track.id;
 			if (source !== next) {
 				if (source) disconnect();
@@ -201,6 +230,11 @@
 
 	function observePlayer(bridge, doc, media) {
 		const spectrum = createSpectrum(bridge);
+		let reactive = true;
+		bridge.onWallpaperSpectrum?.((active) => {
+			reactive = active;
+			if (!reactive) spectrum(null);
+		});
 		const player = {};
 		let timer;
 		let current;
@@ -213,7 +247,7 @@
 				const root = player.root || findPlayerModel(doc, player);
 				const activeAudio = player.state?.currentMediaPlayer?.value?.currentAudioElement?.value;
 				const element = activeAudio || (audio?.paused ? null : audio);
-				const track = readTrack(root, media, element);
+				const track = readTrack(root, media, element, player.state);
 				if (!track) {
 					spectrum(null);
 					// The player can clear its metadata for one poll during a track change.
@@ -239,12 +273,14 @@
 				if (!current.lyrics) current.lyrics = getLyrics(root, current.requested);
 				const { artist, lastMonthListeners } = current.info || {};
 				track.photo = artist?.cover?.uri || artist?.coverUri || track.photo;
+				track.cutout ||= artist?.cutoutCover?.uri || "";
 				track.listeners = lastMonthListeners;
-				const queue = readQueue(player.state?.queueState, track.id);
+				const queue = readQueue(player.state?.queueState, track.id, root?.library);
 				const queueKey = JSON.stringify(queue);
 				const changed = !previous || previous.id !== track.id ||
 					previous.title !== track.title || previous.artist !== track.artist ||
-					previous.photo !== track.photo || previous.cover !== track.cover ||
+					previous.source !== track.source || previous.liked !== track.liked ||
+					previous.photo !== track.photo || previous.cutout !== track.cutout || previous.cover !== track.cover ||
 					previous.listeners !== track.listeners || previous.lyrics !== current.lyrics;
 				if (changed || previous.playing !== track.playing || previous.position !== track.position ||
 					previous.duration !== track.duration || previous.speed !== track.speed) {
@@ -255,7 +291,7 @@
 				}
 				if (!changed && previous.queueKey !== queueKey) bridge.sendWallpaper({ id: track.id, queue });
 				previous = { ...track, lyrics: current.lyrics, queueKey };
-				spectrum(track, element);
+				if (reactive) spectrum(track, element);
 			} catch (error) {
 				console.warn("[AppYa/wallpaper]", error.message);
 				player.root = player.state = null;
@@ -272,6 +308,7 @@
 				clearInterval(timer);
 				spectrum(null);
 				timer = previous = current = audio = null;
+				reactive = true;
 				missingTrack = false;
 				player.root = player.state = null;
 				doc.removeEventListener("play", onPlay, true);

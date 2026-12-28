@@ -49,11 +49,9 @@ describe("Architecture Consolidation contract tests", () => {
 		);
 		for (const source of config.sources) {
 			const declarations = [
-				source.contentScripts,
-				source.pageScripts,
-				source.backgroundScripts,
-				source.popupScripts,
-			].flat();
+				source.mediaScript, source.modelScripts, source.processingScripts, source.playerScripts,
+				source.contentScripts, source.pageScripts, source.backgroundScripts, source.popupScripts,
+			].flat().filter(Boolean);
 			for (const file of declarations)
 				assert.ok(
 					fs.existsSync(path.join(root, file)),
@@ -218,7 +216,7 @@ describe("Architecture Consolidation contract tests", () => {
 		);
 
 		const client = fs.readFileSync(
-			path.join(root, "js/core/download-client.js"),
+			path.join(root, "js/extension/download-client.js"),
 			"utf8",
 		);
 		assert.match(client, /core\.executeTabDownload\(job,/);
@@ -318,14 +316,6 @@ describe("Architecture Consolidation contract tests", () => {
 			"utf8",
 		);
 
-		assert.match(
-			ytBgCode,
-			/sources\.get\("youtube"\)\.resolve\s*=\s*resolveYouTube/,
-		);
-		assert.match(
-			igBgCode,
-			/messageRouter\.register\(\s*"appya\.instagram\.resolve-main"/,
-		);
 		assert.ok(
 			igBgCode.split("\n").length < 400,
 			"Instagram background must stay a thin capture and routing adapter",
@@ -334,7 +324,15 @@ describe("Architecture Consolidation contract tests", () => {
 			igBgCode,
 			/async function appYaResolveInstagramMainWorld/,
 		);
-		assert.match(yxBgCode, /sources\.get\("yandex"\)\.resolveRequest\s*=/);
+		const sources = new Map(["yandex", "instagram", "youtube"].map((id) => [id, {}]));
+		const context = vm.createContext({ appYaCore: { sources }, setTimeout, clearTimeout });
+		for (const file of ["js/sites/yandex/download-common.js", "js/background/dispatcher.js"])
+			vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context);
+		for (const code of [ytBgCode, igBgCode, yxBgCode]) vm.runInContext(code, context);
+		assert.equal(typeof sources.get("youtube").resolve, "function");
+		assert.equal(typeof sources.get("instagram").resolve, "function");
+		assert.equal(typeof sources.get("yandex").resolveRequest, "function");
+		assert.equal(typeof sources.get("yandex").getProcessingTabId, "function");
 
 		// Dispatcher must be generic
 		assert.equal(

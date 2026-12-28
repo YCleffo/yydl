@@ -48,17 +48,18 @@
 		"PROCESSING_SIZE_LIMIT",
 	]);
 
+	const { TaskQueue, DownloadBatch } = globalThis.appYaCore;
+	const tasks = new TaskQueue({ processedConcurrency: 1 });
 	const downloadManager = (globalThis.downloadManager = {
-		queue: [],
-		activeTrackIds: new Set(),
-		activeItems: new Map(),
+		get queue() { return tasks.pending; },
+		get activeItems() { return tasks.active; },
+		get activeTrackIds() { return new Set(tasks.byId.keys()); },
+		get activeCount() { return tasks.active.size; },
+		get activeProcessedCount() { return tasks.processedCount; },
+		get concurrency() { return tasks.concurrency; },
 		batches: new Map(),
 		batchByTask: new Map(),
-		activeCount: 0,
-		activeProcessedCount: 0,
-		processedConcurrency: 1,
 		isProcessing: false,
-		concurrency: 4,
 		cachedSettings: null,
 		async dispatchProcessed(task, tabId) {
 			const source = globalThis.appYaCore.sources?.get?.(task.source);
@@ -81,30 +82,26 @@
 			const valid = core.validateDownloadTask(task);
 			if (!valid) return 0;
 			const taskId = core.createMediaTaskId(valid);
-			if (this.activeTrackIds.has(taskId)) return 0;
-			if (this.queue.length === 0 && this.activeCount === 0)
-				this.cachedSettings = null;
-			this.activeTrackIds.add(taskId);
+			if (!taskId || tasks.byId.has(taskId)) return 0;
+			if (!tasks.byId.size) this.cachedSettings = null;
 			const tracker = globalThis.mediaJobTracker;
 			const generation = tracker?.reserveGeneration?.();
-			const jobReady =
-				tracker?.queue(valid, tabId, generation) ||
-				Promise.resolve();
-			this.queue.push({
-				trackId: taskId,
-				request: valid,
-				generation,
-				tabId,
-				enqueuedAt: Date.now(),
-				jobReady,
-				status: "pending",
+			const jobReady = tracker?.queue(valid, tabId, generation) || Promise.resolve();
+			tasks.enqueue({
+				taskId, request: valid, generation, tabId, enqueuedAt: Date.now(), jobReady,
+				processed: Boolean(valid.deferred || valid.requiresMerge || valid.processors?.length),
 			});
 			this.updateBadge();
 			this.processQueue();
 			return 1;
 		},
 		getJobGeneration(taskId) {
-			return (this.activeItems.get(taskId) || this.queue.find((item) => item.trackId === taskId))?.generation;
+			return tasks.byId.get(taskId)?.generation;
+		},
+
+		hasPendingSource(source) {
+			return tasks.pending.some((item) => item.request.source === source) ||
+				Array.from(tasks.active.values()).some((item) => item.request.source === source);
 		},
 
 		enqueueMany(tasks, tabId) {
@@ -112,56 +109,32 @@
 			const batchId =
 				globalThis.crypto?.randomUUID?.() ||
 				`batch:${Date.now()}:${Math.random()}`;
-			const batch = {
-				batchId,
-				total: tasks.length,
-				accepted: 0,
-				rejected: 0,
-				completed: 0,
-				failed: 0,
-				cancelled: 0,
-				taskIds: new Set(),
-			};
+			const batch = new DownloadBatch(tasks.length);
+			batch.tabId = tabId;
 			this.batches.set(batchId, batch);
-			let accepted = 0;
 			for (const task of tasks) {
+				if (!this.enqueue(task, tabId)) continue;
 				const taskId = globalThis.appYaCore.createMediaTaskId(task);
-				const added = this.enqueue(task, tabId);
-				accepted += added;
-				batch.accepted += added;
-				if (added) {
-					batch.taskIds.add(taskId);
-					this.batchByTask.set(taskId, batchId);
-				}
+				batch.accept(taskId);
+				this.batchByTask.set(taskId, { batchId, generation: this.getJobGeneration(taskId) });
 			}
-			batch.rejected = tasks.length - accepted;
-			return { batchId, accepted, rejected: batch.rejected };
+			if (!batch.accepted) this.batches.delete(batchId);
+			return { batchId, accepted: batch.accepted, rejected: batch.rejected };
 		},
 
 		getBatch(batchId) {
 			const batch = this.batches.get(batchId);
-			if (!batch) return null;
-			const { taskIds, ...summary } = batch;
-			return {
-				...summary,
-				pending: Math.max(
-					0,
-					batch.accepted -
-						batch.completed -
-						batch.failed -
-						batch.cancelled,
-				),
-			};
+			return batch ? { batchId, ...batch.summary } : null;
 		},
 		async getQueueSnapshot() {
 			await globalThis.mediaJobTracker?.load?.();
 			const trackerJobs = globalThis.mediaJobTracker?.jobs || {};
 			return [...this.activeItems.values(), ...this.queue].map((item, index) => {
-				let job = trackerJobs[item.trackId];
+				let job = trackerJobs[item.taskId];
 				if (job?.replacedByTaskId)
 					job = trackerJobs[job.replacedByTaskId] || job;
 				return {
-					taskId: item.trackId,
+					taskId: item.taskId,
 					generation: item.generation,
 					revision: job?.revision,
 					title: job?.title || item.request.title || item.request.filename,
@@ -175,20 +148,20 @@
 			});
 		},
 
-		recordBatchTerminal(taskId, state) {
-			const batchId = this.batchByTask.get(taskId);
-			if (!batchId) return;
+		recordBatchTerminal(taskId, state, generation) {
+			const owner = this.batchByTask.get(taskId);
+			if (!owner || (generation != null && owner.generation !== generation)) return;
 			this.batchByTask.delete(taskId);
-			const batch = this.batches.get(batchId);
-			if (!batch) return;
-			if (state === "completed") batch.completed++;
-			else if (state === "cancelled") batch.cancelled++;
-			else batch.failed++;
-			if (this.getBatch(batchId).pending === 0)
-				setTimeout(
-					() => this.batches.delete(batchId),
-					60000,
-				)?.unref?.();
+			const batch = this.batches.get(owner.batchId);
+			if (!batch?.finish(taskId, state)) return;
+			if (batch.tabId && globalThis.chrome?.tabs?.sendMessage) {
+				const update = { action: "appya.media-batch-update", batch: this.getBatch(owner.batchId) };
+				try {
+					chrome.tabs.sendMessage(batch.tabId, update, () => void chrome.runtime?.lastError)?.catch?.(() => {});
+				} catch (_) {}
+			}
+			if (!batch.pending)
+				setTimeout(() => this.batches.delete(owner.batchId), 60000)?.unref?.();
 		},
 
 		async cancelBatch(batchId) {
@@ -196,28 +169,24 @@
 			if (!batch) return null;
 			await Promise.all(
 				[...batch.taskIds]
-					.filter((taskId) => this.batchByTask.has(taskId))
-					.map((taskId) => this.cancel(taskId)),
+					.map((taskId) => this.cancel(taskId, this.batchByTask.get(taskId)?.generation)),
 			);
 			return this.getBatch(batchId);
 		},
 
 		async cancel(taskId, generation) {
 			const matchesGeneration = (item) => generation == null || item?.generation === generation;
-			const queued = this.queue.findIndex(
-				(item) => item.trackId === taskId,
-			);
-			if (queued >= 0) {
-				if (!matchesGeneration(this.queue[queued])) return false;
-				const [item] = this.queue.splice(queued, 1);
-				this.activeTrackIds.delete(taskId);
+			const [queued] = tasks.removePending((item) => item.taskId === taskId && matchesGeneration(item));
+			if (queued) {
 				this.updateBadge();
-				await item.jobReady;
-				return Boolean(
-					await globalThis.mediaJobTracker?.cancel(taskId, item.generation ?? generation),
-				);
+				try {
+					await queued.jobReady;
+					return Boolean(await globalThis.mediaJobTracker?.cancel(taskId, queued.generation ?? generation));
+				} finally {
+					tasks.release(queued);
+				}
 			}
-			const active = this.activeItems.get(taskId);
+			const active = tasks.active.get(taskId);
 			if (active) {
 				if (!matchesGeneration(active)) return false;
 				active.cancelled = true;
@@ -275,38 +244,9 @@
 						this.cachedSettings = settings;
 					} catch (_) {}
 				}
-				let concurrency = parseInt(settings?.downlodadCount, 10);
-				if (isNaN(concurrency) || concurrency < 1) concurrency = 4;
-				if (concurrency > 8) concurrency = 8;
-				this.concurrency = concurrency;
-
-				while (
-					this.activeCount < this.concurrency &&
-					this.queue.length > 0
-				) {
-					const index = this.queue.findIndex((candidate) => {
-						const processed = Boolean(
-							candidate.request.deferred ||
-							candidate.request.requiresMerge ||
-							candidate.request.processors?.length,
-						);
-						return (
-							!processed ||
-							this.activeProcessedCount <
-								this.processedConcurrency
-						);
-					});
-					if (index < 0) break;
-					const [item] = this.queue.splice(index, 1);
-					if (!item) break;
-					item.processedSlot = Boolean(
-						item.request.deferred ||
-						item.request.requiresMerge ||
-						item.request.processors?.length,
-					);
-					this.activeCount++;
-					if (item.processedSlot) this.activeProcessedCount++;
-					this.activeItems.set(item.trackId, item);
+				tasks.concurrency = globalThis.appYaCore.readDownloadCount(settings);
+				let item;
+				while ((item = tasks.take())) {
 					this.runItem(item, settings || {});
 				}
 			} finally {
@@ -316,7 +256,6 @@
 		},
 
 		async runItem(item, settings) {
-			item.status = "resolving";
 			let task = item.request;
 			try {
 				await item.jobReady;
@@ -338,7 +277,7 @@
 						!task ||
 						task.deferred ||
 						globalThis.appYaCore.createMediaTaskId(task) !==
-							item.trackId
+							item.taskId
 					)
 						throw new Error(
 							"Resolver returned an invalid download plan",
@@ -350,166 +289,99 @@
 					const refreshed = globalThis.appYaCore.validateDownloadTask(
 						await refreshQueuedTask(task, item.enqueuedAt),
 					);
-					if (!refreshed || globalThis.appYaCore.createMediaTaskId(refreshed) !== item.trackId)
+					if (!refreshed || globalThis.appYaCore.createMediaTaskId(refreshed) !== item.taskId)
 						throw new Error("Queued media refresh changed the selected format");
 					task = refreshed;
 				}
 				if (item.cancelled) return;
-				item.status = "downloading";
 				await this.downloadMediaTask(task, item.tabId);
-				item.status = "success";
 			} catch (err) {
-				await globalThis.mediaJobTracker?.fail(item.request, err);
+				if (item.cancelled) return;
+				await globalThis.mediaJobTracker?.fail(item.request, err, { generation: item.generation });
 				console.error(
 					"[appYa/download] Task failed",
 					err?.code || err?.name || "error",
 					String(err?.message || "").slice(0, 240),
 				);
-				item.status = item.cancelled ? "cancelled" : "failed";
 			} finally {
-				this.activeCount--;
-				if (item.processedSlot) this.activeProcessedCount--;
-				this.activeItems.delete(item.trackId);
-				this.activeTrackIds.delete(item.trackId);
+				tasks.release(item);
 				this.updateBadge();
 				this.processQueue();
 			}
 		},
 
-		downloadMediaTask(task, tabId) {
-			const valid = globalThis.appYaCore.validateDownloadTask(task);
-			if (!valid)
-				return Promise.reject(new Error("Invalid media download task"));
+		async downloadMediaTask(task, tabId) {
+			const core = globalThis.appYaCore;
+			const valid = core.validateDownloadTask(task);
+			if (!valid) throw new Error("Invalid media download task");
 			const tracker = globalThis.mediaJobTracker;
-			tracker?.registerPendingFilename?.(
-				valid.url,
-				valid.filename,
-				globalThis.appYaCore.createMediaTaskId(valid),
-			);
-			const fail = (reason) => {
-				const error =
-					reason instanceof Error ? reason : new Error(reason);
-				return Promise.resolve()
-					.then(() => tracker?.fail?.(valid, error))
-					.then(
-						() => Promise.reject(error),
-						() => Promise.reject(error),
-					);
-			};
-			const needsTab = valid.processors.length > 0 || valid.requiresMerge;
-			if (!needsTab) return this._startChromeDownload(valid, tabId);
-			if (valid.requiresMerge && !valid.audioUrl)
-				return fail(
-					"Не найдена совместимая аудиодорожка для объединения",
-				);
-			if (!tabId && !globalThis.appYaCore.sources?.get?.(valid.source)?.dispatchProcessed)
-				return fail("Вкладка недоступна для обработки файла");
-			tracker?.updateProgress?.(valid, {
-				state: "downloading",
-				percent: 0,
-				phase: "downloading",
-			});
-			return new Promise((resolve, reject) => {
-				this.dispatchProcessed(valid, tabId)
-					.then((response) => {
-						const error =
-							(!response?.success
-								? response?.error ||
-									"Не удалось обработать файл"
-								: null);
-						if (error && response?.code === "MEDIA_FETCH_FAILED" &&
-							valid.requiresMerge &&
-							valid.fallbackUrl && valid.fallbackFilename &&
-							!this.batchByTask.has(globalThis.appYaCore.createMediaTaskId(valid))) {
-							const { requiresMerge, audioUrl, audioFormatId, audioMime,
-								audioContainer, audioContentLength, fallbackUrl,
-								fallbackFilename, fallbackFormatId, fallbackContentLength, ...base } = valid;
-							const processInTab = !fallbackContentLength ||
-								fallbackContentLength <= 256 * 1024 * 1024;
-							const fallbackTask = globalThis.appYaCore.validateDownloadTask({
-								...base,
-								formatId: fallbackFormatId || "fallback",
-								url: fallbackUrl,
-								filename: fallbackFilename,
-								contentLength: fallbackContentLength,
-								mime: /\.webm$/i.test(fallbackFilename) ? "video/webm" : "video/mp4",
-								container: /\.webm$/i.test(fallbackFilename) ? "webm" : "mp4",
-								processors: processInTab ? [{ type: "metadata" }] : [],
-							});
-							if (fallbackTask) {
-								(async () => {
-									await tracker?.queue?.(fallbackTask, tabId);
-									await tracker?.fail?.(valid, Object.assign(
-										new Error(error), { code: "MEDIA_FETCH_FAILED" }), {
-										replacedByTaskId: globalThis.appYaCore.createMediaTaskId(fallbackTask),
-									});
-									try {
-										return await this.downloadMediaTask(fallbackTask, tabId);
-									} catch (fallbackError) {
-										await tracker?.fail?.(fallbackTask, fallbackError);
-										throw fallbackError;
-									}
-								})().then(resolve, reject);
-								return;
-							}
-						}
-						if (error) {
-							const failure = new Error(error);
-							if (!tabErrorCodes.has(response?.code)) {
-								failure.code = "TAB_DOWNLOAD_FAILED";
-							} else {
-								failure.code = response.code;
-							}
-							const next = fail(failure);
-							next.then(resolve, reject);
-							return;
-						}
-						if (response?.pending) {
-							tracker
-								?.waitForCompletion?.(valid)
-								.then(resolve, reject);
-						} else {
-							fail("File save was not confirmed").then(
-								resolve,
-								reject,
-							);
-						}
-					}, (error) => {
-						fail(error).then(resolve, reject);
-					});
-			});
-		},
-		_startChromeDownload(valid, tabId) {
-			if (typeof chrome === "undefined" || !chrome.downloads?.download) {
-				return Promise.reject(new Error("Downloads API unavailable"));
+			const taskId = core.createMediaTaskId(valid);
+			try {
+				if (!valid.processors.length && !valid.requiresMerge) {
+					const { completion } = await this.startBrowserDownload(valid, tabId);
+					return await completion;
+				}
+				tracker?.registerPendingFilename?.(valid.url, valid.filename, taskId);
+				if (valid.requiresMerge && !valid.audioUrl)
+					throw new Error("Не найдена совместимая аудиодорожка для объединения");
+				if (!tabId && !core.sources?.get?.(valid.source)?.dispatchProcessed)
+					throw new Error("Вкладка недоступна для обработки файла");
+				await tracker?.updateProgress?.(valid, { state: "downloading", percent: 0, phase: "downloading" });
+				const response = await this.dispatchProcessed(valid, tabId);
+				if (response?.success) {
+					if (!response.pending) throw new Error("File save was not confirmed");
+					return await tracker?.waitForCompletion?.(valid);
+				}
+
+				const error = Object.assign(new Error(response?.error || "Не удалось обработать файл"), {
+					code: tabErrorCodes.has(response?.code) ? response.code : "TAB_DOWNLOAD_FAILED",
+				});
+				if (error.code !== "MEDIA_FETCH_FAILED" || !valid.requiresMerge ||
+					!valid.fallbackUrl || !valid.fallbackFilename || this.batchByTask.has(taskId)) throw error;
+
+				const { requiresMerge, audioUrl, audioFormatId, audioMime, audioContainer, audioContentLength,
+					fallbackUrl, fallbackFilename, fallbackFormatId, fallbackContentLength, ...base } = valid;
+				const processInTab = !fallbackContentLength || fallbackContentLength <= 256 * 1024 * 1024;
+				const container = /\.webm$/i.test(fallbackFilename) ? "webm" : "mp4";
+				const fallbackTask = core.validateDownloadTask({
+					...base, formatId: fallbackFormatId || "fallback",
+					url: fallbackUrl, filename: fallbackFilename, contentLength: fallbackContentLength,
+					mime: "video/" + container, container, processors: processInTab ? [{ type: "metadata" }] : [],
+				});
+				if (!fallbackTask || tasks.active.get(taskId)?.cancelled) throw error;
+				await tracker?.queue?.(fallbackTask, tabId);
+				await tracker?.fail?.(valid, error, { replacedByTaskId: core.createMediaTaskId(fallbackTask) });
+				return this.downloadMediaTask(fallbackTask, tabId);
+			} catch (error) {
+				// Queue entries are reported by runItem with the generation reserved at admission.
+				if (!tasks.active.has(taskId)) await tracker?.fail?.(valid, error);
+				throw error;
 			}
-			return new Promise((resolve, reject) => {
-				chrome.downloads.download(
-					{
-						url: valid.url,
-						filename: valid.filename,
-						saveAs: false,
-						conflictAction: "uniquify",
-					},
-					(downloadId) => {
-						if (chrome.runtime?.lastError)
-							return reject(
-								new Error(chrome.runtime.lastError.message),
-							);
-						if (!Number.isInteger(downloadId))
-							return reject(
-								new Error("Chrome did not create a download"),
-							);
-						resolve(
-							globalThis.mediaJobTracker?.start(
-								valid,
-								downloadId,
-								tabId,
-							) || downloadId,
-						);
-					},
-				);
+		},
+		// Native downloads have two distinct milestones: receiving a browser ID and saving the file.
+		async startBrowserDownload(task, tabId, { url = task.url, isCurrent } = {}) {
+			if (!globalThis.chrome?.downloads?.download) throw new Error("Downloads API unavailable");
+			const core = globalThis.appYaCore;
+			const tracker = globalThis.mediaJobTracker;
+			const taskId = core.createMediaTaskId(task);
+			const job = tracker?.jobs?.[taskId];
+			tracker?.registerPendingFilename?.(url, task.filename, taskId);
+			const downloadId = await new Promise((resolve, reject) => {
+				chrome.downloads.download({
+					url, filename: task.filename, saveAs: false, conflictAction: "uniquify",
+				}, (id) => {
+					const error = chrome.runtime?.lastError?.message;
+					if (error || !Number.isInteger(id))
+						reject(Object.assign(new Error(error || "Browser did not create a download"), { code: "BROWSER_HANDOFF_FAILED" }));
+					else resolve(id);
+				});
 			});
+			if ((isCurrent && !isCurrent()) || (job && (tracker.jobs[taskId] !== job || !core.jobState.isActive(job)))) {
+				chrome.downloads.cancel?.(downloadId, () => void chrome.runtime?.lastError);
+				throw new Error("Download expired before browser handoff");
+			}
+			const completion = tracker?.start(task, downloadId, tabId) || downloadId;
+			return { downloadId, completion };
 		},
 	});
 

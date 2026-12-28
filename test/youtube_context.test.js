@@ -57,7 +57,7 @@ test("YouTube content runtime answers page context and popup download through th
 				},
 			},
 			async sendMessage(message) {
-				if (message.action === "appya.resolve-youtube")
+				if (message.action === "appya.media.resolve")
 					return { success: true, entity };
 				if (message.action === "appya.media.download") {
 					tasks.push(message.data);
@@ -100,7 +100,9 @@ test("YouTube content runtime answers page context and popup download through th
 		"js/core/filename-builder.js",
 		"js/core/download-planner.js",
 		"js/core/media-session.js",
+		"js/extension/content-client.js",
 		"js/core/download-runner.js",
+		"js/extension/download-output.js",
 		"js/core/ui.js",
 		"js/core/runtime.js",
 		"js/sites/youtube/media.js",
@@ -156,7 +158,7 @@ test("YouTube content runtime answers page context and popup download through th
 
 test("YouTube background resolver is available in the service worker without content globals", async () => {
 	const root = path.resolve(__dirname, "..");
-	const handlers = new Map();
+	const youtubeSource = { matchesLocation: (url) => url.hostname === "www.youtube.com" };
 	let injectedFunction = null;
 	const injections = [];
 	const entity = {
@@ -200,13 +202,8 @@ test("YouTube background resolver is available in the service worker without con
 			normalizeMediaEntity: (value) => value,
 			sources: {
 				get(id) {
-					return id === "youtube" ? {} : null;
+					return id === "youtube" ? youtubeSource : null;
 				},
-			},
-		},
-		messageRouter: {
-			register(actions, handler) {
-				for (const action of actions) handlers.set(action, handler);
 			},
 		},
 		chrome: {
@@ -224,6 +221,8 @@ test("YouTube background resolver is available in the service worker without con
 		"js/core/format-planner.js",
 		"js/sites/youtube/media.js",
 		"js/sites/youtube/main.js",
+		"js/background/response-timeout.js",
+		"js/background/dispatcher.js",
 		"js/sites/youtube/background.js",
 	]) {
 		vm.runInContext(
@@ -239,8 +238,8 @@ test("YouTube background resolver is available in the service worker without con
 		"worker must not rely on content-script globals",
 	);
 	const result = await new Promise((resolve) => {
-		const keepChannelOpen = handlers.get("appya.resolve-youtube")(
-			{ data: { videoId: "abcdefghijk" } },
+		const keepChannelOpen = context.messageRouter.handle(
+			{ action: "appya.media.resolve", data: { source: "youtube", videoId: "abcdefghijk" } },
 			{ tab: { id: 7, url: entity.pageUrl } },
 			resolve,
 		);
@@ -308,7 +307,7 @@ test("YouTube resolves a direct format in the page when worker requests get 403"
 	const videoId = "CqDmoDqaboc";
 	const url = `https://www.youtube.com/watch?v=${videoId}`;
 	const directUrl = "https://r.googlevideo.com/videoplayback?itag=18";
-	const handlers = new Map();
+
 	let pageRequests = 0;
 	let workerRequests = 0;
 	const page = vm.createContext({
@@ -379,11 +378,6 @@ test("YouTube resolves a direct format in the page when worker requests get 403"
 			workerRequests++;
 			return { ok: false, status: 403 };
 		},
-		messageRouter: {
-			register(actions, handler) {
-				for (const action of actions) handlers.set(action, handler);
-			},
-		},
 		chrome: {
 			scripting: {
 				async executeScript(options) {
@@ -418,12 +412,14 @@ test("YouTube resolves a direct format in the page when worker requests get 403"
 		"js/core/format-planner.js",
 		"js/sites/youtube/media.js",
 		"js/sites/youtube/main.js",
+		"js/background/response-timeout.js",
+		"js/background/dispatcher.js",
 		"js/sites/youtube/background.js",
 	])
 		vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), worker);
 	const result = await new Promise((resolve) =>
-		handlers.get("appya.resolve-youtube")(
-			{ data: { videoId } },
+		worker.messageRouter.handle(
+			{ action: "appya.media.resolve", data: { source: "youtube", videoId } },
 			{ tab: { id: 7, url } },
 			resolve,
 		),

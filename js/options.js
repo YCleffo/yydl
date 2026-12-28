@@ -3,7 +3,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 	const folderInput = document.getElementById("downloadFolder");
 	const coverSelect = document.getElementById("coverResolution");
 	const audioSelect = document.getElementById("audioQuality");
-	const downlodadCount = document.getElementById("downlodadCount");
+	const downloadCount = document.getElementById("downloadCount");
 	const numberingCheckbox = document.getElementById("numberingTracks");
 	const trackExample = document.getElementById("trackExample");
 	// Добавляем DOM-элемент для нового чекбокса ИИ
@@ -49,8 +49,11 @@ document.addEventListener("DOMContentLoaded", async function () {
 	if (data.app_setting) {
 		folderInput.value = data.app_setting.downloadFolder || "music/";
 		coverSelect.value = data.app_setting.coverQuality || 600;
-		audioSelect.value = data.app_setting.audioQuality || "lossless";
-		downlodadCount.value = data.app_setting.downlodadCount || 4;
+		audioSelect.value = globalThis.appYaYandexDownload.audioQuality(data.app_setting.audioQuality);
+		const count = String(globalThis.appYaCore.readDownloadCount(data.app_setting));
+		if (!Array.from(downloadCount.options).some((option) => option.value === count))
+			downloadCount.add(new Option(count, count));
+		downloadCount.value = count;
 		numberingCheckbox.checked = data.app_setting.numberingTracks || false;
 		// Восстанавливаем состояние чекбокса ИИ (по умолчанию false)
 		if (aiCheckbox) {
@@ -104,7 +107,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 			downloadFolder: folderInput.value || "music/",
 			coverQuality: parseInt(coverSelect.value || "600"),
 			audioQuality: audioSelect.value || "nq",
-			downlodadCount: parseInt(downlodadCount.value || 4),
+			downloadCount: Number(downloadCount.value || 4),
 			numberingTracks: numberingCheckbox.checked,
 			// Добавляем значение чекбокса ИИ в объект настроек
 			aiSuspicion: aiCheckbox ? aiCheckbox.checked : false,

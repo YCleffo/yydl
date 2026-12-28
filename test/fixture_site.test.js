@@ -13,18 +13,15 @@ const fixture = {
 	permissions: ["https://cdn.fixture.example/*"],
 	styles: [],
 	coreModules: [],
-	contentScripts: [
-		"test/fixtures/fixture-site/media.js",
-		"test/fixtures/fixture-site/content.js",
-	],
+	mediaScript: "test/fixtures/fixture-site/media.js",
+	contentScripts: ["test/fixtures/fixture-site/content.js"],
 	pageScripts: [],
-	backgroundScripts: ["test/fixtures/fixture-site/media.js"],
-	popupScripts: ["test/fixtures/fixture-site/media.js"],
+	backgroundScripts: [],
 	runAt: "document_idle",
 	capabilities: { image: true, audio: true, video: true, collections: true },
 };
 
-test("fourth site joins loader plan and media pipeline without production registration", async () => {
+test("a new site joins the loader plan and media pipeline without production registration", async () => {
 	const config = JSON.parse(
 		fs.readFileSync(path.join(root, "config/sources.json"), "utf8"),
 	);
@@ -43,6 +40,9 @@ test("fourth site joins loader plan and media pipeline without production regist
 		withFixture.background.includes("test/fixtures/fixture-site/media.js"),
 	);
 	assert.ok(withFixture.hosts.includes("https://cdn.fixture.example/*"));
+	const added = withFixture.sources.find((source) => source.id === fixture.id);
+	assert.deepEqual(added.popupScripts, [fixture.mediaScript]);
+	assert.ok(withFixture.offscreen.includes(fixture.mediaScript));
 	assert.equal(
 		production.hosts.includes("https://cdn.fixture.example/*"),
 		false,

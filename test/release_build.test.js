@@ -118,7 +118,44 @@ test("bundled background and processing document register all sources and runtim
 		run(pkg, offscreen.context, scripts);
 		assert.equal(typeof offscreen.context.appYaYoutubeProgressive.remux, "function");
 		assert.equal(typeof offscreen.context.appYaSoundcloudAudio.prepareAudioBytes, "function");
-		assert.ok(offscreen.listeners.length >= 2);
+		assert.equal(offscreen.listeners.length, 2);
+		for (const id of ["yandex", "youtube", "instagram", "soundcloud"]) {
+			assert.equal(typeof context.appYaCore.sources.get(id).dispatchProcessed, "function");
+			assert.equal(offscreen.context.appYaCore.sources.get(id).offscreenProcessing, true);
+		}
+	}
+});
+
+test("the packaged media resolver validates the tab before dispatching to a site", async () => {
+	for (const pkg of result.packages) {
+		const manifest = JSON.parse(pkg.files.get("manifest.json"));
+		const { context } = makeContext(manifest);
+		run(pkg, context, ["assets/background.js"]);
+		const calls = [];
+		context.chrome.scripting = {
+			async executeScript(options) {
+				calls.push(options);
+				return [{ result: { bindings: [{ kind: "image" }] } }];
+			},
+		};
+		const request = (source, url, data) => new Promise((resolve) => {
+			context.messageRouter.handle({ action: "appya.media.resolve", data: { source, ...data } },
+				{ tab: { id: 8, url } }, resolve);
+		});
+		const pageRef = { surface: "post", id: "AbCdE" };
+		const instagram = "https://www.instagram.com/p/AbCdE/";
+		const youtube = "https://www.youtube.com/watch?v=abcdefghijk";
+		assert.equal((await request("instagram", youtube, { pageRef })).success, false);
+		assert.equal((await request("youtube", instagram, { videoId: "abcdefghijk" })).success, false);
+		assert.equal((await request("youtube", youtube, { videoId: "invalid" })).success, false);
+		assert.equal(calls.length, 0);
+		const response = await request("instagram", instagram, { pageRef, activeKind: "image" });
+		assert.equal(response.success, true);
+		assert.equal(response.payload.bindings[0].kind, "image");
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0].world, "MAIN");
+		assert.equal(calls[0].target.tabId, 8);
+		assert.equal(calls[0].args[0].id, pageRef.id);
 	}
 });
 

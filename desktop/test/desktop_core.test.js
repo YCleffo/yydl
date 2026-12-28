@@ -105,6 +105,46 @@ describe("AppYa Desktop Storage & Settings Tests", () => {
 		assert.equal(reloaded.unknownHackedKey, undefined);
 	});
 
+	test("wallpaper profiles persist independently and reject invalid display settings", () => {
+		const storage = new StorageManager(testDir);
+		storage.updateSettings({
+			wallpaperAutoPause: false,
+			wallpaperScreens: [
+				{ id: -4, view: "clock", fps: 15, animation: "pulse", portrait: false, shade: 85 },
+				{ id: 8, view: "player", fps: 120, animation: "unknown", queue: false, shade: -10 },
+				{ id: "9", view: "player" },
+			],
+		});
+		storage.updateSettings({ wallpaper: false });
+		const settings = storage.getSettings();
+		assert.equal(settings.wallpaperAutoPause, false);
+		assert.equal(settings.wallpaperScreens[0].lyrics, true);
+		assert.equal(settings.wallpaperScreens[0].seconds, false);
+		assert.equal(settings.wallpaperScreens[0].blur, 7);
+		assert.deepEqual(settings.wallpaperScreens.map(({ id, view, fps, animation, portrait, source, queue, shade }) =>
+			({ id, view, fps, animation, portrait, source, queue, shade })), [
+			{ id: -4, view: "clock", fps: 15, animation: "pulse", portrait: false, source: true, queue: true, shade: 85 },
+			{ id: 8, view: "player", fps: 60, animation: "wave", portrait: true, source: true, queue: false, shade: 69 },
+		]);
+	});
+
+	test("legacy queue settings preserve the user's quality and each client's concurrency limit", () => {
+		const { readDownloadCount } = require("../../js/core/download-queue.js");
+		const storage = new StorageManager(testDir);
+		fs.writeFileSync(storage.settingsPath, JSON.stringify({
+			downlodadCount: "12", audioQuality: "standard", numberingTracks: false,
+		}));
+		const settings = storage.getSettings();
+		assert.equal(settings.downloadCount, 12);
+		assert.equal(settings.audioQuality, "standard");
+		assert.equal(settings.numberingTracks, false);
+		assert.equal(readDownloadCount({ downlodadCount: "12" }), 8);
+		assert.equal(readDownloadCount({ downloadCount: 3, downlodadCount: 6 }), 3);
+		assert.equal(storage.updateSettings({ downloadCount: "7bad" }).downloadCount, 12);
+		assert.equal(QUALITY_PROFILES.high, QUALITY_PROFILES.nq);
+		assert.equal(QUALITY_PROFILES.standard, QUALITY_PROFILES.lq);
+	});
+
 	test("Corrupted settings file falls back gracefully to defaults", () => {
 		const storage = new StorageManager(testDir);
 		fs.writeFileSync(
@@ -316,7 +356,7 @@ describe("AppYa Desktop Download Queue & State Machine (Req 13, 14, 55)", () => 
 
 	test("Active cancellation aborts signals and terminal state guard prevents late completed (Req 13 & 14)", { timeout: 2000 }, async () => {
 		const queue = new DownloadQueue({ concurrency: 1 });
-		const job = queue.createJob("test_active_cancel", 3);
+		const job = queue.createJob("test_active_cancel", 2);
 
 		let activeSignalAborted = false;
 		let taskFinished = false;
@@ -365,6 +405,43 @@ describe("AppYa Desktop Download Queue & State Machine (Req 13, 14, 55)", () => 
 			"Cancelled job must remain cancelled terminal state!",
 		);
 		await p2Rejection;
+		assert.equal(job.completed, 0);
+		assert.equal(job.failed, 0);
+		assert.equal(job.cancelled, 2);
+		assert.equal(job.pending, 0);
+		assert.equal(job.active, 0);
+		assert.equal(queue.cancelJob(job.id), false);
+	});
+
+	test("cancelling a partial album accounts for each track once, including a rejected active stream", async () => {
+		const events = [];
+		const queue = new DownloadQueue({ concurrency: 1, onProgress: (event) => events.push(event) });
+		const job = queue.createJob("album", 4);
+		let start;
+		const started = new Promise((resolve) => { start = resolve; });
+		const tasks = Promise.allSettled([
+			queue.enqueue(job.id, async () => "saved"),
+			queue.enqueue(job.id, async () => { throw new Error("failed"); }),
+			queue.enqueue(job.id, (signal) => new Promise((_, reject) => {
+				signal.addEventListener("abort", () => reject(new Error("stream aborted")), { once: true });
+				start();
+			})),
+			queue.enqueue(job.id, async () => assert.fail("cancelled task should not start")),
+		]);
+		await started;
+		assert.equal(queue.cancelJob(job.id), true);
+		assert.equal(queue.cancelJob(job.id), false);
+		const results = await tasks;
+		assert.equal(results[2].reason.code, "CANCELLED");
+		assert.equal(results[3].reason.code, "CANCELLED");
+		const last = events.at(-1);
+		assert.equal(last.status, "cancelled");
+		assert.equal(last.active, 0);
+		assert.equal(last.completed, 1);
+		assert.equal(last.failed, 1);
+		assert.equal(last.cancelled, 2);
+		assert.equal(last.completed + last.failed + last.cancelled, last.total);
+		assert.equal(queue.getState().at(-1).cancelled, 2);
 	});
 });
 

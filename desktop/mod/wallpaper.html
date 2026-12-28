@@ -21,6 +21,17 @@
             user-select: none;
         }
 
+        body.identify {
+            display: grid;
+            height: 100vh;
+            place-items: center;
+            background: #101113ed;
+            border: 2px solid #fff4;
+            border-radius: 20px;
+            font-size: 52vmin;
+            font-weight: 650;
+        }
+
         #backdrop,
         #backdrop::after {
             position: fixed;
@@ -40,7 +51,7 @@
             width: 100%;
             height: 100%;
             object-fit: cover;
-            filter: blur(7vmin) saturate(1.3);
+            filter: blur(var(--background-blur, 7vmin)) saturate(1.3);
             transform: scale(1.22);
             opacity: 0;
             transition: opacity 1.2s ease;
@@ -49,11 +60,12 @@
         #colors {
             position: absolute;
             inset: -14%;
-            animation: drift 120s ease-in-out infinite paused;
+            /* Four 30-second segments, each limited to 60 updates per second. */
+            animation: drift 120s steps(var(--drift-steps, 1800), end) infinite paused;
             will-change: transform;
         }
 
-        .playing #colors {
+        .playing:not(.paused) #colors {
             animation-play-state: running;
         }
 
@@ -96,7 +108,36 @@
             position: relative;
         }
 
-        #art:has(#cover:empty) {
+        main #art:has(#cover:empty),
+        [data-animation]:not([data-animation="wave"]) #wave,
+        [data-animation="drift"] #halo,
+        [data-animation="static"] #halo {
+            display: none;
+        }
+
+        [data-animation="static"] #colors {
+            animation: none;
+            will-change: auto;
+        }
+
+        [data-animation="static"] *, .paused * {
+            transition: none !important;
+        }
+
+        #clock #art {
+            position: absolute;
+            z-index: -1;
+            width: min(52vh, 68vw);
+            aspect-ratio: 1;
+            opacity: .46;
+        }
+
+        #clock #halo {
+            background: radial-gradient(ellipse, #fff5, transparent 70%);
+            box-shadow: none;
+        }
+
+        #clock #cover {
             display: none;
         }
 
@@ -150,12 +191,64 @@
             width: min(60vw, 110vh);
         }
 
-        h1 {
-            margin: 0 0 2.8vmin;
+        #heading {
+            --heart-size: min(2.6vw, 4.4vh);
+            display: flex;
             font-size: min(3.4vw, 5.8vh);
+            line-height: 1.08;
+            align-items: flex-start;
+            gap: 1.2vmin;
+            margin-bottom: 2.8vmin;
+        }
+
+        .like {
+            aspect-ratio: 1;
+            text-align: center;
+        }
+
+        .like::before {
+            content: "♥";
+            color: white;
+        }
+
+        @supports (clip-path: shape(from 0 0, line to 100% 100%)) {
+            .like::before {
+                content: "";
+                display: block;
+                width: 100%;
+                height: 100%;
+                background: white;
+                clip-path: shape(from 50% 96%,
+                    curve to 0% 31% with 47% 93% / 0% 59%,
+                    curve to 50% 17% with 0% 4% / 33% -5%,
+                    curve to 100% 31% with 67% -5% / 100% 4%,
+                    curve to 50% 96% with 100% 59% / 53% 93%,
+                    close);
+            }
+        }
+
+        .hide-likes .like,
+        .like[hidden] {
+            display: block !important;
+            visibility: hidden;
+        }
+
+        #title-like {
+            flex: 0 0 var(--heart-size);
+            margin-top: calc(.94em - var(--heart-size));
+        }
+
+        #title-like::before {
+            font-size: var(--heart-size);
+            line-height: 1;
+        }
+
+        h1 {
+            min-width: 0;
+            font-size: inherit;
+            margin: 0;
             font-weight: 680;
             letter-spacing: -.035em;
-            line-height: 1.08;
             overflow-wrap: anywhere;
             display: -webkit-box;
             -webkit-box-orient: vertical;
@@ -164,7 +257,7 @@
             overflow: hidden;
         }
 
-        .simple h1 {
+        .simple #heading {
             font-size: min(4vw, 7vh);
         }
 
@@ -287,6 +380,62 @@
             font-variant-numeric: tabular-nums;
         }
 
+        #clock-heading {
+            position: relative;
+            isolation: isolate;
+            display: grid;
+            grid-template-rows: 20.8vh 5.4vh;
+            place-items: center;
+            width: min(94vw, 82vh);
+            height: 26.2vh;
+            text-shadow: 0 .2vh 1.6vh #0009;
+        }
+
+        #clock-source {
+            position: absolute;
+            top: -4.8vh;
+            width: 100%;
+            height: 3.4vh;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+            text-align: center;
+            font-size: min(3.6vw, 2.4vh);
+            line-height: 3.4vh;
+            font-weight: 600;
+            color: white;
+        }
+
+        #clock-artist {
+            position: absolute;
+            z-index: -1;
+            top: -15vh;
+            width: 100%;
+            height: 48vh;
+            object-fit: cover;
+            object-position: center top;
+            opacity: var(--portrait-opacity, .31);
+            mask-image: radial-gradient(ellipse 52% 70% at 50% 34%, #000 28%, transparent),
+                linear-gradient(transparent, #000 16%, #000 46%, transparent);
+            mask-composite: intersect;
+        }
+
+        #clock-heading:has(#clock-artist:not([hidden], .cutout))::after {
+            content: "";
+            position: absolute;
+            z-index: -1;
+            inset: -15vh 0 auto;
+            height: 10vh;
+            backdrop-filter: blur(2px);
+            mask-image: linear-gradient(transparent, #000 38%, transparent);
+        }
+
+        #clock-artist.cutout {
+            object-fit: contain;
+            opacity: 1;
+            mask-image: none;
+        }
+
         #clock-time {
             font-size: min(19vw, 20vh);
             font-weight: 560;
@@ -294,7 +443,12 @@
             letter-spacing: -.055em;
         }
 
+        .show-seconds #clock-time {
+            font-size: min(17vw, 18vh);
+        }
+
         #clock-date {
+            align-self: start;
             margin-top: 1.4vh;
             font-size: min(4.7vw, 3.3vh);
             font-weight: 450;
@@ -336,14 +490,10 @@
             position: absolute;
             inset: 0;
             display: grid;
-            grid-template-columns: 5.4vh minmax(0, 1fr);
+            grid-template-columns: 5.4vh minmax(0, 1fr) 2.6vh;
             gap: 1.6vh;
             align-items: center;
-            padding: .85vh 1.4vh;
-        }
-
-        #queue li[aria-current] .track {
-            padding-right: 4.8vh;
+            padding: .85vh 4.8vh .85vh 1.4vh;
         }
 
         #queue li[aria-current] {
@@ -376,6 +526,12 @@
             margin-top: .25vh;
             font-size: min(3.4vw, 1.65vh);
             color: #ffffffc2;
+        }
+
+        #queue .like {
+            margin: 0;
+            font-size: 2.6vh;
+            line-height: 1;
         }
 
         #meter {
@@ -438,8 +594,8 @@
                 justify-self: center;
             }
 
-            h1,
-            .simple h1 {
+            #heading,
+            .simple #heading {
                 font-size: 5vw;
             }
 
@@ -453,8 +609,12 @@
 <body>
     <div id="backdrop"><div id="colors"></div></div>
     <aside id="clock" hidden>
-        <time id="clock-time"></time>
-        <div id="clock-date"></div>
+        <header id="clock-heading">
+            <img id="clock-artist" alt="" hidden>
+            <div id="clock-source"></div>
+            <time id="clock-time"></time>
+            <div id="clock-date"></div>
+        </header>
         <ol id="queue" aria-label="Очередь треков"></ol>
     </aside>
     <main class="simple">
@@ -464,7 +624,10 @@
             <div id="cover"></div>
         </div>
         <section>
-            <h1></h1>
+            <div id="heading">
+                <h1></h1>
+                <span id="title-like" class="like" role="img" aria-label="В любимых" hidden></span>
+            </div>
             <div id="artist">
                 <img id="photo" alt="" hidden>
                 <div>

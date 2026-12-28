@@ -19,7 +19,7 @@
 		const cap = core.formatPlanner.capability(chosen, item);
 		if (!cap.canDownload) return null;
 		const ext = extension(chosen, kind);
-		const baseFilename = core.buildMediaFilename({
+		const filename = core.buildMediaPath({
 			source: entity.source,
 			author: entity.author,
 			title: entity.title,
@@ -34,15 +34,9 @@
 					: "",
 			index: item.index,
 			totalItems: entity.items?.length || 1,
+			outputFolder: entity.outputFolder,
+			numberingTracks: entity.numberingTracks,
 		});
-		const folder = entity.outputFolder
-			? core.sanitizePath(entity.outputFolder)
-			: "";
-		const numbered =
-			entity.numberingTracks && Number.isInteger(item.index)
-				? `${String(item.index + 1).padStart(2, "0")}. ${baseFilename}`
-				: baseFilename;
-		const filename = folder ? `${folder}/${numbered}` : numbered;
 		const fallback = (item.representations || []).find(
 			(rep) =>
 				rep.url &&
@@ -116,7 +110,7 @@
 		if (!image?.url || !image.verified) return null;
 		const ext = /\.webp(?:\?|$)/i.test(image.url) ? "webp" : "jpg";
 		return plan({
-			entity,
+			entity: { ...entity, outputFolder: "", numberingTracks: false, items: [] },
 			item: {
 				id: `${entity.id}:thumbnail`,
 				kind: "image",
@@ -136,25 +130,10 @@
 			},
 		});
 	}
-	function defer({
-		source,
-		entityId,
-		itemId = entityId,
-		kind = "audio",
-		pageUrl,
-		formatId = "default",
-		resolverData,
-	} = {}) {
+	function defer({ entityId, itemId = entityId, kind = "audio", formatId = "default", filename, ...input } = {}) {
 		return core.validateDownloadTask({
-			source,
-			entityId,
-			itemId,
-			kind,
-			pageUrl,
-			formatId,
-			deferred: true,
-			resolverData,
-			filename: `${core.sanitizeFilename(itemId)}.${kind === "audio" ? "mp3" : "bin"}`,
+			...input, entityId, itemId, kind, formatId, deferred: true,
+			filename: filename || `${core.sanitizeFilename(itemId)}.${kind === "audio" ? "mp3" : "bin"}`,
 		});
 	}
 	function audioTrack({ entity, item, selection = {} } = {}) {

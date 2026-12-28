@@ -3,26 +3,19 @@
 (() => {
 	if (globalThis.__appYaYandexSessionRequests) return;
 	globalThis.__appYaYandexSessionRequests = true;
-	const api = "https://api.music.yandex.ru/";
-	const client = {
-		"X-Yandex-Music-Client": "YandexMusicDesktopAppWindows/2",
-	};
+	const requests = globalThis.appYaYandexRequests;
 	const rules = globalThis.appYaYandexDownload;
 	const safeId = rules.trackId;
-	const loginError = () =>
-		Object.assign(
-			new Error("Войдите в Яндекс Музыку и повторите скачивание."),
-			{
-				code: "SITE_LOGIN_REQUIRED",
-			},
-		);
+	const loginError = () => Object.assign(new Error(rules.errorMessages.SITE_LOGIN_REQUIRED), {
+		code: "SITE_LOGIN_REQUIRED",
+	});
 	async function request(path) {
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), 10000);
 		try {
-			const response = await fetch(new URL(path, api), {
+			const response = await fetch(new URL(path, requests.API_BASE), {
 				credentials: "include",
-				headers: client,
+				headers: requests.clientHeaders,
 				cache: "no-store",
 				signal: controller.signal,
 			});
@@ -43,62 +36,12 @@
 			clearTimeout(timer);
 		}
 	}
-	function normalizeTrack(raw) {
-		if (!raw || !safeId(raw.id)) return null;
-		const album = raw.albums?.[0] || {};
-		const coverUri = album.coverUri || raw.coverUri || "";
-		return {
-			id: String(raw.id),
-			title: String(raw.title || "Track"),
-			artists: (raw.artists || [])
-				.map((a) => ({ name: String(a.name || "") }))
-				.filter((a) => a.name),
-			albums: [
-				{
-					title: String(album.title || ""),
-					year: Number(album.year) || null,
-					genre: String(album.genre || ""),
-					coverUri: String(coverUri),
-					trackCount: Number(album.trackCount) || null,
-					trackPosition: {
-						index: Number(album.trackPosition?.index) || null,
-					},
-				},
-			],
-		};
-	}
-	async function signature(trackId, quality, codec) {
-		const ts = Math.floor(Date.now() / 1000);
-		const input = `${ts}${trackId}${quality}${codec}raw`;
-		const bytes = new TextEncoder();
-		const key = await crypto.subtle.importKey(
-			"raw",
-			bytes.encode("kzqU4XhfCaY6B6JTHODeq5"),
-			{ name: "HMAC", hash: "SHA-256" },
-			false,
-			["sign"],
-		);
-		const digest = new Uint8Array(
-			await crypto.subtle.sign("HMAC", key, bytes.encode(input)),
-		);
-		const sign = btoa(String.fromCharCode(...digest)).replace(/=+$/, "");
-		return new URLSearchParams({
-			ts: String(ts),
-			trackId,
-			quality,
-			codecs: codec,
-			transports: "raw",
-			sign,
-			byVectorserver: "1",
-		});
-	}
 	async function resolve(trackId, settings = {}) {
-		const quality = rules.audioQuality(settings.audioQuality);
-		const requestedCodec = quality === "lossless" ? "flac" : "mp3";
-		const params = await signature(trackId, quality, requestedCodec);
+		const profile = rules.getQualityProfile(settings.audioQuality);
+		const path = await requests.fileInfoPath(trackId, profile);
 		const [file, track] = await Promise.all([
-			request(`get-file-info?${params}`),
-			request(`tracks?trackIds=${trackId}&byVectorserver=1`).catch((error) => {
+			request(path),
+			request(requests.trackInfoPath(trackId)).catch((error) => {
 				if (error.code === "SITE_LOGIN_REQUIRED") throw error;
 				return null;
 			}),
@@ -106,26 +49,18 @@
 		const rawTrack = rules.responseTrack(track, trackId);
 		const downloadInfo = rules.responseMedia(rawTrack?.preview
 			? { result: { preview: true } } : file);
-		const codec = String(downloadInfo.codec || requestedCodec).toLowerCase();
-		if (!["mp3", "flac"].includes(codec)) throw Object.assign(new Error("Unsupported audio codec"), {
-			code: "AUDIO_FORMAT_UNSUPPORTED",
-		});
-		const trackinfo = normalizeTrack(rawTrack || { id: trackId, title: `Track ${trackId}` });
-		const coverUri = trackinfo.albums[0].coverUri;
-		const coverUrl = rules.coverUrl(coverUri, settings.coverQuality) || null;
+		const { codec } = rules.audioFormat(downloadInfo.codec, profile.id);
+		const trackinfo = rules.normalizeTrack(rawTrack || { id: trackId, title: `Track ${trackId}` });
+		const coverUrl = rules.coverUrl(trackinfo.albums[0].coverUri, settings.coverQuality) || null;
 		return { download: downloadInfo.url, codec, trackinfo, coverUrl };
 	}
 	async function info(trackId) {
-		const track = await request(
-			`tracks?trackIds=${trackId}&byVectorserver=1`,
-		);
-		const trackinfo = normalizeTrack(rules.responseTrack(track, trackId));
+		const track = await request(requests.trackInfoPath(trackId));
+		const trackinfo = rules.normalizeTrack(rules.responseTrack(track, trackId));
 		if (!trackinfo) return { trackinfo: null };
 		let credits;
 		try {
-			credits = await request(
-				`tracks/${trackId}/credits/?byVectorserver=1`,
-			);
+			credits = await request(requests.creditsPath(trackId));
 		} catch (_) {
 			credits = null;
 		}

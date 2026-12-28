@@ -3,6 +3,7 @@
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 
+const { screenOptions } = require("./storage.js");
 const { coverUrl } = require("../../js/sites/yandex/download-common.js");
 
 function normalizeQueue(items) {
@@ -15,6 +16,7 @@ function normalizeQueue(items) {
 			title: item.title.slice(0, 400),
 			artist: typeof item.artist === "string" ? item.artist.slice(0, 400) : "",
 			cover: coverUrl(item.cover, 100),
+			liked: item.liked === true,
 		});
 	}
 	return Array.from(neighbors.values()).sort((a, b) => a.offset - b.offset);
@@ -40,7 +42,10 @@ function normalizeUpdate(data) {
 	update.queue = normalizeQueue(Array.isArray(data.queue) ? data.queue : []);
 	update.artist = typeof data.artist === "string" ? data.artist.slice(0, 400) : "";
 	update.cover = coverUrl(data.cover, 1000);
-	update.photo = coverUrl(data.photo, 200);
+	update.photo = coverUrl(data.photo, 800);
+	update.cutout = typeof data.cutout === "string" ? coverUrl(data.cutout.replace("%%", "orig")) : "";
+	update.source = typeof data.source === "string" ? data.source.trim().slice(0, 180) : "";
+	update.liked = data.liked === true;
 	update.listeners = Number.isSafeInteger(data.listeners) && data.listeners > 0 ? data.listeners : 0;
 	const lyrics = data.lyrics;
 	if (Array.isArray(lyrics?.lines)) {
@@ -83,7 +88,7 @@ function presentFrames(contents, exe, origin, onError) {
 	let first = true;
 	let pending = null;
 	let details = "";
-	let timeout = setTimeout(() => fail(new Error("No wallpaper frame")), 8000);
+	let timeout;
 
 	function fail(error) {
 		if (closed) return;
@@ -148,39 +153,196 @@ function presentFrames(contents, exe, origin, onError) {
 		}
 	});
 	contents.on("paint", paint);
-	contents.setFrameRate(12);
+	return {
+		close,
+		setPaused(paused) {
+			if (paused) {
+				contents.stopPainting();
+				pending = null;
+				if (first) clearTimeout(timeout);
+			} else {
+				if (first) {
+					clearTimeout(timeout);
+					timeout = setTimeout(() => fail(new Error("No wallpaper frame")), 8000);
+				}
+				// The fallback copies pixels through a pipe. Bound the transfer rate separately.
+				contents.setFrameRate(12);
+				contents.startPainting();
+			}
+		},
+	};
+}
+
+function getDisplays(screen, settings) {
+	const primary = screen.getPrimaryDisplay().id;
+	const displays = [...screen.getAllDisplays()].sort((a, b) => Number(b.id === primary) - Number(a.id === primary));
+	return displays.map((display, index) => {
+		const saved = settings.wallpaperScreens?.find((item) => item.id === display.id);
+		const options = saved || screenOptions({ id: display.id, view: ["player", "clock"][index] });
+		return { display, options, number: index + 1 };
+	});
+}
+
+function needsSpectrum(options) {
+	return options.animation === "wave" || options.animation === "pulse" ||
+		(options.animation === "drift" && options.view === "clock" && options.queue);
+}
+
+function monitorOrigin(screen, display) {
+	return display.nativeOrigin || screen.dipToScreenPoint?.(display.bounds) || display.bounds;
+}
+
+function watchVisibility(exe, screen, views, onChange) {
+	const child = spawn(exe, ["/wallpaper-visibility"], {
+		stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
+	});
+	let pending = [];
+	let closed = false;
+	function check() {
+		if (closed || pending.length) return;
+		pending = [...views.values()];
+		for (const { display } of pending) {
+			const { x, y } = monitorOrigin(screen, display);
+			const point = Buffer.alloc(8);
+			point.writeInt32LE(x);
+			point.writeInt32LE(y, 4);
+			child.stdin.write(point);
+		}
+	}
+	const timer = setInterval(check, 600);
+	function close() {
+		if (closed) return;
+		closed = true;
+		clearInterval(timer);
+		child.stdin.destroy();
+		pending = [];
+		for (const view of views.values()) onChange(view, false);
+	}
+	child.stdin.on("error", close);
+	child.on("error", close);
+	child.on("close", close);
+	child.stdout.on("data", (bytes) => {
+		for (const byte of bytes) {
+			const view = pending.shift();
+			if (view && views.get(view.display.id) === view) onChange(view, byte === 1);
+		}
+	});
+	check();
 	return close;
 }
 
 function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
-	let owner;
+	const exe = path.join(storage.dataDir, "AppYa.exe");
 	const views = new Map();
+	const labels = new Set();
+	let settings = storage.getSettings();
 	let track;
-	let previousThrottling;
-	let enabled = storage.getSettings().wallpaper === true;
+	let owner;
+	let watching;
+	let reactive;
+
+	function getScreens() {
+		return getDisplays(screen, settings).map(({ display, options, number }) => ({
+			...options, number, label: display.label || "",
+			width: Math.round(display.bounds.width * (display.scaleFactor || 1)),
+			height: Math.round(display.bounds.height * (display.scaleFactor || 1)),
+		}));
+	}
+
+	function clearLabels() {
+		for (const win of labels) win.destroy();
+		labels.clear();
+	}
+
+	async function identify() {
+		clearLabels();
+		await Promise.all(getDisplays(screen, settings).map(async ({ display, number }) => {
+			const { x, y, width, height } = display.bounds;
+			const size = Math.min(160, width, height);
+			const win = new BrowserWindow({
+				x: x + Math.round((width - size) / 2), y: y + Math.round((height - size) / 2),
+				width: size, height: size, frame: false, show: false, skipTaskbar: true,
+				focusable: false, alwaysOnTop: true, resizable: false, transparent: true,
+				webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
+						partition: "appya-wallpaper", preload: path.join(__dirname, "wallpaper-view.js") },
+			});
+			labels.add(win);
+			win.setIgnoreMouseEvents(true);
+			const timer = setTimeout(() => win.destroy(), 2500);
+			win.on("closed", () => {
+				clearTimeout(timer);
+				labels.delete(win);
+			});
+			try {
+				await win.loadFile(path.join(__dirname, "wallpaper.html"), { query: { number: String(number) } });
+				if (labels.has(win)) win.showInactive();
+			} catch (error) {
+				if (labels.has(win)) {
+					win.destroy();
+					throw error;
+				}
+			}
+		}));
+	}
+
+	function updateSpectrum() {
+		const active = [...views.values()].some(({ options, paused }) => !paused && needsSpectrum(options));
+		if (owner && !owner.isDestroyed() && active !== reactive) {
+			reactive = active;
+			owner.send("appya:wallpaper:spectrum", active);
+		}
+	}
+
+	function configure(view) {
+		if (!view.ready) return;
+		const contents = view.win.webContents;
+		const { options, paused } = view;
+		view.presenter?.setPaused(paused);
+		contents.send("appya:wallpaper:options", { ...options, paused });
+		if (!paused) {
+			contents.send("appya:wallpaper:draw", track);
+			if (view.offscreen) contents.invalidate();
+		}
+	}
+
+	function setPaused(view, paused) {
+		if (view.paused === paused) return;
+		view.paused = paused;
+		configure(view);
+		updateSpectrum();
+	}
+
+	function updateVisibility() {
+		if (settings.wallpaperAutoPause !== false && views.size) {
+			if (!watching) watching = watchVisibility(exe, screen, views, setPaused);
+		} else if (watching) {
+			watching();
+			watching = null;
+		}
+	}
 
 	function closeWindow(view) {
 		views.delete(view.display.id);
-		view.stopPresenting?.();
+		view.presenter?.close();
 		if (!view.win.isDestroyed()) view.win.destroy();
 	}
 
 	function stop() {
+		if (reactive === false && owner && !owner.isDestroyed()) owner.send("appya:wallpaper:spectrum", true);
 		for (const view of views.values()) closeWindow(view);
-		track = null;
-		if (owner && !owner.isDestroyed()) owner.setBackgroundThrottling(previousThrottling);
-		owner = null;
+		updateVisibility();
+		track = owner = reactive = null;
 	}
 
 	function fail(error) {
 		console.warn("[AppYa/wallpaper]", error.message);
-		enabled = false;
 		stop();
-		broadcast("appya:settings:changed-event", storage.updateSettings({ wallpaper: false }));
+		settings = storage.updateSettings({ wallpaper: false });
+		broadcast("appya:settings:changed-event", settings);
 		broadcast("appya:wallpaper:error", "Не удалось показать обои на рабочем столе");
 	}
 
-	async function openWindow(display, secondary, offscreen = false) {
+	async function openWindow(display, options, offscreen = false, paused = false) {
 		const win = new BrowserWindow({
 			...display.bounds,
 			title: "AppYa Wallpaper",
@@ -203,105 +365,93 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
 				backgroundThrottling: false,
 			},
 		});
-		const view = { display, win, secondary, ready: false };
+		const view = { display, win, options, offscreen, paused, ready: false };
 		views.set(display.id, view);
 		const isCurrent = () => views.get(display.id) === view;
 		const onError = (error) => {
 			if (!isCurrent()) return;
-			if (!secondary) return fail(error);
-			console.warn("[AppYa/wallpaper] Secondary display:", error.message);
 			closeWindow(view);
+			if (!views.size) return fail(error);
+			console.warn("[AppYa/wallpaper]", error.message);
+			updateSpectrum();
+			broadcast("appya:wallpaper:error", "Не удалось показать обои на одном из экранов");
 		};
 		const contents = win.webContents;
 		contents.setWindowOpenHandler(() => ({ action: "deny" }));
 		contents.on("will-navigate", (event) => event.preventDefault());
 		contents.on("render-process-gone", () => onError(new Error("Wallpaper renderer stopped")));
-		win.on("closed", () => {
-			if (!isCurrent()) return;
-			if (secondary) closeWindow(view);
-			else stop();
-		});
+		win.on("closed", () => onError(new Error("Wallpaper window closed")));
 		try {
-			await win.loadFile(path.join(__dirname, "wallpaper.html"), {
-				query: { view: secondary ? "clock" : "player" },
-			});
+			await win.loadFile(path.join(__dirname, "wallpaper.html"), { query: { view: options.view } });
 			if (!isCurrent()) return;
-			const exe = path.join(storage.dataDir, "AppYa.exe");
 			if (offscreen) {
-				view.stopPresenting = presentFrames(contents, exe, display.nativeOrigin || display.bounds, onError);
+				view.presenter = presentFrames(contents, exe, monitorOrigin(screen, display), onError);
 			} else {
 				const attached = await attachWindow(win, exe);
 				if (!isCurrent()) return;
 				if (!attached) {
 					console.warn("[AppYa/wallpaper] Desktop attachment failed, using offscreen rendering");
 					closeWindow(view);
-					return openWindow(display, secondary, true);
+					return openWindow(display, view.options, true, view.paused);
 				}
 				win.showInactive();
 			}
 			view.ready = true;
-			contents.send("appya:wallpaper:draw", track);
-			if (offscreen) contents.invalidate();
+			configure(view);
 		} catch (error) {
 			onError(error);
 		}
 	}
 
-	function refreshDisplay() {
+	function refreshDisplays() {
 		if (!track) return;
-		for (const view of views.values()) closeWindow(view);
-		const primary = screen.getPrimaryDisplay();
-		const secondary = screen.getAllDisplays().find((display) => display.id !== primary.id);
-		openWindow(primary, false).catch(fail);
-		if (secondary) openWindow(secondary, true).catch((error) => {
-			console.warn("[AppYa/wallpaper] Secondary display:", error.message);
-		});
-	}
-
-	function send(data, secondary) {
+		const displays = getDisplays(screen, settings).filter(({ options }) => options.view !== "off");
 		for (const view of views.values()) {
-			if (view.ready && view.secondary === secondary) view.win.webContents.send("appya:wallpaper:draw", data);
+			const next = displays.find(({ display }) => display.id === view.display.id);
+			if (!next || next.options.view !== view.options.view ||
+				JSON.stringify(next.display.bounds) !== JSON.stringify(view.display.bounds) ||
+				next.display.scaleFactor !== view.display.scaleFactor) closeWindow(view);
 		}
+		for (const { display, options } of displays) {
+			const view = views.get(display.id);
+			if (!view) openWindow(display, options).catch(fail);
+			else if (JSON.stringify(options) !== JSON.stringify(view.options)) {
+				view.options = options;
+				configure(view);
+			}
+		}
+		updateVisibility();
+		updateSpectrum();
 	}
 
 	function update(sender, data) {
-		if (!enabled || (owner && owner !== sender)) return;
+		if (settings.wallpaper !== true || (owner && owner !== sender)) return;
 		const next = normalizeUpdate(data);
 		if (!next) {
-			if (data?.levels !== undefined) return;
-			stop();
+			if (data?.levels === undefined) stop();
 			return;
 		}
 		if (!next.title && next.id !== track?.id) return;
-		if (next.levels) {
-			if (track.playing) {
-				send(next, false);
-				send(next, true);
-			}
-			return;
-		}
-		if (next.queue && !next.title) {
-			track.queue = next.queue;
-			send(next, false);
-			send(next, true);
-			return;
-		}
+		if (next.levels && !track.playing) return;
 		const playbackChanged = track?.playing !== next.playing;
-		track = next.title ? next : { ...track, ...next };
+		if (!next.levels) track = next.title ? next : { ...track, ...next };
 		if (!owner) {
 			owner = sender;
-			previousThrottling = owner.getBackgroundThrottling();
-			owner.setBackgroundThrottling(false);
+			refreshDisplays();
+			return;
 		}
-		if (!views.size) {
-			refreshDisplay();
-		} else {
-			send(next, false);
-			if (next.title || playbackChanged) send(next, true);
+		for (const { win, ready, paused, options } of views.values()) {
+			if (!ready || paused) continue;
+			if (next.levels && !needsSpectrum(options)) continue;
+			if (options.view === "clock" && !next.title && !next.levels && !next.queue && !playbackChanged) continue;
+			win.webContents.send("appya:wallpaper:draw", next);
 		}
 	}
 
-	app.on("before-quit", stop);
+	app.on("before-quit", () => {
+		clearLabels();
+		stop();
+	});
 	app.on("web-contents-created", (_event, contents) => {
 		const release = () => {
 			if (owner === contents) stop();
@@ -312,14 +462,19 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
 	});
 	app.whenReady().then(() => {
 		for (const event of ["display-added", "display-removed", "display-metrics-changed"]) {
-			screen.on(event, refreshDisplay);
+			screen.on(event, () => {
+				clearLabels();
+				refreshDisplays();
+				broadcast("appya:wallpaper:screens-changed", getScreens());
+			});
 		}
 	});
 	return {
-		update,
-		setEnabled(value) {
-			enabled = value === true;
-			if (!enabled) stop();
+		update, getScreens, identify,
+		setSettings(updated) {
+			settings = updated;
+			if (settings.wallpaper === true) refreshDisplays();
+			else stop();
 		},
 	};
 }

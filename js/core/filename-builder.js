@@ -43,7 +43,7 @@
 		const dateStr = extractDatePrefix(publishDate);
 
 		const srcKey = String(source || "").toLowerCase();
-		const customStrategy = core.sources.get(srcKey)?.filenameStrategy;
+		const customStrategy = core.sources?.get(srcKey)?.filenameStrategy;
 
 		let base;
 		if (typeof customStrategy === "function") {
@@ -90,6 +90,14 @@
 		return `${base}.${extension}`;
 	}
 
+	function buildMediaPath({ outputFolder, numberingTracks, ...values }) {
+		const name = buildMediaFilename(values);
+		const prefix = numberingTracks && Number.isInteger(values.index) && values.index >= 0
+			? `${String(values.index + 1).padStart(2, "0")}. ` : "";
+		const folder = outputFolder ? core.sanitizePath(outputFolder) + "/" : "";
+		return folder + prefix + name;
+	}
+
 	function buildMediaFolder(template = "media/", values = {}) {
 		let folder =
 			String(template || "media/")
@@ -115,5 +123,6 @@
 	}
 
 	core.buildMediaFilename = buildMediaFilename;
+	core.buildMediaPath = buildMediaPath;
 	core.buildMediaFolder = buildMediaFolder;
 })();

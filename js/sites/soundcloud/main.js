@@ -490,47 +490,17 @@
 		const tracks = Array.isArray(playlist.tracks) ? playlist.tracks : [];
 		const totalTracks = tracks.length;
 
-		const items = tracks.map((track, idx) => {
-			const trackId = String(track.id || `${id}:${idx}`);
-			const trackArtist =
-				track.publisher_metadata?.artist ||
-				track.user?.username ||
-				artist;
-			const trackTitle = track.title || `Track ${idx + 1}`;
-			const trackCover = media.normalizeArtworkUrl(
-				track.artwork_url || track.user?.avatar_url || rawCover,
-				"t500x500",
-			);
-
-			let year;
-			const releaseDate =
-				track.release_date ||
-				track.created_at ||
-				playlist.release_date ||
-				playlist.created_at ||
-				"";
-			if (releaseDate) {
-				try {
-					year = new Date(releaseDate).getFullYear();
-				} catch (_) {}
-			}
-
-			return {
-				id: trackId,
-				index: idx,
-				kind: "audio",
-				representations: [], // Populated on resolve
-				coverUrl: trackCover || coverUrl,
-				metadata: {
-					title: trackTitle,
-					artist: trackArtist,
-					album: title,
-					year,
-					genre: track.genre || playlist.genre || undefined,
-					trackNumber: idx + 1,
-					trackTotal: totalTracks,
-				},
-			};
+		const items = tracks.map((track, index) => {
+			const entity = buildTrackMediaEntity({
+				...track,
+				id: track?.id || `${id}:${index}`,
+				title: track?.title || `Track ${index + 1}`,
+				user: track?.user || playlist.user,
+				artwork_url: track?.artwork_url || track?.user?.avatar_url || rawCover,
+				release_date: track?.release_date || track?.created_at || playlist.release_date || playlist.created_at,
+				genre: track?.genre || playlist.genre,
+			}, null, { albumTitle: title, index, trackNumber: index + 1, trackTotal: totalTracks, pageUrl });
+			return entity.items[0];
 		});
 
 		return {

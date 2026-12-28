@@ -181,23 +181,8 @@
 			reason: rep.capability.reason,
 		}));
 	}
-	async function loadQualityPreference(storageKey, defaultQuality = "best") {
-		if (typeof chrome === "undefined" || !chrome.storage?.local)
-			return defaultQuality;
-		try {
-			const val = (await chrome.storage.local.get(storageKey))?.[
-				storageKey
-			];
-			if (val && (/^\d{3,4}$/.test(String(val)) || val === "best"))
-				return String(val);
-		} catch (_) {}
-		return defaultQuality;
-	}
-	async function saveQualityPreference(storageKey, value) {
-		if (typeof chrome !== "undefined" && chrome.storage?.local)
-			await chrome.storage.local.set({
-				[storageKey]: String(value || "best"),
-			});
+	function normalizeQualityPreference(value, fallback = "best") {
+		return /^\d{3,4}$/.test(String(value)) || value === "best" ? String(value) : fallback;
 	}
 	core.formatPlanner = {
 		list,
@@ -207,7 +192,6 @@
 		selectAudio,
 		label,
 		getNumericQuality: quality,
-		loadQualityPreference,
-		saveQualityPreference,
+		normalizeQualityPreference,
 	};
 })();

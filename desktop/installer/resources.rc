@@ -6,7 +6,7 @@ IDI_APP_ICON      ICON   "installer/app.ico"
 
 // Embedded Mod Files in RCDATA
 IDR_MAIN_JS       RCDATA "../build/desktop/main.js"
-IDR_PRELOAD_JS    RCDATA "mod/preload.js"
+IDR_PRELOAD_JS    RCDATA "../build/desktop/preload.js"
 IDR_RENDERER_JS   RCDATA "../build/desktop/renderer.js"
 IDR_STYLES_CSS    RCDATA "../build/desktop/styles.css"
 IDR_EQUALIZER_JS  RCDATA "../js/sites/yandex/equalizer.js"

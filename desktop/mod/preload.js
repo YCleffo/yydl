@@ -4,14 +4,12 @@ try {
 } catch (_) {}
 const { contextBridge, ipcRenderer } = electron;
 
-// SECURITY CHECK (Requirement 10 & 40):
-// Expose the AppYa Desktop API ONLY to the trusted main application window!
-// OAuth windows (https://oauth.yandex.ru, https://music.yandex.ru/oauth) and external pages MUST NEVER see window.appYaDesktop!
+const { isTrustedDesktopUrl } = require("./trusted-origin.js");
+
 function isTrustedOrigin() {
 	try {
-		const href = window?.location?.href || "";
-		return href.startsWith("music-application://desktop");
-	} catch (_) {
+		return window === window.top && isTrustedDesktopUrl(window.location.href);
+	} catch {
 		return false;
 	}
 }
@@ -26,6 +24,18 @@ if (isTrustedOrigin()) {
 		updateSettings: (partial) =>
 			ipcRenderer.invoke("appya:settings:update", partial),
 
+		getWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:screens"),
+		identifyWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:identify"),
+		onWallpaperScreensChanged: (callback) => {
+			if (typeof callback !== "function") return () => {};
+			const listener = (_event, screens) => callback(screens);
+			ipcRenderer.on("appya:wallpaper:screens-changed", listener);
+			return () => ipcRenderer.removeListener("appya:wallpaper:screens-changed", listener);
+		},
+		onWallpaperSpectrum: (callback) => {
+			if (typeof callback !== "function") return;
+			ipcRenderer.on("appya:wallpaper:spectrum", (_event, active) => callback(active));
+		},
 		sendWallpaper: (state) => ipcRenderer.send("appya:wallpaper:state", state),
 		sendTaskbar: (state) => ipcRenderer.send("appya:taskbar:state", state),
 		onTaskbarCommand: (callback) => {
