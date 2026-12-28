@@ -1,52 +1,52 @@
 :root {
-	--yyidl-icon-xs: 16px;
-	--yyidl-icon-sm: 20px;
-	--yyidl-icon-md: 24px;
-	--yyidl-control-sm: 32px;
-	--yyidl-control-md: 40px;
-	--yyidl-control-lg: 48px;
-	--yandex-vibe-content-max-width: 960px;
+    --yyidl-icon-xs: 16px;
+    --yyidl-icon-sm: 20px;
+    --yyidl-icon-md: 24px;
+    --yyidl-control-sm: 32px;
+    --yyidl-control-md: 40px;
+    --yyidl-control-lg: 48px;
+    --yandex-vibe-content-max-width: 960px;
 
-	--yandex-navbar-collapsed-width: 4.5rem;
-	--yandex-navbar-expanded-width: 12.75rem;
-	--yandex-navbar-margin: var(--ym-spacer-size-m, 12px);
-	--yandex-navbar-offset: calc(var(--yandex-navbar-expanded-width) + (var(--yandex-navbar-margin) * 2));
+    --yandex-navbar-collapsed-width: 4.5rem;
+    --yandex-navbar-expanded-width: 12.75rem;
+    --yandex-navbar-margin: var(--ym-spacer-size-m, 12px);
+    --yandex-navbar-offset: calc(var(--yandex-navbar-expanded-width) + (var(--yandex-navbar-margin) * 2));
 }
 
 body:has([class*="Navbar_root_collapsed__"]) {
-	--yandex-navbar-offset: calc(var(--yandex-navbar-collapsed-width) + (var(--yandex-navbar-margin) * 2));
+    --yandex-navbar-offset: calc(var(--yandex-navbar-collapsed-width) + (var(--yandex-navbar-margin) * 2));
 }
 
 .yyidl-download-button {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	box-sizing: border-box;
-	flex-shrink: 0;
-	position: relative;
-	padding: 0;
-	border: none;
-	outline: none;
-	background: transparent;
-	cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    position: relative;
+    padding: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    cursor: pointer;
 }
 
 button,
 [type="button"],
 [role="button"] {
-	scale: 1;
+    scale: 1;
 }
 
 button:hover,
 [type="button"]:hover,
 [role="button"]:hover {
-	scale: 1 !important;
+    scale: 1 !important;
 }
 
 button:not([style*="translate"]):not([class*="translate"]):hover,
 [type="button"]:not([style*="translate"]):not([class*="translate"]):hover,
 [role="button"]:not([style*="translate"]):not([class*="translate"]):hover {
-	transform: none !important;
+    transform: none !important;
 }
 
 button[style*="translate(-50%, -50%)"]:hover,
@@ -55,863 +55,832 @@ button[style*="translate(-50%, -50%)"]:hover,
 button[style*="translate(-50%,-50%)"]:hover,
 [type="button"][style*="translate(-50%,-50%)"]:hover,
 [role="button"][style*="translate(-50%,-50%)"]:hover {
-	transform: translate(-50%, -50%) !important;
+    transform: translate(-50%, -50%) !important;
 }
 
 button[style*="translate(-50%, 0)"]:hover,
 [type="button"][style*="translate(-50%, 0)"]:hover,
 button[style*="translate(-50%,0)"]:hover,
 [type="button"][style*="translate(-50%,0)"]:hover {
-	transform: translate(-50%, 0) !important;
+    transform: translate(-50%, 0) !important;
 }
 
 button[style*="translate(0, -50%)"]:hover,
 [type="button"][style*="translate(0, -50%)"]:hover,
 button[style*="translate(0,-50%)"]:hover,
 [type="button"][style*="translate(0,-50%)"]:hover {
-	transform: translate(0, -50%) !important;
+    transform: translate(0, -50%) !important;
 }
 
 .BaseNotification_root__FwcCd {
-	margin-bottom: 44px !important;
+    margin-bottom: 44px !important;
 }
 
 .yyidl-download-button:disabled {
-	cursor: default;
-	opacity: 0.65;
+    cursor: default;
+    opacity: 0.65;
 }
 
 .yyidl-download-icon,
 .yyidl-vibe-action-icon, .yandex-vibe-action-icon {
-	display: block;
-	flex: none;
-	pointer-events: none;
-	stroke: currentColor;
-	fill: none;
+    display: block;
+    flex: none;
+    pointer-events: none;
+    stroke: currentColor;
+    fill: none;
 }
 
 .yyidl-icon-success,
 .yyidl-download-button[data-state="success"] .yyidl-download-icon {
-	color: var(--ym-message-color-successful-text-enabled, #37c84f) !important;
+    color: var(--ym-message-color-successful-text-enabled, #37c84f) !important;
 }
 
 .yyidl-icon-error,
 .yyidl-download-button[data-state="error"] .yyidl-download-icon {
-	color: var(--ym-message-color-error-text-enabled, #fb2904) !important;
+    color: var(--ym-message-color-error-text-enabled, #fb2904) !important;
 }
 
 @keyframes yyidlSpin {
-	to {
-		transform: rotate(360deg);
-	}
+    to {
+        transform: rotate(360deg);
+    }
 }
 
 .yyidl-download-spinner {
-	animation: yyidlSpin 0.75s linear infinite !important;
+    animation: yyidlSpin 0.75s linear infinite !important;
 }
 
 .yandex-track-download-button {
-	padding: 0;
-	border: none;
-	background: transparent;
+    padding: 0;
+    border: none;
+    background: transparent;
 }
 
 .yandex-track-download-button .yyidl-download-icon {
-	width: var(--yyidl-icon-xs, 16px);
-	height: var(--yyidl-icon-xs, 16px);
+    width: var(--yyidl-icon-xs, 16px);
+    height: var(--yyidl-icon-xs, 16px);
 }
 
 .yandex-player-download-button .yyidl-download-icon {
-	width: var(--yyidl-icon-md, 24px);
-	height: var(--yyidl-icon-md, 24px);
+    width: var(--yyidl-icon-md, 24px);
+    height: var(--yyidl-icon-md, 24px);
 }
 
 .yandex-player-download-button[data-appya-progress] .yyidl-download-icon,
 .yandex-vibe-download-button[data-appya-progress] .yyidl-download-icon,
 .yandex-fullscreen-download-button[data-appya-progress] .yyidl-download-icon {
-	display: none;
+    display: none;
 }
 
 .yandex-download-progress {
-	font-size: 11px;
-	font-weight: 600;
-	line-height: 1;
-	font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
 }
 
-[class*="PlayerBar"] button:disabled[aria-label*="текстомузыку" i],
-[class*="VibePlayerBar"] button:disabled[aria-label*="текстомузыку" i] {
-	display: none !important;
+[class*="PlayerBar"] button:disabled[aria-label*="текстомузыку"i],
+[class*="VibePlayerBar"] button:disabled[aria-label*="текстомузыку"i] {
+    display: none !important;
 }
 
 [role="menu"][data-appya-vibe-playlist-parent] {
-	opacity: 0 !important;
-	pointer-events: none !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
 }
 
 [data-appya-vibe-playlist-menu] {
-	position: fixed !important;
-	left: var(--appya-playlist-left) !important;
-	top: var(--appya-playlist-top) !important;
-	right: auto !important;
-	bottom: auto !important;
-	max-width: calc(100vw - 16px) !important;
-	transform: none !important;
-	max-height: var(--appya-playlist-max-height) !important;
-	z-index: 10000 !important;
+    position: fixed !important;
+    left: var(--appya-playlist-left) !important;
+    top: var(--appya-playlist-top) !important;
+    right: auto !important;
+    bottom: auto !important;
+    max-width: calc(100vw - 16px) !important;
+    transform: none !important;
+    max-height: var(--appya-playlist-max-height) !important;
+    z-index: 10000 !important;
 }
 
 .yandex-player-download-button[data-state="success"]:disabled,
 .yandex-vibe-download-button[data-state="success"]:disabled,
 .yandex-fullscreen-download-button[data-state="success"]:disabled {
-	opacity: 1;
+    opacity: 1;
 }
 
 .yandex-vibe-download-button,
 .yandex-vibe-playlist-button,
 [class*="VibePlayerBar"] .yyidl-download-button {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: var(--yyidl-control-lg, 48px);
-	height: var(--yyidl-control-lg, 48px);
-	min-width: var(--yyidl-control-lg, 48px);
-	min-height: var(--yyidl-control-lg, 48px);
-	box-sizing: border-box;
-	position: relative;
-	z-index: 1;
-	margin: 0 var(--ym-spacer-size-xxxs, 4px);
-	padding: var(--ym-spacer-size-xs, 8px);
-	border: none;
-	border-radius: var(--ym-radius-size-round, 50%);
-	outline: none;
-	overflow: hidden;
-	cursor: pointer;
-	background-color: var(--ym-controls-color-secondary-default-enabled,
-			hsla(0, 0%, 100%, 0.08));
-	color: var(--accent-color,
-			var(--ym-controls-color-secondary-on_default-enabled, inherit));
-	text-rendering: geometricprecision;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--yyidl-control-lg, 48px);
+    height: var(--yyidl-control-lg, 48px);
+    min-width: var(--yyidl-control-lg, 48px);
+    min-height: var(--yyidl-control-lg, 48px);
+    box-sizing: border-box;
+    position: relative;
+    z-index: 1;
+    margin: 0 var(--ym-spacer-size-xxxs, 4px);
+    padding: var(--ym-spacer-size-xs, 8px);
+    border: none;
+    border-radius: var(--ym-radius-size-round, 50%);
+    outline: none;
+    overflow: hidden;
+    cursor: pointer;
+    background-color: var(--ym-controls-color-secondary-default-enabled,
+            hsla(0, 0%, 100%, 0.08));
+    color: var(--accent-color,
+            var(--ym-controls-color-secondary-on_default-enabled, inherit));
+    text-rendering: geometricprecision;
 }
 
 @supports ((-webkit-backdrop-filter: none) or (backdrop-filter: none)) {
 
-	.yandex-vibe-download-button,
-	.yandex-vibe-playlist-button,
-	[class*="VibePlayerBar"] .yyidl-download-button {
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
-	}
+    .yandex-vibe-download-button,
+    .yandex-vibe-playlist-button,
+    [class*="VibePlayerBar"] .yyidl-download-button {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
 }
 
 .yandex-vibe-download-button:hover,
 .yandex-vibe-playlist-button:hover,
 [class*="VibePlayerBar"] .yyidl-download-button:hover {
-	background-color: var(--ym-controls-color-secondary-default-hovered,
-			hsla(0, 0%, 100%, 0.12));
+    background-color: var(--ym-controls-color-secondary-default-hovered,
+            hsla(0, 0%, 100%, 0.12));
 }
 
 .yandex-vibe-download-button:active,
 .yandex-vibe-playlist-button:active,
 [class*="VibePlayerBar"] .yyidl-download-button:active {
-	background-color: var(--ym-controls-color-secondary-default-pressed,
-			hsla(0, 0%, 100%, 0.24));
+    background-color: var(--ym-controls-color-secondary-default-pressed,
+            hsla(0, 0%, 100%, 0.24));
 }
 
 .yandex-vibe-download-button:not(:disabled):focus-visible,
 .yandex-vibe-playlist-button:not(:disabled):focus-visible,
 [class*="VibePlayerBar"] .yyidl-download-button:not(:disabled):focus-visible {
-	box-shadow: 0 0 0 var(--ym-spacer-size-xxxs, 4px) var(--ym-controls-color-secondary-default-focused_stroke,
-			hsla(0, 0%, 100%, 0.5));
+    box-shadow: 0 0 0 var(--ym-spacer-size-xxxs, 4px) var(--ym-controls-color-secondary-default-focused_stroke,
+            hsla(0, 0%, 100%, 0.5));
 }
 
 .yandex-vibe-download-button .yyidl-download-icon,
 .yandex-vibe-playlist-button .yyidl-vibe-action-icon, .yandex-vibe-action-icon,
 [class*="VibePlayerBar"] .yyidl-download-button .yyidl-download-icon {
-	width: var(--yyidl-icon-sm, 20px);
-	height: var(--yyidl-icon-sm, 20px);
+    width: var(--yyidl-icon-sm, 20px);
+    height: var(--yyidl-icon-sm, 20px);
 }
 
 .yandex-fullscreen-download-button {
-	grid-column: 1;
-	grid-row: 1;
-	align-self: flex-start;
-	justify-self: flex-start;
-	margin-block-start: var(--ym-spacer-size-l);
-	margin-inline-start: var(--ym-spacer-size-l);
-	background-color: var(--ym-controls-color-secondary-card-enabled) !important;
-	color: var(--ym-controls-color-secondary-text-enabled_variant) !important;
-	width: -moz-fit-content !important;
-	width: fit-content !important;
-	height: -moz-fit-content !important;
-	height: fit-content !important;
-	padding-block: var(--ym-spacer-size-l) !important;
-	padding-inline: var(--ym-spacer-size-l) !important;
-	padding: var(--ym-spacer-size-l) !important;
-	border-radius: var(--ym-radius-size-xxxl, 9999px) !important;
-	border: none !important;
-	outline: none !important;
-	box-sizing: border-box !important;
-	cursor: pointer !important;
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	overflow: hidden !important;
-	position: relative !important;
-	transition:
-		background-color var(--ym-duration-transition, 0.3s),
-		transform var(--ym-duration-transition, 0.3s) !important;
+    grid-column: 1;
+    grid-row: 1;
+    align-self: flex-start;
+    justify-self: flex-start;
+    margin-block-start: var(--ym-spacer-size-l);
+    margin-inline-start: var(--ym-spacer-size-l);
+    background-color: var(--ym-controls-color-secondary-card-enabled) !important;
+    color: var(--ym-controls-color-secondary-text-enabled_variant) !important;
+    width: -moz-fit-content !important;
+    width: fit-content !important;
+    height: -moz-fit-content !important;
+    height: fit-content !important;
+    padding-block: var(--ym-spacer-size-l) !important;
+    padding-inline: var(--ym-spacer-size-l) !important;
+    padding: var(--ym-spacer-size-l) !important;
+    border-radius: var(--ym-radius-size-xxxl, 9999px) !important;
+    border: none !important;
+    outline: none !important;
+    box-sizing: border-box !important;
+    cursor: pointer !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    overflow: hidden !important;
+    position: relative !important;
+    transition:
+        background-color var(--ym-duration-transition, 0.3s),
+        transform var(--ym-duration-transition, 0.3s) !important;
 }
 
 @supports ((-webkit-backdrop-filter: none) or (backdrop-filter: none)) {
-	.yandex-fullscreen-download-button {
-		-webkit-backdrop-filter: none !important;
-		backdrop-filter: none !important;
-	}
+    .yandex-fullscreen-download-button {
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+    }
 }
 
 .yandex-fullscreen-download-button:hover {
-	background-color: var(--ym-controls-color-secondary-card-hovered,
-			var(--ym-controls-color-secondary-default-hovered,
-				hsla(0, 0%, 100%, 0.12))) !important;
-	color: var(--ym-controls-color-secondary-text-hovered, #fff) !important;
+    background-color: var(--ym-controls-color-secondary-card-hovered,
+            var(--ym-controls-color-secondary-default-hovered,
+                hsla(0, 0%, 100%, 0.12))) !important;
+    color: var(--ym-controls-color-secondary-text-hovered, #fff) !important;
 }
 
 .yandex-fullscreen-download-button:active {
-	background-color: var(--ym-controls-color-secondary-default-pressed,
-			hsla(0, 0%, 100%, 0.24)) !important;
-	transform: scale(0.96) !important;
+    background-color: var(--ym-controls-color-secondary-default-pressed,
+            hsla(0, 0%, 100%, 0.24)) !important;
+    transform: scale(0.96) !important;
 }
 
 .yandex-fullscreen-download-button:focus-visible {
-	outline: 2px solid var(--ym-controls-color-secondary-default-focused_stroke,
-			hsla(0, 0%, 100%, 0.5)) !important;
-	outline-offset: 2px !important;
+    outline: 2px solid var(--ym-controls-color-secondary-default-focused_stroke,
+            hsla(0, 0%, 100%, 0.5)) !important;
+    outline-offset: 2px !important;
 }
 
 .yandex-fullscreen-download-button .yyidl-download-icon {
-	width: var(--yyidl-icon-md, 24px) !important;
-	height: var(--yyidl-icon-md, 24px) !important;
-	min-width: 24px !important;
-	min-height: 24px !important;
-	color: inherit !important;
-	display: block !important;
+    width: var(--yyidl-icon-md, 24px) !important;
+    height: var(--yyidl-icon-md, 24px) !important;
+    min-width: 24px !important;
+    min-height: 24px !important;
+    color: inherit !important;
+    display: block !important;
 }
 
 .yandex-collection-download-button .yyidl-download-icon {
-	width: var(--yyidl-icon-sm, 20px);
-	height: var(--yyidl-icon-sm, 20px);
+    width: var(--yyidl-icon-sm, 20px);
+    height: var(--yyidl-icon-sm, 20px);
 }
 
 .yandex-menu-item {
-	display: flex;
-	align-items: center;
-	gap: var(--ym-spacer-size-xs, 8px);
-	box-sizing: border-box;
-	cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: var(--ym-spacer-size-xs, 8px);
+    box-sizing: border-box;
+    cursor: pointer;
 }
 
 .yandex-menu-item:hover,
 .yandex-menu-item:focus {
-	background-color: var(--ym-surface-color-primary-enabled-list,
-			hsla(0, 0%, 100%, 0.08));
-	color: var(--ym-controls-color-primary-text-enabled_variant, #e6e6e6);
+    background-color: var(--ym-surface-color-primary-enabled-list,
+            hsla(0, 0%, 100%, 0.08));
+    color: var(--ym-controls-color-primary-text-enabled_variant, #e6e6e6);
 }
 
 .yandex-menu-item .JjlbHZ4FaP9EAcR_1DxF,
 .yandex-menu-item>span {
-	display: flex !important;
-	align-items: center !important;
-	width: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    width: 100% !important;
 }
 
 .yandex-menu-item .yyidl-download-icon,
 [data-yandex-download-menu] .yyidl-download-icon,
 [data-yandex-download-menu] svg {
-	width: var(--yyidl-icon-sm, 20px) !important;
-	height: var(--yyidl-icon-sm, 20px) !important;
-	min-width: 20px !important;
-	min-height: 20px !important;
-	max-width: 20px !important;
-	max-height: 20px !important;
-	flex-shrink: 0 !important;
-	margin-inline-end: var(--ym-spacer-size-s, 0.625rem) !important;
-	display: inline-block !important;
-	vertical-align: middle !important;
+    width: var(--yyidl-icon-sm, 20px) !important;
+    height: var(--yyidl-icon-sm, 20px) !important;
+    min-width: 20px !important;
+    min-height: 20px !important;
+    max-width: 20px !important;
+    max-height: 20px !important;
+    flex-shrink: 0 !important;
+    margin-inline-end: var(--ym-spacer-size-s, 0.625rem) !important;
+    display: inline-block !important;
+    vertical-align: middle !important;
 }
 
 [class*="VibeWidgetAnimation_root__"],
 [class*="VibePage_vibeAnimation__"] {
-	position: fixed !important;
-	inset: 0 !important;
-	width: 100dvw !important;
-	height: 100dvh !important;
-	min-width: 100dvw !important;
-	min-height: 100dvh !important;
-	max-width: none !important;
-	max-height: none !important;
-	overflow: hidden !important;
-	opacity: 1 !important;
-	transform: none !important;
-	aspect-ratio: auto !important;
-	pointer-events: none !important;
-	z-index: 0 !important;
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100dvw !important;
+    height: 100dvh !important;
+    min-width: 100dvw !important;
+    min-height: 100dvh !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: hidden !important;
+    opacity: 1 !important;
+    transform: none !important;
+    aspect-ratio: auto !important;
+    pointer-events: none !important;
+    z-index: 0 !important;
 }
 
 [class*="VibeWidgetAnimation_root__"] canvas,
 [class*="VibePage_vibeAnimation__"] canvas {
-	position: absolute !important;
-	top: 50% !important;
-	left: 50% !important;
-	width: max(100dvw, 100dvh) !important;
-	height: max(100dvw, 100dvh) !important;
-	min-width: max(100dvw, 100dvh) !important;
-	min-height: max(100dvw, 100dvh) !important;
-	transform: translate(-50%, -50%) !important;
-	object-fit: cover !important;
-	pointer-events: none !important;
+    position: absolute !important;
+    top: 50% !important;
+    left: 50% !important;
+    width: max(100dvw, 100dvh) !important;
+    height: max(100dvw, 100dvh) !important;
+    min-width: max(100dvw, 100dvh) !important;
+    min-height: max(100dvw, 100dvh) !important;
+    transform: translate(-50%, -50%) !important;
+    object-fit: cover !important;
+    pointer-events: none !important;
 }
 
 [class*="VibeArtistCover_root__"]:hover {
-	transform: none !important;
+    transform: none !important;
 }
 
 [class*="DefaultLayout_rootNewVibe__"] {
-	padding: 0 !important;
-	gap: 0 !important;
+    padding: 0 !important;
+    gap: 0 !important;
 }
 
 [class*="VibePage_root__"] {
-	display: flex !important;
-	flex-direction: column !important;
-	align-items: center !important;
-	justify-content: center !important;
-	width: 100% !important;
-	height: 100% !important;
-	min-width: 0 !important;
-	min-height: 0 !important;
-	gap: var(--ym-spacer-size-m, 12px) !important;
-	padding: var(--ym-spacer-size-l, 16px) var(--ym-spacer-size-xxl, 24px) var(--ym-spacer-size-m, 12px) !important;
-	box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    gap: var(--ym-spacer-size-m, 12px) !important;
+    padding: var(--ym-spacer-size-l, 16px) var(--ym-spacer-size-xxl, 24px) var(--ym-spacer-size-m, 12px) !important;
+    box-sizing: border-box !important;
 }
 
 [class*="VibePage_meta__"] {
-	flex: 1 1 auto !important;
-	width: min(100%, var(--yandex-vibe-content-max-width)) !important;
-	max-width: var(--yandex-vibe-content-max-width) !important;
-	height: auto !important;
-	min-height: 0 !important;
-	margin: 0 auto !important;
-	padding: var(--ym-spacer-size-xl, 20px) 0 0 !important;
-	align-items: center !important;
-	justify-content: center !important;
-	box-sizing: border-box !important;
+    flex: 1 1 auto !important;
+    width: min(100%, var(--yandex-vibe-content-max-width)) !important;
+    max-width: var(--yandex-vibe-content-max-width) !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
+    padding: var(--ym-spacer-size-xl, 20px) 0 0 !important;
+    align-items: center !important;
+    justify-content: center !important;
+    box-sizing: border-box !important;
 }
 
 [class*="VibePage_entityMeta__"],
 [class*="VibePage_entityMetaBody__"],
 [class*="VibePage_playerBlock__"] {
-	width: 100% !important;
-	max-width: 100% !important;
-	margin-inline: auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-inline: auto !important;
 }
 
 [class*="VibePage_playerBlock__"] {
-	align-items: center !important;
+    align-items: center !important;
 }
 
 [class*="VibePlayerBar_root__"] {
-	margin-inline: auto !important;
+    margin-inline: auto !important;
 }
 
 .appya-vibe-cover-container {
-	position: relative !important;
+    position: relative !important;
 }
 
 .appya-vibe-cover-fullscreen {
-	position: absolute !important;
-	top: 12px;
-	right: 12px;
-	z-index: 2;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 36px;
-	height: 36px;
-	padding: 0;
-	border: 0;
-	border-radius: 50%;
-	background: var(--ym-controls-color-secondary-default-enabled, rgba(24, 24, 24, 0.75));
-	color: var(--ym-controls-color-secondary-on_default-enabled, #fff);
-	box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
-	cursor: pointer;
-	opacity: 0;
-	pointer-events: none;
-	transition: opacity 150ms ease, background-color 150ms ease;
+    position: absolute !important;
+    top: 12px;
+    right: 12px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--ym-controls-color-secondary-default-enabled, rgba(24, 24, 24, 0.75));
+    color: var(--ym-controls-color-secondary-on_default-enabled, #fff);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease, background-color 150ms ease;
 }
 
 .appya-vibe-cover-container:hover .appya-vibe-cover-fullscreen,
 .appya-vibe-cover-container:focus-within .appya-vibe-cover-fullscreen {
-	opacity: 1;
-	pointer-events: auto;
+    opacity: 1;
+    pointer-events: auto;
 }
 
 .appya-vibe-cover-fullscreen:hover {
-	background: var(--ym-controls-color-secondary-default-hovered, rgba(45, 45, 45, 0.9));
+    background: var(--ym-controls-color-secondary-default-hovered, rgba(45, 45, 45, 0.9));
 }
 
 .appya-vibe-cover-fullscreen:focus-visible {
-	outline: 2px solid currentColor;
-	outline-offset: 2px;
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
 }
 
 .appya-vibe-cover-fullscreen svg {
-	width: 16px;
-	height: 16px;
-	fill: currentColor;
-	pointer-events: none;
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+    pointer-events: none;
 }
 
 [class*="VibePage_root__"]:fullscreen,
 [class*="VibePlayerBar_root__"]:fullscreen {
-	width: 100vw !important;
-	height: 100vh !important;
-	background: var(--ym-background-color-primary, #181818);
+    width: 100vw !important;
+    height: 100vh !important;
+    background: var(--ym-background-color-primary, #181818);
 }
 
 @media (hover: none) {
-	.appya-vibe-cover-fullscreen {
-		opacity: 1;
-		pointer-events: auto;
-	}
+    .appya-vibe-cover-fullscreen {
+        opacity: 1;
+        pointer-events: auto;
+    }
 }
 
 [class*="VibePage_wheel__"],
 [class*="WheelDesktop_root__"],
 .yandex-vibe-grid {
-	position: absolute !important;
-	width: 1px !important;
-	height: 1px !important;
-	opacity: 0 !important;
-	pointer-events: none !important;
-	overflow: hidden !important;
-	clip: rect(0, 0, 0, 0) !important;
-	margin: -1px !important;
-	padding: 0 !important;
-	border: 0 !important;
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
 }
 
 .yandex-vibe-grid.yandex-vibe-grid-hidden,
 [class*="VibePage_wheel__"].yandex-vibe-grid-hidden,
 [class*="WheelDesktop_root__"].yandex-vibe-grid-hidden {
-	display: none !important;
+    display: none !important;
 }
 
 @supports (scrollbar-width: thin) {
 
-	.yandex-vibe-grid,
-	[class*="VibePage_wheel__"] {
-		scrollbar-width: thin !important;
-		scrollbar-color: rgba(255, 255, 255, 0.25) transparent !important;
-	}
+    .yandex-vibe-grid,
+    [class*="VibePage_wheel__"] {
+        scrollbar-width: thin !important;
+        scrollbar-color: rgba(255, 255, 255, 0.25) transparent !important;
+    }
 }
 
 .yandex-vibe-grid::-webkit-scrollbar,
 [class*="VibePage_wheel__"]::-webkit-scrollbar {
-	width: 6px !important;
-	height: 6px !important;
-	display: block !important;
+    width: 6px !important;
+    height: 6px !important;
+    display: block !important;
 }
 
 .yandex-vibe-grid::-webkit-scrollbar-thumb,
 [class*="VibePage_wheel__"]::-webkit-scrollbar-thumb {
-	background: rgba(255, 255, 255, 0.25) !important;
-	border-radius: 4px !important;
+    background: rgba(255, 255, 255, 0.25) !important;
+    border-radius: 4px !important;
 }
 
 .yandex-vibe-grid [class*="WheelDesktop_wrapper__"],
 .yandex-vibe-grid .swiper-wrapper,
 [class*="VibePage_wheel__"] [class*="WheelDesktop_wrapper__"] {
-	display: grid !important;
-	grid-template-columns: repeat(auto-fit,
-			minmax(min(100%, 240px), 1fr)) !important;
-	align-items: stretch !important;
-	justify-content: stretch !important;
-	width: 100% !important;
-	min-width: 0 !important;
-	max-width: 100% !important;
-	height: auto !important;
-	min-height: 0 !important;
-	gap: 16px !important;
-	margin: 0 !important;
-	padding: 0 !important;
-	box-sizing: border-box !important;
-	transform: none !important;
-	translate: none !important;
-	transform-style: flat !important;
-	transition: none !important;
-	transition-duration: 0ms !important;
-	transition-delay: 0ms !important;
-	will-change: auto !important;
-	opacity: 1 !important;
-	visibility: visible !important;
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit,
+            minmax(min(100%, 240px), 1fr)) !important;
+    align-items: stretch !important;
+    justify-content: stretch !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    gap: 16px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+    transform: none !important;
+    translate: none !important;
+    transform-style: flat !important;
+    transition: none !important;
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
+    will-change: auto !important;
+    opacity: 1 !important;
+    visibility: visible !important;
 }
 
 .yandex-vibe-grid [class*="WheelDesktop_slide__"],
 .yandex-vibe-grid .swiper-slide,
 [class*="VibePage_wheel__"] [class*="WheelDesktop_slide__"] {
-	position: relative !important;
-	display: flex !important;
-	align-items: center !important;
-	width: 100% !important;
-	min-width: 0 !important;
-	max-width: 100% !important;
-	height: auto !important;
-	min-height: 0 !important;
-	flex: none !important;
-	transform: none !important;
-	translate: none !important;
-	opacity: 1 !important;
-	visibility: visible !important;
-	filter: none !important;
-	transition: none !important;
-	will-change: auto !important;
+    position: relative !important;
+    display: flex !important;
+    align-items: center !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    flex: none !important;
+    transform: none !important;
+    translate: none !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    filter: none !important;
+    transition: none !important;
+    will-change: auto !important;
 }
 
 .yandex-vibe-grid [class*="WheelItem_root__"],
 [class*="VibePage_wheel__"] [class*="WheelItem_root__"] {
-	width: 100% !important;
-	max-width: 100% !important;
-	height: auto !important;
-	padding-inline-end: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    padding-inline-end: 0 !important;
 }
 
 .yandex-vibe-grid-duplicate,
 .yandex-vibe-grid [class*="WheelDesktop_slide__"]:has([class*="WheelDesktopItemShimmer_root__"]),
 .yandex-vibe-grid .swiper-slide:has([class*="WheelDesktopItemShimmer_root__"]),
 [class*="VibePage_wheel__"] [class*="WheelDesktop_slide__"]:has([class*="WheelDesktopItemShimmer_root__"]) {
-	display: none !important;
+    display: none !important;
 }
 
 .yandex-vibe-grid-close {
-	position: sticky !important;
-	top: 0 !important;
-	align-self: flex-end !important;
-	flex: 0 0 36px !important;
-	width: 36px !important;
-	height: 36px !important;
-	min-width: 36px !important;
-	min-height: 36px !important;
-	margin: 0 0 0 auto !important;
-	padding: 0 !important;
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	border: 0 !important;
-	border-radius: var(--ym-radius-size-round, 50%) !important;
-	background: var(--ym-controls-color-secondary-default-enabled,
-			hsla(0, 0%, 100%, 0.12)) !important;
-	color: var(--ym-controls-color-secondary-on_default-enabled,
-			#fff) !important;
-	cursor: pointer !important;
-	z-index: 10 !important;
-	transition:
-		background-color 0.2s ease,
-		transform 0.1s ease !important;
+    position: sticky !important;
+    top: 0 !important;
+    align-self: flex-end !important;
+    flex: 0 0 36px !important;
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
+    margin: 0 0 0 auto !important;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border: 0 !important;
+    border-radius: var(--ym-radius-size-round, 50%) !important;
+    background: var(--ym-controls-color-secondary-default-enabled,
+            hsla(0, 0%, 100%, 0.12)) !important;
+    color: var(--ym-controls-color-secondary-on_default-enabled,
+            #fff) !important;
+    cursor: pointer !important;
+    z-index: 10 !important;
+    transition:
+        background-color 0.2s ease,
+        transform 0.1s ease !important;
 }
 
 .yandex-vibe-grid-close:hover {
-	background: var(--ym-controls-color-secondary-default-hovered,
-			hsla(0, 0%, 100%, 0.22)) !important;
+    background: var(--ym-controls-color-secondary-default-hovered,
+            hsla(0, 0%, 100%, 0.22)) !important;
 }
 
 .yandex-vibe-grid-close:active {
-	transform: scale(0.94) !important;
+    transform: scale(0.94) !important;
 }
 
 .yyidl-vibe-grid-close-icon {
-	display: block !important;
-	width: 16px !important;
-	height: 16px !important;
-	stroke: currentColor !important;
-	fill: none !important;
-	pointer-events: none !important;
+    display: block !important;
+    width: 16px !important;
+    height: 16px !important;
+    stroke: currentColor !important;
+    fill: none !important;
+    pointer-events: none !important;
 }
 
 @keyframes yandexModalFadeIn {
-	from {
-		opacity: 0;
-		transform: scale(0.97);
-	}
+    from {
+        opacity: 0;
+        transform: scale(0.97);
+    }
 
-	to {
-		opacity: 1;
-		transform: scale(1);
-	}
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
 }
 
 .yandex-radio-modal-overlay {
-	position: fixed !important;
-	inset: 0 !important;
-	z-index: 99999 !important;
-	display: flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	padding: 24px !important;
-	background: rgba(0, 0, 0, 0.75) !important;
-	-webkit-backdrop-filter: blur(20px) !important;
-	backdrop-filter: blur(20px) !important;
-	box-sizing: border-box !important;
-	animation: yandexModalFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 99999 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 24px !important;
+    background: rgba(0, 0, 0, 0.75) !important;
+    -webkit-backdrop-filter: blur(20px) !important;
+    backdrop-filter: blur(20px) !important;
+    box-sizing: border-box !important;
+    animation: yandexModalFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
 }
 
 .yandex-radio-modal-card {
-	width: min(820px, 94vw) !important;
-	max-height: min(85vh, 580px) !important;
-	display: flex !important;
-	flex-direction: column !important;
-	background: #141414 !important;
-	border: 1px solid rgba(255, 255, 255, 0.12) !important;
-	border-radius: 20px !important;
-	box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85) !important;
-	overflow: hidden !important;
-	box-sizing: border-box !important;
+    width: min(820px, 94vw) !important;
+    max-height: min(85vh, 580px) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    background: #141414 !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 20px !important;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85) !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
 }
 
 .yandex-radio-modal-header {
-	display: flex !important;
-	align-items: center !important;
-	justify-content: space-between !important;
-	padding: 18px 24px 14px 24px !important;
-	border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
-	flex-shrink: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    padding: 18px 24px 14px 24px !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+    flex-shrink: 0 !important;
 }
 
 .yandex-radio-modal-title {
-	font-size: 17px !important;
-	font-weight: 700 !important;
-	color: #fff !important;
-	letter-spacing: -0.01em !important;
+    font-size: 17px !important;
+    font-weight: 700 !important;
+    color: #fff !important;
+    letter-spacing: -0.01em !important;
 }
 
 .yandex-radio-modal-close {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	width: 32px !important;
-	height: 32px !important;
-	min-width: 32px !important;
-	min-height: 32px !important;
-	border-radius: var(--ym-radius-size-round, 50%) !important;
-	border: 1px solid
-		var(
-			--ym-controls-color-secondary-outline-enabled_stroke,
-			rgba(255, 255, 255, 0.16)
-		) !important;
-	background: var(
-		--ym-controls-color-secondary-default-enabled,
-		rgba(255, 255, 255, 0.1)
-	) !important;
-	background-color: var(
-		--ym-controls-color-secondary-default-enabled,
-		rgba(255, 255, 255, 0.1)
-	) !important;
-	color: var(
-		--ym-controls-color-secondary-on_default-enabled,
-		#fff
-	) !important;
-	cursor: pointer !important;
-	padding: 0 !important;
-	outline: none !important;
-	box-sizing: border-box !important;
-	transition:
-		background-color 0.15s ease,
-		border-color 0.15s ease,
-		color 0.15s ease,
-		transform 0.1s ease !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+    border-radius: var(--ym-radius-size-round, 50%) !important;
+    border: 1px solid var(--ym-controls-color-secondary-outline-enabled_stroke,
+            rgba(255, 255, 255, 0.16)) !important;
+    background: var(--ym-controls-color-secondary-default-enabled,
+            rgba(255, 255, 255, 0.1)) !important;
+    background-color: var(--ym-controls-color-secondary-default-enabled,
+            rgba(255, 255, 255, 0.1)) !important;
+    color: var(--ym-controls-color-secondary-on_default-enabled,
+            #fff) !important;
+    cursor: pointer !important;
+    padding: 0 !important;
+    outline: none !important;
+    box-sizing: border-box !important;
+    transition:
+        background-color 0.15s ease,
+        border-color 0.15s ease,
+        color 0.15s ease,
+        transform 0.1s ease !important;
 }
 
 .yandex-radio-modal-close:hover {
-	background: var(
-		--ym-controls-color-secondary-default-hovered,
-		rgba(255, 255, 255, 0.2)
-	) !important;
-	background-color: var(
-		--ym-controls-color-secondary-default-hovered,
-		rgba(255, 255, 255, 0.2)
-	) !important;
-	border-color: rgba(255, 255, 255, 0.3) !important;
-	color: #fff !important;
+    background: var(--ym-controls-color-secondary-default-hovered,
+            rgba(255, 255, 255, 0.2)) !important;
+    background-color: var(--ym-controls-color-secondary-default-hovered,
+            rgba(255, 255, 255, 0.2)) !important;
+    border-color: rgba(255, 255, 255, 0.3) !important;
+    color: #fff !important;
 }
 
 .yandex-radio-modal-close:active {
-	transform: scale(0.92) !important;
+    transform: scale(0.92) !important;
 }
 
 .yandex-radio-modal-close svg {
-	width: 14px !important;
-	height: 14px !important;
-	stroke: currentColor !important;
-	fill: none !important;
-	display: block !important;
-	pointer-events: none !important;
+    width: 14px !important;
+    height: 14px !important;
+    stroke: currentColor !important;
+    fill: none !important;
+    display: block !important;
+    pointer-events: none !important;
 }
 
 .yandex-radio-modal-grid {
-	display: grid !important;
-	grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-	gap: 10px !important;
-	padding: 16px 20px 20px 20px !important;
-	overflow-y: auto !important;
-	max-height: 360px !important; /* ~5 rows without scroll */
-	box-sizing: border-box !important;
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+    padding: 16px 20px 20px 20px !important;
+    overflow-y: auto !important;
+    max-height: 360px !important;
+    /* ~5 rows without scroll */
+    box-sizing: border-box !important;
 }
 
 .yandex-radio-modal-grid::-webkit-scrollbar {
-	width: 6px !important;
+    width: 6px !important;
 }
 
 .yandex-radio-modal-grid::-webkit-scrollbar-thumb {
-	background: rgba(255, 255, 255, 0.2) !important;
-	border-radius: 3px !important;
+    background: rgba(255, 255, 255, 0.2) !important;
+    border-radius: 3px !important;
 }
 
 .yandex-radio-modal-grid::-webkit-scrollbar-thumb:hover {
-	background: rgba(255, 255, 255, 0.35) !important;
+    background: rgba(255, 255, 255, 0.35) !important;
 }
 
 .yandex-radio-item {
-	display: flex !important;
-	align-items: center !important;
-	gap: 12px !important;
-	padding: 10px 14px !important;
-	border-radius: 14px !important;
-	background: var(
-		--ym-surface-color-primary-enabled-list,
-		rgba(255, 255, 255, 0.07)
-	) !important;
-	background-color: var(
-		--ym-surface-color-primary-enabled-list,
-		rgba(255, 255, 255, 0.07)
-	) !important;
-	border: 1px solid
-		var(
-			--ym-controls-color-secondary-outline-enabled_stroke,
-			rgba(255, 255, 255, 0.1)
-		) !important;
-	cursor: pointer !important;
-	transition:
-		background-color 0.15s ease,
-		border-color 0.15s ease,
-		box-shadow 0.15s ease,
-		transform 0.1s ease !important;
-	text-align: left !important;
-	outline: none !important;
-	box-sizing: border-box !important;
-	-webkit-user-select: none !important;
-	user-select: none !important;
-	color: var(
-		--ym-controls-color-primary-text-enabled_variant,
-		#fff
-	) !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 12px !important;
+    padding: 10px 14px !important;
+    border-radius: 14px !important;
+    background: var(--ym-surface-color-primary-enabled-list,
+            rgba(255, 255, 255, 0.07)) !important;
+    background-color: var(--ym-surface-color-primary-enabled-list,
+            rgba(255, 255, 255, 0.07)) !important;
+    border: 1px solid var(--ym-controls-color-secondary-outline-enabled_stroke,
+            rgba(255, 255, 255, 0.1)) !important;
+    cursor: pointer !important;
+    transition:
+        background-color 0.15s ease,
+        border-color 0.15s ease,
+        box-shadow 0.15s ease,
+        transform 0.1s ease !important;
+    text-align: left !important;
+    outline: none !important;
+    box-sizing: border-box !important;
+    -webkit-user-select: none !important;
+    user-select: none !important;
+    color: var(--ym-controls-color-primary-text-enabled_variant,
+            #fff) !important;
 }
 
 .yandex-radio-item:hover {
-	background: var(
-		--ym-controls-color-secondary-default-hovered,
-		rgba(255, 255, 255, 0.14)
-	) !important;
-	background-color: var(
-		--ym-controls-color-secondary-default-hovered,
-		rgba(255, 255, 255, 0.14)
-	) !important;
-	border-color: var(
-		--ym-controls-color-primary-default-enabled,
-		#fc0
-	) !important;
-	transform: translateY(-2px) !important;
-	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45) !important;
+    background: var(--ym-controls-color-secondary-default-hovered,
+            rgba(255, 255, 255, 0.14)) !important;
+    background-color: var(--ym-controls-color-secondary-default-hovered,
+            rgba(255, 255, 255, 0.14)) !important;
+    border-color: var(--ym-controls-color-primary-default-enabled,
+            #fc0) !important;
+    transform: translateY(-2px) !important;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45) !important;
 }
 
 .yandex-radio-item:active {
-	transform: scale(0.97) !important;
-	background: var(
-		--ym-controls-color-secondary-default-pressed,
-		rgba(255, 255, 255, 0.22)
-	) !important;
-	background-color: var(
-		--ym-controls-color-secondary-default-pressed,
-		rgba(255, 255, 255, 0.22)
-	) !important;
+    transform: scale(0.97) !important;
+    background: var(--ym-controls-color-secondary-default-pressed,
+            rgba(255, 255, 255, 0.22)) !important;
+    background-color: var(--ym-controls-color-secondary-default-pressed,
+            rgba(255, 255, 255, 0.22)) !important;
 }
 
 .yandex-radio-item-cover {
-	width: 44px !important;
-	height: 44px !important;
-	min-width: 44px !important;
-	min-height: 44px !important;
-	border-radius: 10px !important;
-	overflow: hidden !important;
-	flex-shrink: 0 !important;
-	display: flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	background: rgba(255, 255, 255, 0.04) !important;
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+    min-height: 44px !important;
+    border-radius: 10px !important;
+    overflow: hidden !important;
+    flex-shrink: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    background: rgba(255, 255, 255, 0.04) !important;
 }
 
 .yandex-radio-item-cover img {
-	width: 100% !important;
-	height: 100% !important;
-	object-fit: cover !important;
-	display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+    display: block !important;
 }
 
 .yandex-radio-item-cover svg {
-	width: 24px !important;
-	height: 24px !important;
-	display: block !important;
+    width: 24px !important;
+    height: 24px !important;
+    display: block !important;
 }
 
 .yandex-radio-item-title {
-	font-size: 13px !important;
-	font-weight: 500 !important;
-	color: #fff !important;
-	line-height: 1.3 !important;
-	overflow: hidden !important;
-	text-overflow: ellipsis !important;
-	display: -webkit-box !important;
-	-webkit-line-clamp: 2 !important;
-	line-clamp: 2 !important;
-	-webkit-box-orient: vertical !important;
-	word-break: break-word !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    color: #fff !important;
+    line-height: 1.3 !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    display: -webkit-box !important;
+    -webkit-line-clamp: 2 !important;
+    line-clamp: 2 !important;
+    -webkit-box-orient: vertical !important;
+    word-break: break-word !important;
 }
 
 .yandex-radio-modal-empty {
-	grid-column: 1 / -1 !important;
-	padding: 40px 20px !important;
-	text-align: center !important;
-	color: rgba(255, 255, 255, 0.5) !important;
-	font-size: 14px !important;
-	display: flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	gap: 8px !important;
+    grid-column: 1 / -1 !important;
+    padding: 40px 20px !important;
+    text-align: center !important;
+    color: rgba(255, 255, 255, 0.5) !important;
+    font-size: 14px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
 }
 
 .yandex-radio-modal-empty svg {
-	width: 24px !important;
-	height: 24px !important;
-	min-width: 24px !important;
-	min-height: 24px !important;
-	max-width: 24px !important;
-	max-height: 24px !important;
-	flex-shrink: 0 !important;
-	display: inline-block !important;
+    width: 24px !important;
+    height: 24px !important;
+    min-width: 24px !important;
+    min-height: 24px !important;
+    max-width: 24px !important;
+    max-height: 24px !important;
+    flex-shrink: 0 !important;
+    display: inline-block !important;
 }
 
 .DefaultLayout_root__7J0wo {
-	padding: 0px !important;
-	gap: 0 !important;
+    padding: 0px !important;
+    gap: 0 !important;
 }
 
 .PlayerBarDesktopWithBackgroundProgressBar_player__ASKKs,
@@ -922,834 +891,828 @@ button[style*="translate(0,-50%)"]:hover,
 .PlayerBar_root__cXUnU,
 .Content_main__8_wIa,
 .Content_root__IsH8s {
-	border-radius: 0 !important;
+    border-radius: 0 !important;
 }
 
 [class*="Navbar_root__"] {
-	margin: var(--ym-spacer-size-m, 12px) !important;
-	overflow: hidden;
-	background: #000 !important;
-	border-radius: var(--ym-radius-size-xxl, 20px) !important;
-	z-index: 9;
+    margin: var(--ym-spacer-size-m, 12px) !important;
+    overflow: hidden;
+    background: #000 !important;
+    border-radius: var(--ym-radius-size-xxl, 20px) !important;
+    z-index: 9;
 }
 
 [class*="NavbarDesktop_logoLink__"],
 [class*="NavbarDesktopAnimatedBar_root__"] {
-	display: none !important;
+    display: none !important;
 }
 
 [class*="NavbarDesktop_logoWrapper__"] {
-	display: flex;
-	align-items: center;
-	justify-content: center !important;
+    display: flex;
+    align-items: center;
+    justify-content: center !important;
 }
 
 [class*="Navbar_root__"][class*="Navbar_root_collapsed__"] [class*="NavbarDesktop_logoWrapper__"] {
-	width: 100% !important;
+    width: 100% !important;
 }
 
 [class*="Navbar_root__"][class*="Navbar_root_collapsed__"] [class*="NavbarDesktop_collapseButton__"] {
-	width: 50px !important;
-	min-width: 50px !important;
-	max-width: 50px !important;
-	height: 50px !important;
-	min-height: 50px !important;
-	max-height: 50px !important;
-	margin: 0 !important;
-	border-radius: 60px !important;
-	opacity: 1 !important;
+    width: 50px !important;
+    min-width: 50px !important;
+    max-width: 50px !important;
+    height: 50px !important;
+    min-height: 50px !important;
+    max-height: 50px !important;
+    margin: 0 !important;
+    border-radius: 60px !important;
+    opacity: 1 !important;
 }
 
 [class*="Navbar_root__"]:not([class*="Navbar_root_collapsed__"]) [class*="NavbarDesktop_logoWrapper__"] {
-	width: 100% !important;
+    width: 100% !important;
 }
 
 [class*="Navbar_root__"]:not([class*="Navbar_root_collapsed__"]) [class*="NavbarDesktop_collapseButton__"] {
-	width: 100% !important;
-	min-width: 0 !important;
-	max-width: none !important;
-	height: 50px !important;
-	min-height: 50px !important;
-	max-height: 50px !important;
-	margin: 0 !important;
-	border-radius: 60px !important;
-	opacity: 1 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: 50px !important;
+    min-height: 50px !important;
+    max-height: 50px !important;
+    margin: 0 !important;
+    border-radius: 60px !important;
+    opacity: 1 !important;
 }
 
 .VibePlayerbarMeta_explicitMarkContainer__d0pfO,
 .WordsCard_root__6r3u2,
 [class*="Footer_root__"] {
-	display: none !important;
+    display: none !important;
 }
 
 [class*="AlbumCover_coverContainer__"] {
-	width: 200px !important;
-	height: 200px !important;
-	overflow: hidden !important;
-	border-radius: 20px !important;
+    width: 200px !important;
+    height: 200px !important;
+    overflow: hidden !important;
+    border-radius: 20px !important;
 }
 
 @media (max-height: 760px) {
-	[class*="VibePage_root__"] {
-		padding-block-start: var(--ym-spacer-size-xs, 8px) !important;
-	}
+    [class*="VibePage_root__"] {
+        padding-block-start: var(--ym-spacer-size-xs, 8px) !important;
+    }
 
-	[class*="AlbumCover_coverContainer__"] {
-		width: 160px !important;
-		height: 160px !important;
-	}
+    [class*="AlbumCover_coverContainer__"] {
+        width: 160px !important;
+        height: 160px !important;
+    }
 }
 
 @media (max-width: 900px) {
-	[class*="VibePage_root__"] {
-		padding-inline: var(--ym-spacer-size-m, 12px) !important;
-	}
+    [class*="VibePage_root__"] {
+        padding-inline: var(--ym-spacer-size-m, 12px) !important;
+    }
 
-	.yandex-vibe-grid {
-		padding-inline: 12px !important;
-		max-height: min(72dvh, 640px) !important;
-	}
+    .yandex-vibe-grid {
+        padding-inline: 12px !important;
+        max-height: min(72dvh, 640px) !important;
+    }
 }
 
 .yandex-eq-switch {
-	width: 44px !important;
-	height: 24px !important;
-	border-radius: 12px !important;
-	background: rgba(255, 255, 255, 0.18) !important;
-	border: none !important;
-	cursor: pointer !important;
-	position: relative !important;
-	padding: 2px !important;
-	transition: background 0.22s ease !important;
-	display: inline-flex !important;
-	align-items: center !important;
-	outline: none !important;
+    width: 44px !important;
+    height: 24px !important;
+    border-radius: 12px !important;
+    background: rgba(255, 255, 255, 0.18) !important;
+    border: none !important;
+    cursor: pointer !important;
+    position: relative !important;
+    padding: 2px !important;
+    transition: background 0.22s ease !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    outline: none !important;
 }
 
 .yandex-eq-switch-track {
-	width: 100% !important;
-	height: 100% !important;
-	position: relative !important;
-	display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    position: relative !important;
+    display: block !important;
 }
 
 .yandex-eq-switch-thumb {
-	width: 20px !important;
-	height: 20px !important;
-	border-radius: 50% !important;
-	background: rgba(255, 255, 255, 0.85) !important;
-	transition:
-		transform 0.22s cubic-bezier(0.4, 0, 0.2, 1),
-		background 0.22s ease !important;
-	display: block !important;
-	position: absolute !important;
-	top: 0 !important;
-	left: 0 !important;
+    width: 20px !important;
+    height: 20px !important;
+    border-radius: 50% !important;
+    background: rgba(255, 255, 255, 0.85) !important;
+    transition:
+        transform 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+        background 0.22s ease !important;
+    display: block !important;
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
 }
 
 .yandex-eq-switch-active {
-	background: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
+    background: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
 }
 
 .yandex-eq-switch-active .yandex-eq-switch-thumb {
-	transform: translateX(20px) !important;
-	background: #121212 !important;
+    transform: translateX(20px) !important;
+    background: #121212 !important;
 }
 
 .yandex-eq-disabled {
-	opacity: 0.38 !important;
-	pointer-events: none !important;
+    opacity: 0.38 !important;
+    pointer-events: none !important;
 }
 
 .yandex-eq-chevron {
-	color: rgba(255, 255, 255, 0.6) !important;
-	transition: transform 0.2s ease !important;
+    color: rgba(255, 255, 255, 0.6) !important;
+    transition: transform 0.2s ease !important;
 }
 
 .yandex-eq-preset-item {
-	display: flex !important;
-	align-items: center !important;
-	justify-content: space-between !important;
-	padding: 8px 12px !important;
-	border-radius: 8px !important;
-	font-size: 13px !important;
-	color: rgba(255, 255, 255, 0.85) !important;
-	cursor: pointer !important;
-	transition:
-		background 0.15s,
-		color 0.15s !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    padding: 8px 12px !important;
+    border-radius: 8px !important;
+    font-size: 13px !important;
+    color: rgba(255, 255, 255, 0.85) !important;
+    cursor: pointer !important;
+    transition:
+        background 0.15s,
+        color 0.15s !important;
 }
 
 .yandex-eq-preset-item:hover {
-	background: rgba(255, 255, 255, 0.08) !important;
-	color: #fff !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+    color: #fff !important;
 }
 
 .yandex-eq-preset-active {
-	color: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
-	font-weight: 600 !important;
+    color: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
+    font-weight: 600 !important;
 }
 
 .yandex-eq-preset-check {
-	color: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
+    color: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
 }
 
 .yandex-native-eq-replacement {
-	display: block !important;
-	width: 100% !important;
-	box-sizing: border-box !important;
-	margin-top: 12px !important;
+    display: block !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+    margin-top: 12px !important;
 }
 
 .yandex-studio-eq-root {
-	display: flex !important;
-	flex-direction: column !important;
-	gap: 14px !important;
-	color: #fff !important;
-	font-family: inherit !important;
-	box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+    color: #fff !important;
+    font-family: inherit !important;
+    box-sizing: border-box !important;
 }
 
 .Equalizer_header__oL2Ii,
 [class*="Equalizer_header__"] {
-	display: flex !important;
-	align-items: center !important;
+    display: flex !important;
+    align-items: center !important;
 }
 
 .Equalizer_header__oL2Ii .yandex-studio-reset-btn,
 [class*="Equalizer_header__"] .yandex-studio-reset-btn {
-	margin-left: auto !important;
-	margin-right: 14px !important;
+    margin-left: auto !important;
+    margin-right: 14px !important;
 }
 
 .yandex-studio-reset-btn {
-	background: rgba(255, 255, 255, 0.08) !important;
-	border: 1px solid rgba(255, 255, 255, 0.12) !important;
-	color: rgba(255, 255, 255, 0.8) !important;
-	padding: 4px 10px !important;
-	border-radius: 9999px !important;
-	font-size: 11px !important;
-	font-weight: 600 !important;
-	cursor: pointer !important;
-	transition:
-		background 0.15s,
-		color 0.15s !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: rgba(255, 255, 255, 0.8) !important;
+    padding: 4px 10px !important;
+    border-radius: 9999px !important;
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    cursor: pointer !important;
+    transition:
+        background 0.15s,
+        color 0.15s !important;
 }
 
 .yandex-studio-reset-btn:hover {
-	background: rgba(255, 255, 255, 0.16) !important;
-	color: #fff !important;
+    background: rgba(255, 255, 255, 0.16) !important;
+    color: #fff !important;
 }
 
 .yandex-studio-preamp-row {
-	display: flex !important;
-	flex-direction: column !important;
-	gap: 6px !important;
-	background: rgba(255, 255, 255, 0.03) !important;
-	padding: 8px 12px !important;
-	border-radius: 12px !important;
-	border: 1px solid rgba(255, 255, 255, 0.06) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    background: rgba(255, 255, 255, 0.03) !important;
+    padding: 8px 12px !important;
+    border-radius: 12px !important;
+    border: 1px solid rgba(255, 255, 255, 0.06) !important;
 }
 
 .yandex-studio-preamp-head {
-	display: flex !important;
-	justify-content: space-between !important;
-	align-items: center !important;
-	font-size: 12px !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    font-size: 12px !important;
 }
 
 .yandex-studio-preamp-title {
-	font-weight: 600 !important;
-	color: rgba(255, 255, 255, 0.8) !important;
+    font-weight: 600 !important;
+    color: rgba(255, 255, 255, 0.8) !important;
 }
 
 .yandex-studio-preamp-val {
-	font-weight: 700 !important;
-	color: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
-	font-family: monospace, monospace !important;
+    font-weight: 700 !important;
+    color: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
+    font-family: monospace, monospace !important;
 }
 
 .yandex-studio-protection-status,
 .yandex-studio-audio-help {
-	font-size: 10px !important;
-	color: rgba(255, 255, 255, 0.55) !important;
-	font-variant-numeric: tabular-nums !important;
+    font-size: 10px !important;
+    color: rgba(255, 255, 255, 0.55) !important;
+    font-variant-numeric: tabular-nums !important;
 }
 
 .yandex-studio-preamp-slider-row {
-	display: flex !important;
-	align-items: center !important;
-	gap: 8px !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
 }
 
 .yandex-studio-preamp-slider-wrap {
-	flex: 1 !important;
-	display: flex !important;
-	align-items: center !important;
+    flex: 1 !important;
+    display: flex !important;
+    align-items: center !important;
 }
 
 .yandex-studio-preamp-slider {
-	width: 100% !important;
-	height: 4px !important;
-	-webkit-appearance: none !important;
-	appearance: none !important;
-	background: rgba(255, 255, 255, 0.14) !important;
-	border-radius: 2px !important;
-	outline: none !important;
-	cursor: pointer !important;
+    width: 100% !important;
+    height: 4px !important;
+    -webkit-appearance: none !important;
+    appearance: none !important;
+    background: rgba(255, 255, 255, 0.14) !important;
+    border-radius: 2px !important;
+    outline: none !important;
+    cursor: pointer !important;
 }
 
 .yandex-studio-preamp-slider::-webkit-slider-thumb {
-	-webkit-appearance: none !important;
-	width: 14px !important;
-	height: 14px !important;
-	border-radius: 50% !important;
-	background: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
-	cursor: pointer !important;
-	box-shadow: 0 0 6px rgba(0, 0, 0, 0.6) !important;
+    -webkit-appearance: none !important;
+    width: 14px !important;
+    height: 14px !important;
+    border-radius: 50% !important;
+    background: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
+    cursor: pointer !important;
+    box-shadow: 0 0 6px rgba(0, 0, 0, 0.6) !important;
 }
 
 .yandex-studio-limit {
-	font-size: 10px !important;
-	color: rgba(255, 255, 255, 0.4) !important;
-	font-weight: 500 !important;
+    font-size: 10px !important;
+    color: rgba(255, 255, 255, 0.4) !important;
+    font-weight: 500 !important;
 }
 
 .yandex-studio-step-btn {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	width: 18px !important;
-	height: 18px !important;
-	border-radius: 4px !important;
-	background: rgba(255, 255, 255, 0.08) !important;
-	border: 1px solid rgba(255, 255, 255, 0.12) !important;
-	color: rgba(255, 255, 255, 0.8) !important;
-	font-size: 11px !important;
-	font-weight: 700 !important;
-	cursor: pointer !important;
-	padding: 0 !important;
-	line-height: 1 !important;
-	transition:
-		background 0.15s,
-		color 0.15s !important;
-	-webkit-user-select: none !important;
-	user-select: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 18px !important;
+    height: 18px !important;
+    border-radius: 4px !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: rgba(255, 255, 255, 0.8) !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    cursor: pointer !important;
+    padding: 0 !important;
+    line-height: 1 !important;
+    transition:
+        background 0.15s,
+        color 0.15s !important;
+    -webkit-user-select: none !important;
+    user-select: none !important;
 }
 
 .yandex-studio-step-btn:hover {
-	background: rgba(255, 255, 255, 0.2) !important;
-	color: #fff !important;
+    background: rgba(255, 255, 255, 0.2) !important;
+    color: #fff !important;
 }
 
 .yandex-studio-bands-scroll {
-	width: 100% !important;
-	overflow-x: auto !important;
-	overflow-y: hidden !important;
-	padding-bottom: 6px !important;
+    width: 100% !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    padding-bottom: 6px !important;
 }
 
 .yandex-studio-bands-scroll::-webkit-scrollbar {
-	height: 4px !important;
+    height: 4px !important;
 }
 
 .yandex-studio-bands-scroll::-webkit-scrollbar-thumb {
-	background: rgba(255, 255, 255, 0.2) !important;
-	border-radius: 2px !important;
+    background: rgba(255, 255, 255, 0.2) !important;
+    border-radius: 2px !important;
 }
 
 .yandex-studio-bands-track {
-	display: flex !important;
-	gap: 6px !important;
-	min-width: 660px !important;
-	justify-content: space-between !important;
-	padding: 4px 2px !important;
+    display: flex !important;
+    gap: 6px !important;
+    min-width: 660px !important;
+    justify-content: space-between !important;
+    padding: 4px 2px !important;
 }
 
 .yandex-studio-band {
-	display: flex !important;
-	flex-direction: column !important;
-	align-items: center !important;
-	gap: 4px !important;
-	flex: 1 !important;
-	min-width: 28px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 4px !important;
+    flex: 1 !important;
+    min-width: 28px !important;
 }
 
 .yandex-studio-band-val {
-	font-size: 9px !important;
-	font-weight: 600 !important;
-	color: rgba(255, 255, 255, 0.7) !important;
-	height: 12px !important;
-	line-height: 12px !important;
-	white-space: nowrap !important;
-	font-family: monospace, monospace !important;
-	-webkit-user-select: none !important;
-	user-select: none !important;
+    font-size: 9px !important;
+    font-weight: 600 !important;
+    color: rgba(255, 255, 255, 0.7) !important;
+    height: 12px !important;
+    line-height: 12px !important;
+    white-space: nowrap !important;
+    font-family: monospace, monospace !important;
+    -webkit-user-select: none !important;
+    user-select: none !important;
 }
 
 .yandex-studio-slider-wrap {
-	position: relative !important;
-	width: 22px !important;
-	height: 130px !important;
-	display: flex !important;
-	justify-content: center !important;
-	align-items: center !important;
+    position: relative !important;
+    width: 22px !important;
+    height: 130px !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
 }
 
 .yandex-studio-serif {
-	position: absolute !important;
-	top: 50% !important;
-	left: 3px !important;
-	right: 3px !important;
-	height: 1px !important;
-	background: rgba(255, 255, 255, 0.24) !important;
-	pointer-events: none !important;
-	z-index: 1 !important;
+    position: absolute !important;
+    top: 50% !important;
+    left: 3px !important;
+    right: 3px !important;
+    height: 1px !important;
+    background: rgba(255, 255, 255, 0.24) !important;
+    pointer-events: none !important;
+    z-index: 1 !important;
 }
 
 .yandex-studio-slider {
-	position: absolute !important;
-	width: 130px !important;
-	height: 22px !important;
-	top: 50% !important;
-	left: 50% !important;
-	transform: translate(-50%, -50%) rotate(-90deg) !important;
-	-webkit-appearance: none !important;
-	appearance: none !important;
-	background: transparent !important;
-	cursor: pointer !important;
-	margin: 0 !important;
-	padding: 0 !important;
-	outline: none !important;
-	z-index: 2 !important;
+    position: absolute !important;
+    width: 130px !important;
+    height: 22px !important;
+    top: 50% !important;
+    left: 50% !important;
+    transform: translate(-50%, -50%) rotate(-90deg) !important;
+    -webkit-appearance: none !important;
+    appearance: none !important;
+    background: transparent !important;
+    cursor: pointer !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    outline: none !important;
+    z-index: 2 !important;
 }
 
 .yandex-studio-slider::-webkit-slider-runnable-track {
-	height: 2px !important;
-	background: rgba(255, 255, 255, 0.16) !important;
-	border-radius: 1px !important;
+    height: 2px !important;
+    background: rgba(255, 255, 255, 0.16) !important;
+    border-radius: 1px !important;
 }
 
 .yandex-studio-slider::-webkit-slider-thumb {
-	-webkit-appearance: none !important;
-	width: 12px !important;
-	height: 12px !important;
-	border-radius: 50% !important;
-	border: 2px solid var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
-	background: #181818 !important;
-	cursor: pointer !important;
-	margin-top: -5px !important;
-	transition:
-		transform 0.1s ease,
-		border-color 0.15s ease !important;
-	box-shadow: 0 0 5px rgba(0, 0, 0, 0.6) !important;
+    -webkit-appearance: none !important;
+    width: 12px !important;
+    height: 12px !important;
+    border-radius: 50% !important;
+    border: 2px solid var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
+    background: #181818 !important;
+    cursor: pointer !important;
+    margin-top: -5px !important;
+    transition:
+        transform 0.1s ease,
+        border-color 0.15s ease !important;
+    box-shadow: 0 0 5px rgba(0, 0, 0, 0.6) !important;
 }
 
 .yandex-studio-slider:hover::-webkit-slider-thumb {
-	transform: scale(1.22) !important;
-	border-color: #ffe680 !important;
+    transform: scale(1.22) !important;
+    border-color: #ffe680 !important;
 }
 
 .yandex-studio-band-label {
-	font-size: 10px !important;
-	font-weight: 500 !important;
-	color: rgba(255, 255, 255, 0.45) !important;
-	text-align: center !important;
-	-webkit-user-select: none !important;
-	user-select: none !important;
-	margin-top: 2px !important;
+    font-size: 10px !important;
+    font-weight: 500 !important;
+    color: rgba(255, 255, 255, 0.45) !important;
+    text-align: center !important;
+    -webkit-user-select: none !important;
+    user-select: none !important;
+    margin-top: 2px !important;
 }
 
 .yandex-studio-presets-row {
-	display: flex !important;
-	gap: 8px !important;
-	align-items: center !important;
-	position: relative !important;
+    display: flex !important;
+    gap: 8px !important;
+    align-items: center !important;
+    position: relative !important;
 }
 
 .yandex-studio-preset-dropdown-wrap {
-	position: relative !important;
-	flex: 1 !important;
+    position: relative !important;
+    flex: 1 !important;
 }
 
 .yandex-studio-preset-trigger {
-	display: flex !important;
-	align-items: center !important;
-	justify-content: space-between !important;
-	width: 100% !important;
-	padding: 9px 16px !important;
-	border-radius: 9999px !important;
-	background: rgba(255, 255, 255, 0.08) !important;
-	border: 1px solid rgba(255, 255, 255, 0.12) !important;
-	color: #fff !important;
-	font-size: 13px !important;
-	font-weight: 500 !important;
-	cursor: pointer !important;
-	outline: none !important;
-	transition:
-		background 0.15s,
-		border-color 0.15s !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    padding: 9px 16px !important;
+    border-radius: 9999px !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #fff !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    cursor: pointer !important;
+    outline: none !important;
+    transition:
+        background 0.15s,
+        border-color 0.15s !important;
 }
 
 .yandex-studio-preset-trigger:hover {
-	background: rgba(255, 255, 255, 0.14) !important;
-	border-color: rgba(255, 255, 255, 0.2) !important;
+    background: rgba(255, 255, 255, 0.14) !important;
+    border-color: rgba(255, 255, 255, 0.2) !important;
 }
 
 .yandex-studio-btn-add-preset {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	width: 36px !important;
-	height: 36px !important;
-	border-radius: 50% !important;
-	background: rgba(255, 255, 255, 0.08) !important;
-	border: 1px solid rgba(255, 255, 255, 0.12) !important;
-	color: #fff !important;
-	font-size: 18px !important;
-	cursor: pointer !important;
-	line-height: 1 !important;
-	transition: background 0.15s !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 36px !important;
+    height: 36px !important;
+    border-radius: 50% !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #fff !important;
+    font-size: 18px !important;
+    cursor: pointer !important;
+    line-height: 1 !important;
+    transition: background 0.15s !important;
 }
 
 .yandex-studio-btn-add-preset:hover {
-	background: rgba(255, 255, 255, 0.16) !important;
+    background: rgba(255, 255, 255, 0.16) !important;
 }
 
 .yandex-studio-presets-menu {
-	position: absolute !important;
-	bottom: calc(100% + 6px) !important;
-	left: 0 !important;
-	right: 0 !important;
-	background: rgba(26, 26, 26, 0.98) !important;
-	-webkit-backdrop-filter: blur(20px) !important;
-	backdrop-filter: blur(20px) !important;
-	border: 1px solid rgba(255, 255, 255, 0.14) !important;
-	border-radius: 14px !important;
-	box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75) !important;
-	padding: 6px !important;
-	z-index: 200 !important;
-	max-height: 240px !important;
-	overflow-y: auto !important;
-	display: flex !important;
-	flex-direction: column !important;
-	gap: 2px !important;
+    position: absolute !important;
+    bottom: calc(100% + 6px) !important;
+    left: 0 !important;
+    right: 0 !important;
+    background: rgba(26, 26, 26, 0.98) !important;
+    -webkit-backdrop-filter: blur(20px) !important;
+    backdrop-filter: blur(20px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    border-radius: 14px !important;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75) !important;
+    padding: 6px !important;
+    z-index: 200 !important;
+    max-height: 240px !important;
+    overflow-y: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 2px !important;
 }
 
 .yandex-studio-presets-menu[hidden] {
-	display: none !important;
+    display: none !important;
 }
 
 .yandex-preset-item-actions {
-	display: flex !important;
-	align-items: center !important;
-	gap: 6px !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
 }
 
 .yandex-preset-del {
-	background: transparent !important;
-	border: none !important;
-	color: rgba(255, 255, 255, 0.4) !important;
-	font-size: 16px !important;
-	cursor: pointer !important;
-	line-height: 1 !important;
-	padding: 0 4px !important;
+    background: transparent !important;
+    border: none !important;
+    color: rgba(255, 255, 255, 0.4) !important;
+    font-size: 16px !important;
+    cursor: pointer !important;
+    line-height: 1 !important;
+    padding: 0 4px !important;
 }
 
 .yandex-preset-del:hover {
-	color: #ff5c5c !important;
+    color: #ff5c5c !important;
 }
 
 .yandex-studio-dynamics-panel {
-	background: rgba(255, 255, 255, 0.03) !important;
-	border: 1px solid rgba(255, 255, 255, 0.06) !important;
-	border-radius: 12px !important;
-	padding: 10px 14px !important;
-	display: flex !important;
-	flex-direction: column !important;
-	gap: 8px !important;
+    background: rgba(255, 255, 255, 0.03) !important;
+    border: 1px solid rgba(255, 255, 255, 0.06) !important;
+    border-radius: 12px !important;
+    padding: 10px 14px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
 }
 
 .yandex-studio-dynamics-toggles {
-	display: flex !important;
-	justify-content: space-between !important;
-	flex-wrap: wrap !important;
-	gap: 8px !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
 }
 
 .yandex-studio-check-label {
-	display: inline-flex !important;
-	align-items: center !important;
-	gap: 6px !important;
-	font-size: 11px !important;
-	font-weight: 500 !important;
-	color: rgba(255, 255, 255, 0.75) !important;
-	cursor: pointer !important;
-	-webkit-user-select: none !important;
-	user-select: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    color: rgba(255, 255, 255, 0.75) !important;
+    cursor: pointer !important;
+    -webkit-user-select: none !important;
+    user-select: none !important;
 }
 
 .yandex-studio-check-label input[type="checkbox"] {
-	accent-color: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
-	cursor: pointer !important;
+    accent-color: var(--ym-controls-color-accent-enabled, #ffdb4d) !important;
+    cursor: pointer !important;
 }
 
-[class*="QualitySettings_equalizer"]:has(
-		button[role="switch"][aria-checked="false"]
-	)
-	.yandex-native-eq-replacement,
-.QualitySettings_equalizer__bt11k:has(
-		button[role="switch"][aria-checked="false"]
-	)
-	.yandex-native-eq-replacement,
+[class*="QualitySettings_equalizer"]:has(button[role="switch"][aria-checked="false"]) .yandex-native-eq-replacement,
+.QualitySettings_equalizer__bt11k:has(button[role="switch"][aria-checked="false"]) .yandex-native-eq-replacement,
 .yandex-native-eq-replacement.yandex-eq-collapsed,
 .yandex-studio-eq-root.yandex-eq-disabled,
 .yandex-studio-reset-btn.yandex-hidden {
-	display: none !important;
-	height: 0 !important;
-	max-height: 0 !important;
-	margin: 0 !important;
-	padding: 0 !important;
-	overflow: hidden !important;
-	visibility: hidden !important;
-	opacity: 0 !important;
-	pointer-events: none !important;
+    display: none !important;
+    height: 0 !important;
+    max-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
 }
 
 [class*="QualitySettingsModal"] .yandex-native-hidden,
 .Equalizer_equalizer__M9Utp[hidden],
 [class*="EqualizerPresets_"][hidden] {
-	display: none !important;
+    display: none !important;
 }
+
 /* AppYa sidebar shortcuts follow the desktop navigation's icon and spacing tokens. */
 .appya-sidebar-item {
-	list-style: none;
-	min-inline-size: 0;
+    list-style: none;
+    min-inline-size: 0;
 }
 
 .appya-sidebar-button {
-	appearance: none;
-	display: flex;
-	align-items: center;
-	box-sizing: border-box;
-	max-inline-size: 100%;
-	transition: padding-inline-end var(--navbar-collapse-duration, 0.15s) ease-in-out;
-	border: 0;
-	border-radius: var(--ym-radius-size-xxl, 20px);
-	padding: var(--ym-spacer-size-m, 12px);
-	padding-inline-end: var(--ym-spacer-size-xxl, 24px);
-	background: transparent;
-	color: var(--ym-controls-color-primary-text-enabled, #a0a0a0);
-	font: inherit;
-	cursor: pointer;
+    appearance: none;
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    max-inline-size: 100%;
+    transition: padding-inline-end var(--navbar-collapse-duration, 0.15s) ease-in-out;
+    border: 0;
+    border-radius: var(--ym-radius-size-xxl, 20px);
+    padding: var(--ym-spacer-size-m, 12px);
+    padding-inline-end: var(--ym-spacer-size-xxl, 24px);
+    background: transparent;
+    color: var(--ym-controls-color-primary-text-enabled, #a0a0a0);
+    font: inherit;
+    cursor: pointer;
 }
 
 .appya-sidebar-button:hover,
 .appya-sidebar-button:focus-visible,
 .appya-sidebar-item[aria-current="page"] .appya-sidebar-button {
-	background: var(--ym-surface-color-primary-enabled-list, #181818);
-	color: var(--ym-controls-color-primary-text-enabled_variant, #fff);
+    background: var(--ym-surface-color-primary-enabled-list, #181818);
+    color: var(--ym-controls-color-primary-text-enabled_variant, #fff);
 }
 
 .appya-sidebar-icon {
-	display: grid;
-	place-items: center;
-	flex: none;
-	inline-size: var(--ym-icon-size-xs, 24px);
-	block-size: var(--ym-icon-size-xs, 24px);
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: var(--ym-icon-size-xs, 24px);
+    block-size: var(--ym-icon-size-xs, 24px);
 }
 
 .appya-sidebar-icon svg {
-	display: block;
-	inline-size: 100%;
-	block-size: 100%;
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
 }
 
 .appya-sidebar-label {
-	min-inline-size: 0;
-	max-inline-size: 31.25rem;
-	margin-inline-start: var(--ym-spacer-size-m, 12px);
-	opacity: 1;
-	transition:
-		opacity var(--navbar-collapse-duration, 0.15s) ease-in-out,
-		max-inline-size var(--navbar-collapse-duration, 0.15s) ease-in-out,
-		margin-inline-start var(--navbar-collapse-duration, 0.15s) ease-in-out;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font-size: 1rem;
-	font-weight: 500;
-	line-height: 1.25;
+    min-inline-size: 0;
+    max-inline-size: 31.25rem;
+    margin-inline-start: var(--ym-spacer-size-m, 12px);
+    opacity: 1;
+    transition:
+        opacity var(--navbar-collapse-duration, 0.15s) ease-in-out,
+        max-inline-size var(--navbar-collapse-duration, 0.15s) ease-in-out,
+        margin-inline-start var(--navbar-collapse-duration, 0.15s) ease-in-out;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.25;
 }
 
 [class*="Navbar_root_collapsed__"] .appya-sidebar-button {
-	padding-inline-end: var(--ym-spacer-size-m, 12px);
+    padding-inline-end: var(--ym-spacer-size-m, 12px);
 }
 
 [class*="Navbar_root_collapsed__"] .appya-sidebar-label {
-	max-inline-size: 0;
-	margin-inline-start: 0;
-	opacity: 0;
+    max-inline-size: 0;
+    margin-inline-start: 0;
+    opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.appya-sidebar-button,
-	.appya-sidebar-label {
-		transition: none;
-	}
+
+    .appya-sidebar-button,
+    .appya-sidebar-label {
+        transition: none;
+    }
 }
 
 .appya-sidebar-tooltip {
-	position: fixed;
-	z-index: var(--ym-z-index-overlay, 999999);
-	pointer-events: none;
-	box-sizing: border-box;
-	max-inline-size: calc(100vw - 16px);
-	padding: var(--ym-spacer-size-xxxs, 4px) var(--ym-spacer-size-xs, 8px);
-	border: 1px solid var(--ym-outline-color-primary-disabled, #363636);
-	border-radius: var(--ym-radius-size-s, 6px);
-	background: var(--ym-controls-color-secondary-outline-selected, #292929);
-	backdrop-filter: saturate(180%) blur(0.9375rem);
-	color: var(--ym-controls-color-secondary-on_default-enabled, #eee);
-	font-size: 0.875rem;
-	font-weight: 500;
-	line-height: 1.25;
+    position: fixed;
+    z-index: var(--ym-z-index-overlay, 999999);
+    pointer-events: none;
+    box-sizing: border-box;
+    max-inline-size: calc(100vw - 16px);
+    padding: var(--ym-spacer-size-xxxs, 4px) var(--ym-spacer-size-xs, 8px);
+    border: 1px solid var(--ym-outline-color-primary-disabled, #363636);
+    border-radius: var(--ym-radius-size-s, 6px);
+    background: var(--ym-controls-color-secondary-outline-selected, #292929);
+    backdrop-filter: saturate(180%) blur(0.9375rem);
+    color: var(--ym-controls-color-secondary-on_default-enabled, #eee);
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25;
 }
 
 section[class*="VibePlayerBar_root__"] button[aria-label*="Не нравится"i],
 section[class*="VibePlayerBar_root__"] button[aria-label*="Dislike"i],
 [class*="VibePlayerBar_root__"] button[aria-label*="Не нравится"i],
 .yandex-vibe-hide-dislike {
-	display: none !important;
+    display: none !important;
 }
 
 .yandex-vibe-equalizer-button {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	cursor: pointer !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    cursor: pointer !important;
 }
 
 .yandex-vibe-equalizer-button svg {
-	display: block !important;
+    display: block !important;
 }
 
 .appya-vibe-settings-overlay {
-	position: fixed !important;
-	inset: 0 !important;
-	z-index: 999999 !important;
-	display: flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	padding: 24px !important;
-	background: rgba(0, 0, 0, 0.75) !important;
-	-webkit-backdrop-filter: blur(20px) !important;
-	backdrop-filter: blur(20px) !important;
-	box-sizing: border-box !important;
-	animation: yandexModalFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 999999 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 24px !important;
+    background: rgba(0, 0, 0, 0.75) !important;
+    -webkit-backdrop-filter: blur(20px) !important;
+    backdrop-filter: blur(20px) !important;
+    box-sizing: border-box !important;
+    animation: yandexModalFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
 }
 
 .appya-vibe-settings-dialog {
-	width: min(430px, 94vw) !important;
-	max-height: min(85vh, 780px) !important;
-	overflow: auto !important;
-	border: 1px solid rgba(255, 255, 255, 0.08) !important;
-	border-radius: 16px !important;
-	background: #1b1b1b !important;
-	color: #f5f5f5 !important;
-	box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85) !important;
-	font-family: inherit !important;
-	box-sizing: border-box !important;
+    width: min(430px, 94vw) !important;
+    max-height: min(85vh, 780px) !important;
+    overflow: auto !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 16px !important;
+    background: #1b1b1b !important;
+    color: #f5f5f5 !important;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85) !important;
+    font-family: inherit !important;
+    box-sizing: border-box !important;
 }
 
 .appya-vibe-settings-dialog button,
 .appya-vibe-settings-dialog input {
-	font-family: inherit !important;
+    font-family: inherit !important;
 }
 
 .appya-vibe-settings-header {
-	display: flex !important;
-	align-items: center !important;
-	justify-content: space-between !important;
-	padding: 20px 24px 16px !important;
-	border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    padding: 20px 24px 16px !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
 
 .appya-vibe-settings-header h2 {
-	margin: 0 !important;
-	font-size: 20px !important;
-	font-weight: 700 !important;
-	line-height: 1.2 !important;
+    margin: 0 !important;
+    font-size: 20px !important;
+    font-weight: 700 !important;
+    line-height: 1.2 !important;
 }
 
 .appya-vibe-settings-close {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	width: 32px !important;
-	height: 32px !important;
-	padding: 0 !important;
-	border: 0 !important;
-	border-radius: 50% !important;
-	background: rgba(255, 255, 255, 0.08) !important;
-	color: rgba(255, 255, 255, 0.8) !important;
-	cursor: pointer !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 32px !important;
+    height: 32px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 50% !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+    color: rgba(255, 255, 255, 0.8) !important;
+    cursor: pointer !important;
 }
 
 .appya-vibe-settings-close:hover {
-	background: rgba(255, 255, 255, 0.18) !important;
-	color: #fff !important;
+    background: rgba(255, 255, 255, 0.18) !important;
+    color: #fff !important;
 }
 
 .appya-vibe-settings-close svg {
-	width: 14px !important;
-	height: 14px !important;
-	stroke: currentColor !important;
-	fill: none !important;
+    width: 14px !important;
+    height: 14px !important;
+    stroke: currentColor !important;
+    fill: none !important;
 }
 
 .appya-vibe-settings-toggle {
-	display: flex !important;
-	align-items: center !important;
-	gap: 12px !important;
-	padding: 20px 24px 12px !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 12px !important;
+    padding: 20px 24px 12px !important;
 }
 
 .appya-vibe-settings-toggle h3 {
-	margin: 0 auto 0 0 !important;
-	font-size: 15px !important;
-	font-weight: 700 !important;
+    margin: 0 auto 0 0 !important;
+    font-size: 15px !important;
+    font-weight: 700 !important;
 }
 
 .appya-vibe-settings-toggle .yandex-studio-reset-btn {
-	margin: 0 !important;
+    margin: 0 !important;
 }
 
-.appya-vibe-settings-dialog > .yandex-studio-eq-root {
-	margin: 0 24px 24px !important;
-	width: calc(100% - 48px) !important;
+.appya-vibe-settings-dialog>.yandex-studio-eq-root {
+    margin: 0 24px 24px !important;
+    width: calc(100% - 48px) !important;
 }
 
 .yandex-download-notice {
-	position: fixed;
-	z-index: 2147483647;
-	inset-inline-end: 24px;
-	bottom: 96px;
-	max-width: min(380px, calc(100vw - 48px));
-	padding: 12px 16px;
-	border-radius: 12px;
-	background: #212124;
-	color: #fff;
-	font: 14px/1.4 system-ui, sans-serif;
-	box-shadow: 0 4px 20px #0005;
+    position: fixed;
+    z-index: 2147483647;
+    inset-inline-end: 24px;
+    bottom: 96px;
+    max-width: min(380px, calc(100vw - 48px));
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: #212124;
+    color: #fff;
+    font: 14px/1.4 system-ui, sans-serif;
+    box-shadow: 0 4px 20px #0005;
 }
 
 /* Match the XS icons in the native Vibe control group. */
-[class*="VibePlayerBar_root__"] :is(
-	.yandex-vibe-playlist-button .yyidl-vibe-action-icon,
-	.yandex-vibe-equalizer-button .yandex-vibe-action-icon,
-	.yandex-vibe-download-button .yyidl-download-icon
-) {
-	width: var(--ym-icon-size-xs, 24px) !important;
-	height: var(--ym-icon-size-xs, 24px) !important;
+[class*="VibePlayerBar_root__"] :is(.yandex-vibe-playlist-button .yyidl-vibe-action-icon,
+    .yandex-vibe-equalizer-button .yandex-vibe-action-icon,
+    .yandex-vibe-download-button .yyidl-download-icon) {
+    width: var(--ym-icon-size-xs, 24px) !important;
+    height: var(--ym-icon-size-xs, 24px) !important;
 }

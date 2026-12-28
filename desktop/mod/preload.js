@@ -1,109 +1,109 @@
 let electron = {};
 try {
-	electron = require("electron");
-} catch (_) {}
+    electron = require("electron");
+} catch (_) { }
 const { contextBridge, ipcRenderer } = electron;
 
 const { isTrustedDesktopUrl } = require("./trusted-origin.js");
 
 function isTrustedOrigin() {
-	try {
-		return window === window.top && isTrustedDesktopUrl(window.location.href);
-	} catch {
-		return false;
-	}
+    try {
+        return window === window.top && isTrustedDesktopUrl(window.location.href);
+    } catch {
+        return false;
+    }
 }
 
 if (isTrustedOrigin()) {
-	const bridge = {
-		getAuthStatus: () => ipcRenderer.invoke("appya:auth:status"),
-		startOAuth: () => ipcRenderer.invoke("appya:auth:start"),
-		logout: () => ipcRenderer.invoke("appya:auth:logout"),
+    const bridge = {
+        getAuthStatus: () => ipcRenderer.invoke("appya:auth:status"),
+        startOAuth: () => ipcRenderer.invoke("appya:auth:start"),
+        logout: () => ipcRenderer.invoke("appya:auth:logout"),
 
-		getSettings: () => ipcRenderer.invoke("appya:settings:get"),
-		updateSettings: (partial) =>
-			ipcRenderer.invoke("appya:settings:update", partial),
+        getSettings: () => ipcRenderer.invoke("appya:settings:get"),
+        updateSettings: (partial) =>
+            ipcRenderer.invoke("appya:settings:update", partial),
 
-		getWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:screens"),
-		identifyWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:identify"),
-		onWallpaperScreensChanged: (callback) => {
-			if (typeof callback !== "function") return () => {};
-			const listener = (_event, screens) => callback(screens);
-			ipcRenderer.on("appya:wallpaper:screens-changed", listener);
-			return () => ipcRenderer.removeListener("appya:wallpaper:screens-changed", listener);
-		},
-		onWallpaperSpectrum: (callback) => {
-			if (typeof callback !== "function") return;
-			ipcRenderer.on("appya:wallpaper:spectrum", (_event, active) => callback(active));
-		},
-		sendWallpaper: (state) => ipcRenderer.send("appya:wallpaper:state", state),
-		sendTaskbar: (state) => ipcRenderer.send("appya:taskbar:state", state),
-		onTaskbarCommand: (callback) => {
-			if (typeof callback !== "function") return;
-			ipcRenderer.on("appya:taskbar:command", (_event, command) => callback(command));
-		},
-		onWallpaperError: (callback) => {
-			if (typeof callback !== "function") return;
-			ipcRenderer.on("appya:wallpaper:error", (_event, message) => callback(message));
-		},
+        getWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:screens"),
+        identifyWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:identify"),
+        onWallpaperScreensChanged: (callback) => {
+            if (typeof callback !== "function") return () => { };
+            const listener = (_event, screens) => callback(screens);
+            ipcRenderer.on("appya:wallpaper:screens-changed", listener);
+            return () => ipcRenderer.removeListener("appya:wallpaper:screens-changed", listener);
+        },
+        onWallpaperSpectrum: (callback) => {
+            if (typeof callback !== "function") return;
+            ipcRenderer.on("appya:wallpaper:spectrum", (_event, active) => callback(active));
+        },
+        sendWallpaper: (state) => ipcRenderer.send("appya:wallpaper:state", state),
+        sendTaskbar: (state) => ipcRenderer.send("appya:taskbar:state", state),
+        onTaskbarCommand: (callback) => {
+            if (typeof callback !== "function") return;
+            ipcRenderer.on("appya:taskbar:command", (_event, command) => callback(command));
+        },
+        onWallpaperError: (callback) => {
+            if (typeof callback !== "function") return;
+            ipcRenderer.on("appya:wallpaper:error", (_event, message) => callback(message));
+        },
 
-		downloadTrack: (trackId) =>
-			ipcRenderer.invoke("appya:download:track", trackId),
-		downloadCollection: (payload) =>
-			ipcRenderer.invoke("appya:download:collection", payload),
+        downloadTrack: (trackId) =>
+            ipcRenderer.invoke("appya:download:track", trackId),
+        downloadCollection: (payload) =>
+            ipcRenderer.invoke("appya:download:collection", payload),
 
-		getDownloadState: () => ipcRenderer.invoke("appya:download:state"),
-		cancelDownload: (jobId) =>
-			ipcRenderer.invoke("appya:download:cancel", jobId),
+        getDownloadState: () => ipcRenderer.invoke("appya:download:state"),
+        cancelDownload: (jobId) =>
+            ipcRenderer.invoke("appya:download:cancel", jobId),
 
-		chooseDownloadFolder: () => ipcRenderer.invoke("appya:folder:choose"),
+        chooseDownloadFolder: () => ipcRenderer.invoke("appya:folder:choose"),
 
-		onDownloadProgress: (callback) => {
-			if (typeof callback !== "function") return () => {};
-			const listener = (_event, data) => callback(data);
-			ipcRenderer.on("appya:download:progress-event", listener);
-			return () =>
-				ipcRenderer.removeListener(
-					"appya:download:progress-event",
-					listener,
-				);
-		},
+        onDownloadProgress: (callback) => {
+            if (typeof callback !== "function") return () => { };
+            const listener = (_event, data) => callback(data);
+            ipcRenderer.on("appya:download:progress-event", listener);
+            return () =>
+                ipcRenderer.removeListener(
+                    "appya:download:progress-event",
+                    listener,
+                );
+        },
 
-		onAuthChanged: (callback) => {
-			if (typeof callback !== "function") return () => {};
-			const listener = (_event, data) => callback(data);
-			ipcRenderer.on("appya:auth:changed-event", listener);
-			return () =>
-				ipcRenderer.removeListener(
-					"appya:auth:changed-event",
-					listener,
-				);
-		},
+        onAuthChanged: (callback) => {
+            if (typeof callback !== "function") return () => { };
+            const listener = (_event, data) => callback(data);
+            ipcRenderer.on("appya:auth:changed-event", listener);
+            return () =>
+                ipcRenderer.removeListener(
+                    "appya:auth:changed-event",
+                    listener,
+                );
+        },
 
-		onSettingsChanged: (callback) => {
-			if (typeof callback !== "function") return () => {};
-			const listener = (_event, data) => callback(data);
-			ipcRenderer.on("appya:settings:changed-event", listener);
-			return () =>
-				ipcRenderer.removeListener(
-					"appya:settings:changed-event",
-					listener,
-				);
-		},
-	};
+        onSettingsChanged: (callback) => {
+            if (typeof callback !== "function") return () => { };
+            const listener = (_event, data) => callback(data);
+            ipcRenderer.on("appya:settings:changed-event", listener);
+            return () =>
+                ipcRenderer.removeListener(
+                    "appya:settings:changed-event",
+                    listener,
+                );
+        },
+    };
 
-	try {
-		contextBridge.exposeInMainWorld("appYaDesktop", bridge);
-	} catch (e) {
-		window.appYaDesktop = bridge;
-	}
+    try {
+        contextBridge.exposeInMainWorld("appYaDesktop", bridge);
+    } catch (e) {
+        window.appYaDesktop = bridge;
+    }
 } else {
-	// Untrusted page (e.g. OAuth popup or external page): do not expose API!
-	console.log(
-		"[AppYa/preload] Untrusted origin, window.appYaDesktop withheld.",
-	);
+    // Untrusted page (e.g. OAuth popup or external page): do not expose API!
+    console.log(
+        "[AppYa/preload] Untrusted origin, window.appYaDesktop withheld.",
+    );
 }
 
 if (typeof module !== "undefined" && module.exports) {
-	module.exports = { isTrustedOrigin };
+    module.exports = { isTrustedOrigin };
 }

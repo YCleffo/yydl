@@ -1,194 +1,194 @@
 .yyidl-download-icon {
-	display: block;
-	width: 16px;
-	height: 16px;
-	flex: none;
-	fill: none;
-	stroke: currentColor;
-	pointer-events: none;
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    pointer-events: none;
 }
 
 .yyidl-icon-success,
 .yyidl-download-button[data-state="success"] .yyidl-download-icon {
-	color: var(--yt-spec-call-to-action, #3ea6ff) !important;
+    color: var(--yt-spec-call-to-action, #3ea6ff) !important;
 }
 
 .yyidl-icon-error,
 .yyidl-download-button[data-state="error"] .yyidl-download-icon {
-	color: var(--yt-spec-themed-blue, #f28b82) !important;
+    color: var(--yt-spec-themed-blue, #f28b82) !important;
 }
 
 @keyframes yyidlSpin {
-	to {
-		transform: rotate(360deg);
-	}
+    to {
+        transform: rotate(360deg);
+    }
 }
 
 .yyidl-download-spinner {
-	animation: yyidlSpin 0.75s linear infinite !important;
+    animation: yyidlSpin 0.75s linear infinite !important;
 }
 
 .youtube-video-button,
 .youtube-thumbnail-button {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	gap: 6px !important;
-	min-width: 40px !important;
-	min-height: 36px !important;
-	max-width: none !important;
-	flex: 0 0 auto !important;
-	box-sizing: border-box !important;
-	overflow: visible !important;
-	white-space: nowrap !important;
-	padding: 0 14px !important;
-	border: 0 !important;
-	background: var(--yt-spec-badge-chip-background,
-			rgba(255, 255, 255, 0.1)) !important;
-	color: var(--yt-spec-text-primary, #f1f1f1) !important;
-	font: inherit !important;
-	font-size: 14px !important;
-	font-weight: 500 !important;
-	cursor: pointer !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 6px !important;
+    min-width: 40px !important;
+    min-height: 36px !important;
+    max-width: none !important;
+    flex: 0 0 auto !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+    white-space: nowrap !important;
+    padding: 0 14px !important;
+    border: 0 !important;
+    background: var(--yt-spec-badge-chip-background,
+            rgba(255, 255, 255, 0.1)) !important;
+    color: var(--yt-spec-text-primary, #f1f1f1) !important;
+    font: inherit !important;
+    font-size: 14px !important;
+    font-weight: 500 !important;
+    cursor: pointer !important;
 }
 
 .youtube-video-button:hover,
 .youtube-thumbnail-button:hover {
-	background: var(--yt-spec-10-percent-layer,
-			rgba(255, 255, 255, 0.16)) !important;
+    background: var(--yt-spec-10-percent-layer,
+            rgba(255, 255, 255, 0.16)) !important;
 }
 
 .youtube-video-button .yyidl-download-icon,
 .youtube-thumbnail-button .yyidl-download-icon {
-	width: 18px;
-	height: 18px;
-	flex-shrink: 0 !important;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0 !important;
 }
 
 .youtube-video-button:disabled,
 .youtube-thumbnail-button:disabled {
-	cursor: progress !important;
-	opacity: 0.65 !important;
+    cursor: progress !important;
+    opacity: 0.65 !important;
 }
 
 .youtube-video-button {
-	min-width: 144px !important;
-	border-radius: 18px 0 0 18px !important;
-	margin-inline-start: 8px !important;
-	margin-inline-end: 0 !important;
-	border-right: 1px solid rgba(255, 255, 255, 0.15) !important;
+    min-width: 144px !important;
+    border-radius: 18px 0 0 18px !important;
+    margin-inline-start: 8px !important;
+    margin-inline-end: 0 !important;
+    border-right: 1px solid rgba(255, 255, 255, 0.15) !important;
 }
 
 .youtube-thumbnail-button {
-	border-radius: 0 18px 18px 0 !important;
-	min-width: 32px !important;
-	padding: 0 10px !important;
-	margin-inline-start: 0 !important;
+    border-radius: 0 18px 18px 0 !important;
+    min-width: 32px !important;
+    padding: 0 10px !important;
+    margin-inline-start: 0 !important;
 }
 
 .youtube-button-label {
-	display: inline-block !important;
-	white-space: nowrap !important;
-	min-width: 0 !important;
-	overflow: hidden !important;
-	text-overflow: ellipsis !important;
-	flex: 1 1 auto !important;
+    display: inline-block !important;
+    white-space: nowrap !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    flex: 1 1 auto !important;
 }
 
 .youtube-popover {
-	position: fixed;
-	z-index: 2147483647;
-	width: min(290px, calc(100vw - 24px));
-	max-height: min(440px, calc(100vh - 24px));
-	overflow-y: auto;
-	overflow-x: hidden;
-	overscroll-behavior: contain;
-	box-sizing: border-box;
-	padding: 8px;
-	border: 1px solid var(--yt-spec-10-percent-layer, #515151);
-	border-radius: 12px;
-	background: var(--yt-spec-raised-background, #282828);
-	color: var(--yt-spec-text-primary, #f1f1f1);
-	box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
-	font:
-		13px Arial,
-		sans-serif;
+    position: fixed;
+    z-index: 2147483647;
+    width: min(290px, calc(100vw - 24px));
+    max-height: min(440px, calc(100vh - 24px));
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+    padding: 8px;
+    border: 1px solid var(--yt-spec-10-percent-layer, #515151);
+    border-radius: 12px;
+    background: var(--yt-spec-raised-background, #282828);
+    color: var(--yt-spec-text-primary, #f1f1f1);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+    font:
+        13px Arial,
+        sans-serif;
 }
 
 .youtube-popover-heading {
-	padding: 7px 9px;
-	color: var(--yt-spec-text-secondary, #aaa);
-	font-size: 11px;
+    padding: 7px 9px;
+    color: var(--yt-spec-text-secondary, #aaa);
+    font-size: 11px;
 }
 
 .youtube-popover-item {
-	display: block;
-	width: 100%;
-	border: 0;
-	border-radius: 7px;
-	background: transparent;
-	color: inherit;
-	padding: 9px;
-	text-align: left;
-	font: inherit;
-	cursor: pointer;
+    display: block;
+    width: 100%;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    padding: 9px;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
 }
 
 .youtube-popover-item:hover {
-	background: var(--yt-spec-10-percent-layer, #3b3b3b);
+    background: var(--yt-spec-10-percent-layer, #3b3b3b);
 }
 
 .youtube-popover-item:disabled {
-	color: var(--yt-spec-text-secondary, #888);
-	cursor: default;
+    color: var(--yt-spec-text-secondary, #888);
+    cursor: default;
 }
 
 .youtube-popover-separator {
-	border: 0;
-	border-top: 1px solid var(--yt-spec-10-percent-layer, #515151);
-	margin: 6px 0;
+    border: 0;
+    border-top: 1px solid var(--yt-spec-10-percent-layer, #515151);
+    margin: 6px 0;
 }
 
 .youtube-toast {
-	position: fixed;
-	bottom: 24px;
-	left: 24px;
-	z-index: 2147483647;
-	max-width: 420px;
-	padding: 12px 18px;
-	border-radius: 10px;
-	background: var(--yt-spec-raised-background, #212121);
-	color: var(--yt-spec-text-primary, #f1f1f1);
-	border: 1px solid rgba(255, 255, 255, 0.15);
-	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-	font:
-		14px/1.4 Roboto,
-		Arial,
-		sans-serif;
-	pointer-events: none;
+    position: fixed;
+    bottom: 24px;
+    left: 24px;
+    z-index: 2147483647;
+    max-width: 420px;
+    padding: 12px 18px;
+    border-radius: 10px;
+    background: var(--yt-spec-raised-background, #212121);
+    color: var(--yt-spec-text-primary, #f1f1f1);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    font:
+        14px/1.4 Roboto,
+        Arial,
+        sans-serif;
+    pointer-events: none;
 }
 
 .cinematic-container {
-	display: none !important;
+    display: none !important;
 }
 
 /* The native component has no bottom padding on the desktop action rail. */
 .ytwReelActionBarViewModelHostDesktop :is(.youtube-shorts-download-host, .youtube-shorts-quality-host) {
-	padding-block-end: 0;
+    padding-block-end: 0;
 }
 
 .youtube-shorts-icon-container svg {
-	display: block;
-	pointer-events: none;
+    display: block;
+    pointer-events: none;
 }
 
 .youtube-shorts-button[aria-busy="true"] {
-	cursor: progress;
+    cursor: progress;
 }
 
 .youtube-video-button {
-	width: 144px !important;
-	flex: 0 0 144px !important;
-	justify-content: center !important;
-	overflow: hidden !important;
+    width: 144px !important;
+    flex: 0 0 144px !important;
+    justify-content: center !important;
+    overflow: hidden !important;
 }

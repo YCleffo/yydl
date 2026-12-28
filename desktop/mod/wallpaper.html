@@ -70,10 +70,23 @@
         }
 
         @keyframes drift {
-            0%, 100% { transform: translate3d(-8%, -4%, 0) scale(1.02); }
-            25% { transform: translate3d(4%, -9%, 0) scale(1.09); }
-            50% { transform: translate3d(9%, 5%, 0) scale(1.03); }
-            75% { transform: translate3d(-4%, 9%, 0) scale(1.08); }
+
+            0%,
+            100% {
+                transform: translate3d(-8%, -4%, 0) scale(1.02);
+            }
+
+            25% {
+                transform: translate3d(4%, -9%, 0) scale(1.09);
+            }
+
+            50% {
+                transform: translate3d(9%, 5%, 0) scale(1.03);
+            }
+
+            75% {
+                transform: translate3d(-4%, 9%, 0) scale(1.08);
+            }
         }
 
         #backdrop::after {
@@ -120,7 +133,8 @@
             will-change: auto;
         }
 
-        [data-animation="static"] *, .paused * {
+        [data-animation="static"] *,
+        .paused * {
             transition: none !important;
         }
 
@@ -219,11 +233,11 @@
                 height: 100%;
                 background: white;
                 clip-path: shape(from 50% 96%,
-                    curve to 0% 31% with 47% 93% / 0% 59%,
-                    curve to 50% 17% with 0% 4% / 33% -5%,
-                    curve to 100% 31% with 67% -5% / 100% 4%,
-                    curve to 50% 96% with 100% 59% / 53% 93%,
-                    close);
+                        curve to 0% 31% with 47% 93% / 0% 59%,
+                        curve to 50% 17% with 0% 4% / 33% -5%,
+                        curve to 100% 31% with 67% -5% / 100% 4%,
+                        curve to 50% 96% with 100% 59% / 53% 93%,
+                        close);
             }
         }
 
@@ -461,7 +475,7 @@
             clip-path: inset(0 -.09em);
         }
 
-        #clock .digit > span {
+        #clock .digit>span {
             display: block;
         }
 
@@ -510,7 +524,8 @@
             object-fit: cover;
         }
 
-        #queue strong, #queue span {
+        #queue strong,
+        #queue span {
             display: block;
             overflow: hidden;
             white-space: nowrap;
@@ -570,11 +585,16 @@
                 transition: none;
             }
 
-            #wave, #halo {
+            #wave,
+            #halo {
                 display: none;
             }
 
-            #lyrics p, #elapsed, #cover img, #backdrop img, main {
+            #lyrics p,
+            #elapsed,
+            #cover img,
+            #backdrop img,
+            main {
                 transition: none;
             }
         }
@@ -607,7 +627,9 @@
 </head>
 
 <body>
-    <div id="backdrop"><div id="colors"></div></div>
+    <div id="backdrop">
+        <div id="colors"></div>
+    </div>
     <aside id="clock" hidden>
         <header id="clock-heading">
             <img id="clock-artist" alt="" hidden>

@@ -1,262 +1,262 @@
 .yyidl-download-icon {
-	display: block;
-	width: 14px;
-	height: 14px;
-	flex: none;
-	fill: none;
-	stroke: currentColor;
-	pointer-events: none;
+    display: block;
+    width: 14px;
+    height: 14px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    pointer-events: none;
 }
 
 .l-footer,
 .dropdownMenu .m-highlight,
 .profileMenu__premium,
 .header .header__upsellWrapper {
-	display: none !important;
+    display: none !important;
 }
 
 @keyframes yyidlSpin {
-	to {
-		transform: rotate(360deg);
-	}
+    to {
+        transform: rotate(360deg);
+    }
 }
 
 .yyidl-download-spinner {
-	animation: yyidlSpin 0.75s linear infinite !important;
+    animation: yyidlSpin 0.75s linear infinite !important;
 }
 
 .yyidl-icon-success,
 [data-state="success"] .yyidl-download-icon {
-	color: #ff5500 !important;
+    color: #ff5500 !important;
 }
 
 .yyidl-icon-error,
 [data-state="error"] .yyidl-download-icon {
-	color: #e03a3a !important;
+    color: #e03a3a !important;
 }
 
 /* Soundcloud Player Bar Button */
 .yyidl-sc-player-button {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	width: 26px !important;
-	min-width: 26px !important;
-	max-width: 26px !important;
-	height: 26px !important;
-	min-height: 26px !important;
-	max-height: 26px !important;
-	box-sizing: border-box !important;
-	flex: 0 0 26px !important;
-	padding: 0 !important;
-	margin: 0 4px 0 0 !important;
-	cursor: pointer !important;
-	vertical-align: middle !important;
-	outline: none !important;
-	position: relative !important;
-	overflow: visible !important;
-	transition: color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 26px !important;
+    min-width: 26px !important;
+    max-width: 26px !important;
+    height: 26px !important;
+    min-height: 26px !important;
+    max-height: 26px !important;
+    box-sizing: border-box !important;
+    flex: 0 0 26px !important;
+    padding: 0 !important;
+    margin: 0 4px 0 0 !important;
+    cursor: pointer !important;
+    vertical-align: middle !important;
+    outline: none !important;
+    position: relative !important;
+    overflow: visible !important;
+    transition: color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease !important;
 }
 
 .yyidl-sc-player-button>div,
 .yyidl-sc-player-button>svg {
-	display: flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	width: 100% !important;
-	height: 100% !important;
-	margin: auto !important;
-	pointer-events: none !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: 100% !important;
+    margin: auto !important;
+    pointer-events: none !important;
 }
 
 .yyidl-sc-player-button .yyidl-download-icon,
 .yyidl-sc-player-button svg {
-	width: 15px !important;
-	height: 15px !important;
-	stroke: currentColor !important;
-	pointer-events: none !important;
+    width: 15px !important;
+    height: 15px !important;
+    stroke: currentColor !important;
+    pointer-events: none !important;
 }
 
 .yyidl-sc-player-button:hover {
-	color: #ff5500 !important;
-	border-color: #ff5500 !important;
+    color: #ff5500 !important;
+    border-color: #ff5500 !important;
 }
 
 .yyidl-sc-player-button:hover .yyidl-download-icon {
-	stroke: #ff5500 !important;
+    stroke: #ff5500 !important;
 }
 
 .yyidl-sc-player-button:disabled {
-	opacity: 0.5 !important;
-	cursor: default !important;
+    opacity: 0.5 !important;
+    cursor: default !important;
 }
 
 /* Playable Tile Download Button (Library, Discover, Charts) */
 .yyidl-sc-tile-button {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	width: 26px !important;
-	height: 26px !important;
-	padding: 0 !important;
-	margin: 0 4px 0 0 !important;
-	border: 1px solid rgba(255, 255, 255, 0.45) !important;
-	border-radius: 3px !important;
-	background-color: rgba(0, 0, 0, 0.65) !important;
-	color: #ffffff !important;
-	cursor: pointer !important;
-	vertical-align: middle !important;
-	transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
-	outline: none !important;
-	pointer-events: auto !important;
-	z-index: 10 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 26px !important;
+    height: 26px !important;
+    padding: 0 !important;
+    margin: 0 4px 0 0 !important;
+    border: 1px solid rgba(255, 255, 255, 0.45) !important;
+    border-radius: 3px !important;
+    background-color: rgba(0, 0, 0, 0.65) !important;
+    color: #ffffff !important;
+    cursor: pointer !important;
+    vertical-align: middle !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
+    outline: none !important;
+    pointer-events: auto !important;
+    z-index: 10 !important;
 }
 
 .yyidl-sc-tile-button>div {
-	display: flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	width: 100% !important;
-	height: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: 100% !important;
 }
 
 .yyidl-sc-tile-button .yyidl-download-icon {
-	width: 14px !important;
-	height: 14px !important;
-	stroke: #ffffff !important;
-	pointer-events: none !important;
+    width: 14px !important;
+    height: 14px !important;
+    stroke: #ffffff !important;
+    pointer-events: none !important;
 }
 
 .yyidl-sc-tile-button:hover {
-	background-color: rgba(0, 0, 0, 0.9) !important;
-	border-color: #ff5500 !important;
-	color: #ff5500 !important;
+    background-color: rgba(0, 0, 0, 0.9) !important;
+    border-color: #ff5500 !important;
+    color: #ff5500 !important;
 }
 
 .yyidl-sc-tile-button:hover .yyidl-download-icon {
-	stroke: #ff5500 !important;
+    stroke: #ff5500 !important;
 }
 
 .yyidl-sc-tile-button:disabled {
-	opacity: 0.5 !important;
-	cursor: default !important;
+    opacity: 0.5 !important;
+    cursor: default !important;
 }
 
 /* Sound Actions Button (Single track, cards, charts, search, profile) */
 .yyidl-sc-btn {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	gap: 5px !important;
-	height: 26px !important;
-	padding: 0 9px !important;
-	margin: 0 2px !important;
-	border: 1px solid #e5e5e5 !important;
-	border-radius: 3px !important;
-	background-color: #fff !important;
-	color: #333 !important;
-	font-family: inherit !important;
-	font-size: 11px !important;
-	font-weight: 400 !important;
-	line-height: 24px !important;
-	white-space: nowrap !important;
-	cursor: pointer !important;
-	vertical-align: middle !important;
-	box-sizing: border-box !important;
-	transition: border-color 0.15s ease, color 0.15s ease !important;
-	outline: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 5px !important;
+    height: 26px !important;
+    padding: 0 9px !important;
+    margin: 0 2px !important;
+    border: 1px solid #e5e5e5 !important;
+    border-radius: 3px !important;
+    background-color: #fff !important;
+    color: #333 !important;
+    font-family: inherit !important;
+    font-size: 11px !important;
+    font-weight: 400 !important;
+    line-height: 24px !important;
+    white-space: nowrap !important;
+    cursor: pointer !important;
+    vertical-align: middle !important;
+    box-sizing: border-box !important;
+    transition: border-color 0.15s ease, color 0.15s ease !important;
+    outline: none !important;
 }
 
 .yyidl-sc-btn:hover {
-	border-color: #ccc !important;
-	color: #111 !important;
+    border-color: #ccc !important;
+    color: #111 !important;
 }
 
 .yyidl-sc-btn:disabled {
-	opacity: 0.6 !important;
-	cursor: default !important;
+    opacity: 0.6 !important;
+    cursor: default !important;
 }
 
 /* Playlist / Album batch download button */
 .yyidl-sc-collection-button {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	gap: 5px !important;
-	height: 26px !important;
-	padding: 0 10px !important;
-	margin: 0 2px !important;
-	border: 1px solid #ff5500 !important;
-	border-radius: 3px !important;
-	background-color: #ff5500 !important;
-	color: #fff !important;
-	font-family: inherit !important;
-	font-size: 11px !important;
-	font-weight: 500 !important;
-	line-height: 24px !important;
-	white-space: nowrap !important;
-	cursor: pointer !important;
-	vertical-align: middle !important;
-	box-sizing: border-box !important;
-	transition: background-color 0.15s ease, border-color 0.15s ease !important;
-	outline: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 5px !important;
+    height: 26px !important;
+    padding: 0 10px !important;
+    margin: 0 2px !important;
+    border: 1px solid #ff5500 !important;
+    border-radius: 3px !important;
+    background-color: #ff5500 !important;
+    color: #fff !important;
+    font-family: inherit !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    line-height: 24px !important;
+    white-space: nowrap !important;
+    cursor: pointer !important;
+    vertical-align: middle !important;
+    box-sizing: border-box !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease !important;
+    outline: none !important;
 }
 
 .yyidl-sc-collection-button:hover {
-	background-color: #f34600 !important;
-	border-color: #f34600 !important;
-	color: #fff !important;
+    background-color: #f34600 !important;
+    border-color: #f34600 !important;
+    color: #fff !important;
 }
 
 .yyidl-sc-collection-button:disabled {
-	opacity: 0.6 !important;
-	cursor: default !important;
+    opacity: 0.6 !important;
+    cursor: default !important;
 }
 
 .yyidl-sc-collection-button .yyidl-download-icon {
-	stroke: #fff !important;
+    stroke: #fff !important;
 }
 
 /* Tracklist Row Action Button */
 .yyidl-sc-track-button {
-	display: inline-flex !important;
-	align-items: center !important;
-	justify-content: center !important;
-	width: 22px !important;
-	height: 22px !important;
-	padding: 0 !important;
-	margin: 0 2px !important;
-	border: 1px solid #e5e5e5 !important;
-	border-radius: 3px !important;
-	background-color: #fff !important;
-	color: #666 !important;
-	cursor: pointer !important;
-	vertical-align: middle !important;
-	box-sizing: border-box !important;
-	transition: border-color 0.15s ease, color 0.15s ease !important;
-	outline: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 22px !important;
+    height: 22px !important;
+    padding: 0 !important;
+    margin: 0 2px !important;
+    border: 1px solid #e5e5e5 !important;
+    border-radius: 3px !important;
+    background-color: #fff !important;
+    color: #666 !important;
+    cursor: pointer !important;
+    vertical-align: middle !important;
+    box-sizing: border-box !important;
+    transition: border-color 0.15s ease, color 0.15s ease !important;
+    outline: none !important;
 }
 
 .yyidl-sc-track-button:hover {
-	border-color: #ccc !important;
-	color: #ff5500 !important;
+    border-color: #ccc !important;
+    color: #ff5500 !important;
 }
 
 .yyidl-sc-track-button:disabled {
-	opacity: 0.5 !important;
-	cursor: default !important;
+    opacity: 0.5 !important;
+    cursor: default !important;
 }
 
 .yyidl-sc-track-button .yyidl-download-icon {
-	width: 12px !important;
-	height: 12px !important;
+    width: 12px !important;
+    height: 12px !important;
 }
 
 /* Dark theme support */
 @media (prefers-color-scheme: dark) {
-	.yyidl-sc-player-button {
-		color: #e5e5e5 !important;
-	}
+    .yyidl-sc-player-button {
+        color: #e5e5e5 !important;
+    }
 }
 
 html.theme-dark .yyidl-sc-player-button,
@@ -265,7 +265,7 @@ body.theme-dark .yyidl-sc-player-button,
 html[data-theme="dark"] .yyidl-sc-player-button,
 body.sc-theme-dark .yyidl-sc-player-button,
 .sc-theme-dark .yyidl-sc-player-button {
-	color: #e5e5e5 !important;
+    color: #e5e5e5 !important;
 }
 
 html.theme-dark .yyidl-sc-player-button:hover,
@@ -273,7 +273,7 @@ body.theme-dark .yyidl-sc-player-button:hover,
 .theme-dark .yyidl-sc-player-button:hover,
 body.sc-theme-dark .yyidl-sc-player-button:hover,
 .sc-theme-dark .yyidl-sc-player-button:hover {
-	color: #ff5500 !important;
+    color: #ff5500 !important;
 }
 
 html.theme-dark .yyidl-sc-btn,
@@ -281,9 +281,9 @@ body.theme-dark .yyidl-sc-btn,
 .theme-dark .yyidl-sc-btn,
 body.sc-theme-dark .yyidl-sc-btn,
 .sc-theme-dark .yyidl-sc-btn {
-	border-color: #333 !important;
-	background-color: #222 !important;
-	color: #ccc !important;
+    border-color: #333 !important;
+    background-color: #222 !important;
+    color: #ccc !important;
 }
 
 html.theme-dark .yyidl-sc-btn:hover,
@@ -291,8 +291,8 @@ body.theme-dark .yyidl-sc-btn:hover,
 .theme-dark .yyidl-sc-btn:hover,
 body.sc-theme-dark .yyidl-sc-btn:hover,
 .sc-theme-dark .yyidl-sc-btn:hover {
-	border-color: #555 !important;
-	color: #fff !important;
+    border-color: #555 !important;
+    color: #fff !important;
 }
 
 html.theme-dark .yyidl-sc-track-button,
@@ -300,9 +300,9 @@ body.theme-dark .yyidl-sc-track-button,
 .theme-dark .yyidl-sc-track-button,
 body.sc-theme-dark .yyidl-sc-track-button,
 .sc-theme-dark .yyidl-sc-track-button {
-	border-color: #333 !important;
-	background-color: #222 !important;
-	color: #aaa !important;
+    border-color: #333 !important;
+    background-color: #222 !important;
+    color: #aaa !important;
 }
 
 html.theme-dark .yyidl-sc-track-button:hover,
@@ -310,37 +310,37 @@ body.theme-dark .yyidl-sc-track-button:hover,
 .theme-dark .yyidl-sc-track-button:hover,
 body.sc-theme-dark .yyidl-sc-track-button:hover,
 .sc-theme-dark .yyidl-sc-track-button:hover {
-	border-color: #555 !important;
-	color: #ff5500 !important;
+    border-color: #555 !important;
+    color: #ff5500 !important;
 }
 
 /* Preserve the compact native player button while exposing real task progress. */
 .yyidl-sc-player-button .yyidl-sc-progress {
-	display: block !important;
-	font: 600 9px/24px system-ui, sans-serif !important;
-	font-variant-numeric: tabular-nums;
-	text-align: center !important;
-	text-indent: 0 !important;
-	white-space: nowrap !important;
-	pointer-events: none;
+    display: block !important;
+    font: 600 9px/24px system-ui, sans-serif !important;
+    font-variant-numeric: tabular-nums;
+    text-align: center !important;
+    text-indent: 0 !important;
+    white-space: nowrap !important;
+    pointer-events: none;
 }
 
 .yyidl-sc-player-button.yyidl-sc-has-progress .yyidl-download-icon {
-	display: none !important;
+    display: none !important;
 }
 
 .yyidl-sc-player-button[aria-busy="true"] {
-	opacity: 1 !important;
-	color: #ff5500 !important;
+    opacity: 1 !important;
+    color: #ff5500 !important;
 }
 
 .yyidl-sc-player-button[data-state="completed"] .yyidl-download-icon {
-	color: #26a66a !important;
-	stroke: #26a66a !important;
+    color: #26a66a !important;
+    stroke: #26a66a !important;
 }
 
 .yyidl-sc-player-button[data-state="failed"] .yyidl-download-icon,
 .yyidl-sc-player-button[data-state="interrupted"] .yyidl-download-icon {
-	color: #e03a3a !important;
-	stroke: #e03a3a !important;
+    color: #e03a3a !important;
+    stroke: #e03a3a !important;
 }

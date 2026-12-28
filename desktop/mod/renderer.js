@@ -1,307 +1,307 @@
 "use strict";
 
 (() => {
-	if (window.__APPYA_DESKTOP_INITIALIZED__) return;
-	window.__APPYA_DESKTOP_INITIALIZED__ = true;
+    if (window.__APPYA_DESKTOP_INITIALIZED__) return;
+    window.__APPYA_DESKTOP_INITIALIZED__ = true;
 
-	// The installer loads the shared page scripts before this desktop adapter.
-	let keys;
-	if (typeof module !== "undefined" && module.exports) {
-		require("../../js/core/icons.js");
-		require("../../js/core/runtime.js");
-		require("../../js/core/ui.js");
-		require("../../js/core/job-state.js");
-		globalThis.appYaYandexDownload = require("../../js/sites/yandex/download-common.js");
-		globalThis.appYaYandexDom = require("../../js/sites/yandex/player-dom.js");
-		globalThis.createYandexDownloads = require("../../js/sites/yandex/download-ui.js");
-		globalThis.createYandexPlayerUI = require("../../js/sites/yandex/player-ui.js");
-		keys = require("../../js/sites/yandex/keyboard.js");
-		keys.installSpacePlayPauseHotkey();
-	}
-	const yandexDownload = globalThis.appYaYandexDownload;
-	const icons = globalThis.appYa.icons;
-	const ICONS = {
-		gear: `<svg class="appYa-gear-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
-		music: `<svg class="appYa-toast-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
-		warning: `<svg class="appYa-toast-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
-		close: `<svg class="appYa-close-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
-	};
+    // The installer loads the shared page scripts before this desktop adapter.
+    let keys;
+    if (typeof module !== "undefined" && module.exports) {
+        require("../../js/core/icons.js");
+        require("../../js/core/runtime.js");
+        require("../../js/core/ui.js");
+        require("../../js/core/job-state.js");
+        globalThis.appYaYandexDownload = require("../../js/sites/yandex/download-common.js");
+        globalThis.appYaYandexDom = require("../../js/sites/yandex/player-dom.js");
+        globalThis.createYandexDownloads = require("../../js/sites/yandex/download-ui.js");
+        globalThis.createYandexPlayerUI = require("../../js/sites/yandex/player-ui.js");
+        keys = require("../../js/sites/yandex/keyboard.js");
+        keys.installSpacePlayPauseHotkey();
+    }
+    const yandexDownload = globalThis.appYaYandexDownload;
+    const icons = globalThis.appYa.icons;
+    const ICONS = {
+        gear: `<svg class="appYa-gear-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+        music: `<svg class="appYa-toast-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
+        warning: `<svg class="appYa-toast-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+        close: `<svg class="appYa-close-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
+    };
 
-	let currentTrackId = null;
+    let currentTrackId = null;
 
-	const showToast = (message, isError = false) => {
-		const existing = document.querySelector(".appYa-toast");
-		if (existing) existing.remove();
+    const showToast = (message, isError = false) => {
+        const existing = document.querySelector(".appYa-toast");
+        if (existing) existing.remove();
 
-		const toast = document.createElement("div");
-		toast.className = `appYa-toast ${isError ? "appYa-toast-error" : ""}`;
-		toast.innerHTML = `<span class="appYa-toast-icon">${isError ? ICONS.warning : ICONS.music}</span>`;
-		const text = document.createElement("span");
-		text.textContent = message;
-		toast.appendChild(text);
-		document.body.appendChild(toast);
-		setTimeout(() => {
-			if (toast.parentNode) toast.remove();
-		}, 3500);
-	};
+        const toast = document.createElement("div");
+        toast.className = `appYa-toast ${isError ? "appYa-toast-error" : ""}`;
+        toast.innerHTML = `<span class="appYa-toast-icon">${isError ? ICONS.warning : ICONS.music}</span>`;
+        const text = document.createElement("span");
+        text.textContent = message;
+        toast.appendChild(text);
+        document.body.appendChild(toast);
+        setTimeout(() => {
+            if (toast.parentNode) toast.remove();
+        }, 3500);
+    };
 
-	const downloads = globalThis.createYandexDownloads({
-		icons,
-		showNotice: showToast,
-		async submitTrack(trackId) {
-			if (!window.appYaDesktop) throw new Error("Связь с AppYa недоступна.");
-			const result = await window.appYaDesktop.downloadTrack(trackId);
-			if (!result?.jobId) throw new Error("Загрузка не была принята.");
-			return { ...result, taskId: result.jobId };
-		},
-		async submitCollection(info) {
-			if (!window.appYaDesktop) throw new Error("Связь с AppYa недоступна.");
-			try {
-				const result = await window.appYaDesktop.downloadCollection(info);
-				if (!result?.jobId) throw new Error("Загрузка не была принята.");
-				return result;
-			} catch (error) {
-				if (/AUTH|Authorization|SITE_LOGIN_REQUIRED/.test(error.message)) openSettingsModal();
-				throw error;
-			}
-		},
-	});
+    const downloads = globalThis.createYandexDownloads({
+        icons,
+        showNotice: showToast,
+        async submitTrack(trackId) {
+            if (!window.appYaDesktop) throw new Error("Связь с AppYa недоступна.");
+            const result = await window.appYaDesktop.downloadTrack(trackId);
+            if (!result?.jobId) throw new Error("Загрузка не была принята.");
+            return { ...result, taskId: result.jobId };
+        },
+        async submitCollection(info) {
+            if (!window.appYaDesktop) throw new Error("Связь с AppYa недоступна.");
+            try {
+                const result = await window.appYaDesktop.downloadCollection(info);
+                if (!result?.jobId) throw new Error("Загрузка не была принята.");
+                return result;
+            } catch (error) {
+                if (/AUTH|Authorization|SITE_LOGIN_REQUIRED/.test(error.message)) openSettingsModal();
+                throw error;
+            }
+        },
+    });
 
-	const setButtonState = (button, state, percent, savedFile) =>
-		downloads.setButtonState(button, state, { percent, savedFile });
-	window.appYaDesktop?.onDownloadProgress?.((job) => {
-		if (!job?.jobId) return;
-		if (job.type !== "single") {
-			downloads.acceptCollection(job.jobId, job);
-			return;
-		}
-		const phase = { preparing: "resolving", transferring: "downloading" }[job.phase] ||
-			job.phase || (job.bytesReceived > 0 ? "downloading" : "resolving");
-		let state = job.status === "active" ? phase : job.status;
-		let error = yandexDownload.errorMessages[job.errorCode];
-		const savedFile = job.status === "completed" && job.savedFile?.name && job.savedFile?.path &&
-			Number(job.savedFile.bytes) > 0 ? job.savedFile : null;
-		if (state === "completed" && !savedFile) {
-			state = "failed";
-			error = "Не удалось подтвердить запись аудиофайла.";
-		}
-		downloads.acceptTrack(job.trackId, {
-			taskId: job.jobId, generation: job.generation, revision: job.revision,
-			state, phase, bytesReceived: job.bytesReceived, percent: job.percent, error, savedFile,
-		});
-	});
+    const setButtonState = (button, state, percent, savedFile) =>
+        downloads.setButtonState(button, state, { percent, savedFile });
+    window.appYaDesktop?.onDownloadProgress?.((job) => {
+        if (!job?.jobId) return;
+        if (job.type !== "single") {
+            downloads.acceptCollection(job.jobId, job);
+            return;
+        }
+        const phase = { preparing: "resolving", transferring: "downloading" }[job.phase] ||
+            job.phase || (job.bytesReceived > 0 ? "downloading" : "resolving");
+        let state = job.status === "active" ? phase : job.status;
+        let error = yandexDownload.errorMessages[job.errorCode];
+        const savedFile = job.status === "completed" && job.savedFile?.name && job.savedFile?.path &&
+            Number(job.savedFile.bytes) > 0 ? job.savedFile : null;
+        if (state === "completed" && !savedFile) {
+            state = "failed";
+            error = "Не удалось подтвердить запись аудиофайла.";
+        }
+        downloads.acceptTrack(job.trackId, {
+            taskId: job.jobId, generation: job.generation, revision: job.revision,
+            state, phase, bytesReceived: job.bytesReceived, percent: job.percent, error, savedFile,
+        });
+    });
 
-	const getCurrentlyPlayingTrackId = () => {
-		if (
-			typeof module !== "undefined" &&
-			module.exports &&
-			module.exports.currentTrackId
-		) {
-			return module.exports.currentTrackId;
-		}
-		const id = globalThis.appYaYandexDom.playingTrackId(document);
-		if (id) currentTrackId = id;
-		return currentTrackId;
-	};
+    const getCurrentlyPlayingTrackId = () => {
+        if (
+            typeof module !== "undefined" &&
+            module.exports &&
+            module.exports.currentTrackId
+        ) {
+            return module.exports.currentTrackId;
+        }
+        const id = globalThis.appYaYandexDom.playingTrackId(document);
+        if (id) currentTrackId = id;
+        return currentTrackId;
+    };
 
-	const getCurrentCollectionInfo = () => {
-		const route = yandexDownload.collectionRoute(window.location?.pathname);
-		if (!route) return null;
-		const { type, id } = route;
-		const title = document.querySelector("h1")?.textContent?.trim() ||
-			(type === "album" ? "Album " : "Playlist ") + id;
-		if (type === "album") return { type, id, title };
-		const owner = route.owner || document.querySelector('a[href*="/users/"]')
-			?.getAttribute("href")?.match(/\/users\/([^/]+)/)?.[1];
-		return { type, id, title, owner };
-	};
+    const getCurrentCollectionInfo = () => {
+        const route = yandexDownload.collectionRoute(window.location?.pathname);
+        if (!route) return null;
+        const { type, id } = route;
+        const title = document.querySelector("h1")?.textContent?.trim() ||
+            (type === "album" ? "Album " : "Playlist ") + id;
+        if (type === "album") return { type, id, title };
+        const owner = route.owner || document.querySelector('a[href*="/users/"]')
+            ?.getAttribute("href")?.match(/\/users\/([^/]+)/)?.[1];
+        return { type, id, title, owner };
+    };
 
-	const playerUI = globalThis.createYandexPlayerUI({
-		desktop: true,
-		icons,
-		equalizer: globalThis.appYaEqualizer,
-		getCurrentlyPlayingTrackId,
-		getCurrentCollectionInfo,
-		renderTrackDownloadButton: downloads.renderTrackDownloadButton,
-		syncCollectionButton: downloads.syncCollectionButton,
-		showDownloadNotice: (message) => showToast(message, true),
-		downloadTrackById: downloads.requestTrack,
-		requestCollectionDownload: downloads.requestCollection,
-	});
-	const { createSidebarItem } = playerUI;
+    const playerUI = globalThis.createYandexPlayerUI({
+        desktop: true,
+        icons,
+        equalizer: globalThis.appYaEqualizer,
+        getCurrentlyPlayingTrackId,
+        getCurrentCollectionInfo,
+        renderTrackDownloadButton: downloads.renderTrackDownloadButton,
+        syncCollectionButton: downloads.syncCollectionButton,
+        showDownloadNotice: (message) => showToast(message, true),
+        downloadTrackById: downloads.requestTrack,
+        requestCollectionDownload: downloads.requestCollection,
+    });
+    const { createSidebarItem } = playerUI;
 
-	const isValidHeaderContainer = (el) => {
-		if (!el) return false;
-		if (
-			el.closest?.(
-				'[class*="PlayerBar"], [class*="BarBelow"], [class*="VibePlayer"], [class*="VibePlayerBar"], [class*="Footer"], [class*="Bottom"], [class*="Timeline"], [class*="Progress"]',
-			)
-		) {
-			return false;
-		}
-		if (typeof el.getBoundingClientRect === "function") {
-			const rect = el.getBoundingClientRect();
-			return (
-				rect.width > 0 &&
-				rect.height > 0 &&
-				rect.top >= 0 &&
-				rect.top < 150
-			);
-		}
-		return true;
-	};
+    const isValidHeaderContainer = (el) => {
+        if (!el) return false;
+        if (
+            el.closest?.(
+                '[class*="PlayerBar"], [class*="BarBelow"], [class*="VibePlayer"], [class*="VibePlayerBar"], [class*="Footer"], [class*="Bottom"], [class*="Timeline"], [class*="Progress"]',
+            )
+        ) {
+            return false;
+        }
+        if (typeof el.getBoundingClientRect === "function") {
+            const rect = el.getBoundingClientRect();
+            return (
+                rect.width > 0 &&
+                rect.height > 0 &&
+                rect.top >= 0 &&
+                rect.top < 150
+            );
+        }
+        return true;
+    };
 
-	// --- AppYa Settings Button & Modal ---
-	const syncSettingsButton = () => {
-		const navGroup =
-			document.querySelector(
-				'[class*="NavbarDesktop_navigationGroup__"]',
-			) ||
-			document.querySelector('aside [class*="navigationGroup"]') ||
-			document.querySelector("aside ul");
+    // --- AppYa Settings Button & Modal ---
+    const syncSettingsButton = () => {
+        const navGroup =
+            document.querySelector(
+                '[class*="NavbarDesktop_navigationGroup__"]',
+            ) ||
+            document.querySelector('aside [class*="navigationGroup"]') ||
+            document.querySelector("aside ul");
 
-		if (navGroup) {
-			const items = Array.from(navGroup.children);
-			let collNavItem =
-				items.find((li) => {
-					if (
-						li.classList.contains("yandex-nav-vibe-recs") ||
-						li.classList.contains("appYa-nav-settings")
-					)
-						return false;
-					const text = li.textContent?.trim().toLowerCase() || "";
-					const link = li.querySelector?.("a");
-					const href = (
-						link?.getAttribute?.("href") || ""
-					).toLowerCase();
-					const hasCollIcon = Boolean(
-						li.querySelector?.(
-							'use[*|href*="collection"], use[*|href*="heart"], use[*|href*="favorite"], svg[class*="collection" i], svg[class*="heart" i]',
-						),
-					);
-					return (
-						text.includes("коллекц") ||
-						text.includes("колекц") ||
-						text.includes("collection") ||
-						text.includes("моя музыка") ||
-						href.includes("/collection") ||
-						href.includes("/users/") ||
-						hasCollIcon
-					);
-				}) ||
-				items.find(
-					(li) =>
-						!li.classList.contains("yandex-nav-vibe-recs") &&
-						!li.classList.contains("appYa-nav-settings"),
-				) ||
-				null;
-			if (collNavItem?.nextElementSibling?.classList.contains("yandex-nav-vibe-recs")) {
-				collNavItem = collNavItem.nextElementSibling;
-			}
+        if (navGroup) {
+            const items = Array.from(navGroup.children);
+            let collNavItem =
+                items.find((li) => {
+                    if (
+                        li.classList.contains("yandex-nav-vibe-recs") ||
+                        li.classList.contains("appYa-nav-settings")
+                    )
+                        return false;
+                    const text = li.textContent?.trim().toLowerCase() || "";
+                    const link = li.querySelector?.("a");
+                    const href = (
+                        link?.getAttribute?.("href") || ""
+                    ).toLowerCase();
+                    const hasCollIcon = Boolean(
+                        li.querySelector?.(
+                            'use[*|href*="collection"], use[*|href*="heart"], use[*|href*="favorite"], svg[class*="collection" i], svg[class*="heart" i]',
+                        ),
+                    );
+                    return (
+                        text.includes("коллекц") ||
+                        text.includes("колекц") ||
+                        text.includes("collection") ||
+                        text.includes("моя музыка") ||
+                        href.includes("/collection") ||
+                        href.includes("/users/") ||
+                        hasCollIcon
+                    );
+                }) ||
+                items.find(
+                    (li) =>
+                        !li.classList.contains("yandex-nav-vibe-recs") &&
+                        !li.classList.contains("appYa-nav-settings"),
+                ) ||
+                null;
+            if (collNavItem?.nextElementSibling?.classList.contains("yandex-nav-vibe-recs")) {
+                collNavItem = collNavItem.nextElementSibling;
+            }
 
-			let settingsNavItem = navGroup.querySelector(".appYa-nav-settings");
-			if (!settingsNavItem) {
-				settingsNavItem = createSidebarItem(
-					"appYa-nav-settings appYa-settings-trigger", "AppYa", ICONS.gear, openSettingsModal,
-				);
-				settingsNavItem.setAttribute("data-appya-nav-settings", "true");
+            let settingsNavItem = navGroup.querySelector(".appYa-nav-settings");
+            if (!settingsNavItem) {
+                settingsNavItem = createSidebarItem(
+                    "appYa-nav-settings appYa-settings-trigger", "AppYa", ICONS.gear, openSettingsModal,
+                );
+                settingsNavItem.setAttribute("data-appya-nav-settings", "true");
 
-				if (collNavItem && collNavItem.parentNode) {
-					collNavItem.parentNode.insertBefore(
-						settingsNavItem,
-						collNavItem.nextSibling,
-					);
-				} else {
-					navGroup.appendChild(settingsNavItem);
-				}
-			} else {
-				const isDirectlyAfter =
-					(settingsNavItem.previousElementSibling &&
-						settingsNavItem.previousElementSibling ===
-							collNavItem) ||
-					(collNavItem &&
-						collNavItem.nextSibling === settingsNavItem);
-				if (!isDirectlyAfter && collNavItem && collNavItem.parentNode) {
-					collNavItem.parentNode.insertBefore(
-						settingsNavItem,
-						collNavItem.nextSibling,
-					);
-				}
-			}
+                if (collNavItem && collNavItem.parentNode) {
+                    collNavItem.parentNode.insertBefore(
+                        settingsNavItem,
+                        collNavItem.nextSibling,
+                    );
+                } else {
+                    navGroup.appendChild(settingsNavItem);
+                }
+            } else {
+                const isDirectlyAfter =
+                    (settingsNavItem.previousElementSibling &&
+                        settingsNavItem.previousElementSibling ===
+                        collNavItem) ||
+                    (collNavItem &&
+                        collNavItem.nextSibling === settingsNavItem);
+                if (!isDirectlyAfter && collNavItem && collNavItem.parentNode) {
+                    collNavItem.parentNode.insertBefore(
+                        settingsNavItem,
+                        collNavItem.nextSibling,
+                    );
+                }
+            }
 
-			const isModalOpen = Boolean(
-				document.querySelector(".appYa-modal-overlay"),
-			);
-			if (isModalOpen) {
-				settingsNavItem.classList.add("appYa-nav-settings-active");
-				settingsNavItem.setAttribute("aria-current", "page");
-			} else {
-				settingsNavItem.classList.remove("appYa-nav-settings-active");
-				settingsNavItem.setAttribute("aria-current", "false");
-			}
+            const isModalOpen = Boolean(
+                document.querySelector(".appYa-modal-overlay"),
+            );
+            if (isModalOpen) {
+                settingsNavItem.classList.add("appYa-nav-settings-active");
+                settingsNavItem.setAttribute("aria-current", "page");
+            } else {
+                settingsNavItem.classList.remove("appYa-nav-settings-active");
+                settingsNavItem.setAttribute("aria-current", "false");
+            }
 
-			document.querySelector(".appYa-settings-fallback")?.remove();
-			return;
-		}
+            document.querySelector(".appYa-settings-fallback")?.remove();
+            return;
+        }
 
-		// Without a sidebar, only attach settings to an actual page header.
-		let btn = document.querySelector(".appYa-settings-fallback");
+        // Without a sidebar, only attach settings to an actual page header.
+        let btn = document.querySelector(".appYa-settings-fallback");
 
-		// Never inject stray fixed fallback button if Vibe page / splash is active
-		if (
-			typeof document !== "undefined" &&
-			document.querySelector?.(
-				'[class*="VibePage_root"], [class*="VibePage_vibeAnimation"], [class*="VibeWidgetAnimation"]',
-			)
-		) {
-			if (btn) btn.remove();
-			return;
-		}
+        // Never inject stray fixed fallback button if Vibe page / splash is active
+        if (
+            typeof document !== "undefined" &&
+            document.querySelector?.(
+                '[class*="VibePage_root"], [class*="VibePage_vibeAnimation"], [class*="VibeWidgetAnimation"]',
+            )
+        ) {
+            if (btn) btn.remove();
+            return;
+        }
 
-		const candidates = [
-			document.querySelector('[class*="HeaderDesktop_userControls__"]'),
-			document.querySelector('[class*="HeaderDesktop_controls__"]'),
-			document.querySelector('[class*="UserNavigation_root__"]'),
-			document.querySelector('[class*="UserNavigation"]'),
-			document.querySelector('[class*="HeaderControls"]'),
-			document.querySelector('[class*="Header_controls"]'),
-			document.querySelector('[class*="TopBar_controls"]'),
-			document.querySelector('header[class*="Header"]'),
-		].filter(Boolean);
+        const candidates = [
+            document.querySelector('[class*="HeaderDesktop_userControls__"]'),
+            document.querySelector('[class*="HeaderDesktop_controls__"]'),
+            document.querySelector('[class*="UserNavigation_root__"]'),
+            document.querySelector('[class*="UserNavigation"]'),
+            document.querySelector('[class*="HeaderControls"]'),
+            document.querySelector('[class*="Header_controls"]'),
+            document.querySelector('[class*="TopBar_controls"]'),
+            document.querySelector('header[class*="Header"]'),
+        ].filter(Boolean);
 
-		const userArea = candidates.find(isValidHeaderContainer);
-		if (!userArea) {
-			btn?.remove();
-			return;
-		}
+        const userArea = candidates.find(isValidHeaderContainer);
+        if (!userArea) {
+            btn?.remove();
+            return;
+        }
 
-		if (btn) {
-			if (btn.parentElement !== userArea) {
-				userArea.appendChild(btn);
-			}
-			return;
-		}
+        if (btn) {
+            if (btn.parentElement !== userArea) {
+                userArea.appendChild(btn);
+            }
+            return;
+        }
 
-		btn = document.createElement("button");
-		btn.type = "button";
-		btn.className = "appYa-settings-trigger appYa-settings-fallback";
-		btn.innerHTML = `<span class="appYa-settings-fallback-label">AppYa</span>`;
-		btn.title = "Настройки AppYa Desktop";
-		btn.setAttribute("aria-label", "Настройки AppYa Desktop");
-		btn.addEventListener("click", () => openSettingsModal());
-		userArea.appendChild(btn);
-	};
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "appYa-settings-trigger appYa-settings-fallback";
+        btn.innerHTML = `<span class="appYa-settings-fallback-label">AppYa</span>`;
+        btn.title = "Настройки AppYa Desktop";
+        btn.setAttribute("aria-label", "Настройки AppYa Desktop");
+        btn.addEventListener("click", () => openSettingsModal());
+        userArea.appendChild(btn);
+    };
 
-	window.appYaDesktop?.onWallpaperError?.((message) => showToast(message, true));
+    window.appYaDesktop?.onWallpaperError?.((message) => showToast(message, true));
 
-	const setupWallpaperSettings = (card, initial) => {
-		const bridge = window.appYaDesktop;
-		const button = card.querySelector("#appya-wallpaper-options");
-		const enabled = card.querySelector("#appya-wallpaper-check");
-		const panel = document.createElement("div");
-		panel.className = "appYa-wallpaper-panel";
-		panel.hidden = true;
-		panel.innerHTML = `
+    const setupWallpaperSettings = (card, initial) => {
+        const bridge = window.appYaDesktop;
+        const button = card.querySelector("#appya-wallpaper-options");
+        const enabled = card.querySelector("#appya-wallpaper-check");
+        const panel = document.createElement("div");
+        panel.className = "appYa-wallpaper-panel";
+        panel.hidden = true;
+        panel.innerHTML = `
 			<div class="appYa-wallpaper-row">
 				<button type="button" class="appYa-btn" id="appya-wallpaper-back">← Назад</button>
 				<button type="button" class="appYa-btn appYa-btn-primary" id="appya-wallpaper-identify">Показать номера</button>
@@ -335,7 +335,7 @@
 			</div>
 			<div id="appya-wallpaper-clock">
 				${[["portrait", "Фото исполнителя"], ["source", "Источник над часами"], ["queue", "Очередь треков"]]
-					.map(([name, text]) => `<label class="appYa-switch-label">
+                .map(([name, text]) => `<label class="appYa-switch-label">
 						<input type="checkbox" class="appYa-checkbox" name="${name}">
 						<span class="appYa-switch-slider"></span>${text}
 					</label>`).join("")}
@@ -349,141 +349,141 @@
 				<span class="appYa-switch-slider"></span>Приостанавливать анимацию, когда экран закрыт окном
 			</label>
 		`;
-		card.appendChild(panel);
-		const find = (selector) => panel.querySelector(selector);
-		const screen = find("#appya-wallpaper-screen");
-		const pause = find("#appya-wallpaper-pause");
-		const shade = find('[name="shade"]');
-		const controls = panel.querySelectorAll("[name]");
-		let settings = initial;
-		let screens = [];
-		let selected;
-		let saving = false;
+        card.appendChild(panel);
+        const find = (selector) => panel.querySelector(selector);
+        const screen = find("#appya-wallpaper-screen");
+        const pause = find("#appya-wallpaper-pause");
+        const shade = find('[name="shade"]');
+        const controls = panel.querySelectorAll("[name]");
+        let settings = initial;
+        let screens = [];
+        let selected;
+        let saving = false;
 
-		function showScreen() {
-			selected = screens.find((item) => String(item.id) === screen.value);
-			pause.checked = settings.wallpaperAutoPause !== false;
-			enabled.checked = settings.wallpaper === true;
-			find('[name="view"]').disabled = !selected;
-			if (!selected) {
-				find("#appya-wallpaper-motion").hidden = true;
-				find("#appya-wallpaper-clock").hidden = true;
-				return;
-			}
-			const values = settings.wallpaperScreens?.find((item) => item.id === selected.id) || selected;
-			for (const control of controls) {
-				if (control.type === "checkbox") control.checked = values[control.name];
-				else control.value = values[control.name];
-			}
-			find("#appya-wallpaper-motion").hidden = values.view === "off";
-			find("#appya-wallpaper-fps").hidden = values.animation === "static";
-			find("#appya-wallpaper-clock").hidden = values.view !== "clock";
-			find("#appya-wallpaper-shade").hidden = !values.portrait;
-			find("output").textContent = shade.value + "%";
-		}
+        function showScreen() {
+            selected = screens.find((item) => String(item.id) === screen.value);
+            pause.checked = settings.wallpaperAutoPause !== false;
+            enabled.checked = settings.wallpaper === true;
+            find('[name="view"]').disabled = !selected;
+            if (!selected) {
+                find("#appya-wallpaper-motion").hidden = true;
+                find("#appya-wallpaper-clock").hidden = true;
+                return;
+            }
+            const values = settings.wallpaperScreens?.find((item) => item.id === selected.id) || selected;
+            for (const control of controls) {
+                if (control.type === "checkbox") control.checked = values[control.name];
+                else control.value = values[control.name];
+            }
+            find("#appya-wallpaper-motion").hidden = values.view === "off";
+            find("#appya-wallpaper-fps").hidden = values.animation === "static";
+            find("#appya-wallpaper-clock").hidden = values.view !== "clock";
+            find("#appya-wallpaper-shade").hidden = !values.portrait;
+            find("output").textContent = shade.value + "%";
+        }
 
-		function showScreens(items) {
-			const previous = screen.value;
-			screens = items;
-			screen.replaceChildren();
-			for (const item of items) {
-				const option = document.createElement("option");
-				option.value = String(item.id);
-				option.textContent = `Экран ${item.number}${item.number === 1 ? " · Основной" : ""} · ${item.width} × ${item.height}`;
-				if (item.label) option.textContent += " · " + item.label;
-				screen.appendChild(option);
-			}
-			if (items.some((item) => String(item.id) === previous)) screen.value = previous;
-			showScreen();
-		}
+        function showScreens(items) {
+            const previous = screen.value;
+            screens = items;
+            screen.replaceChildren();
+            for (const item of items) {
+                const option = document.createElement("option");
+                option.value = String(item.id);
+                option.textContent = `Экран ${item.number}${item.number === 1 ? " · Основной" : ""} · ${item.width} × ${item.height}`;
+                if (item.label) option.textContent += " · " + item.label;
+                screen.appendChild(option);
+            }
+            if (items.some((item) => String(item.id) === previous)) screen.value = previous;
+            showScreen();
+        }
 
-		async function save(partial) {
-			if (saving) return;
-			saving = true;
-			for (const control of [enabled, pause, ...controls]) control.disabled = true;
-			try {
-				settings = await bridge.updateSettings(partial);
-			} catch {
-				showToast("Не удалось сохранить настройку обоев", true);
-			}
-			for (const control of [enabled, pause, ...controls]) control.disabled = false;
-			saving = false;
-			showScreen();
-		}
+        async function save(partial) {
+            if (saving) return;
+            saving = true;
+            for (const control of [enabled, pause, ...controls]) control.disabled = true;
+            try {
+                settings = await bridge.updateSettings(partial);
+            } catch {
+                showToast("Не удалось сохранить настройку обоев", true);
+            }
+            for (const control of [enabled, pause, ...controls]) control.disabled = false;
+            saving = false;
+            showScreen();
+        }
 
-		function togglePanel(open) {
-			panel.hidden = !open;
-			for (const section of card.querySelectorAll(".appYa-modal-section")) section.hidden = open;
-			card.scrollTop = 0;
-			(open ? screen : button).focus();
-		}
-		button.addEventListener("click", async () => {
-			try {
-				settings = await bridge.getSettings();
-				showScreens(await bridge.getWallpaperScreens());
-				togglePanel(true);
-			} catch {
-				showToast("Не удалось получить список экранов", true);
-			}
-		});
-		find("#appya-wallpaper-back").addEventListener("click", () => togglePanel(false));
-		find("#appya-wallpaper-identify").addEventListener("click", async () => {
-			try {
-				await bridge.identifyWallpaperScreens();
-			} catch {
-				showToast("Не удалось показать номера экранов", true);
-			}
-		});
-		screen.addEventListener("change", showScreen);
-		shade.addEventListener("input", () => { find("output").textContent = shade.value + "%"; });
-		enabled.addEventListener("change", () => save({ wallpaper: enabled.checked }));
-		pause.addEventListener("change", () => save({ wallpaperAutoPause: pause.checked }));
-		for (const control of controls) {
-			control.addEventListener("change", () => {
-				const config = { id: selected.id };
-				for (const input of controls) {
-					config[input.name] = input.type === "checkbox" ? input.checked :
-						input.type === "range" || input.name === "fps" ? Number(input.value) : input.value;
-				}
-				const others = (settings.wallpaperScreens || []).filter((item) => item.id !== selected.id);
-				save({ wallpaperScreens: [...others, config] });
-			});
-		}
-		const unsubscribe = bridge.onWallpaperScreensChanged?.(showScreens);
-		const unsubscribeSettings = bridge.onSettingsChanged?.((updated) => {
-			settings = updated;
-			if (!saving) showScreen();
-		});
-		return () => {
-			unsubscribe?.();
-			unsubscribeSettings?.();
-		};
-	};
+        function togglePanel(open) {
+            panel.hidden = !open;
+            for (const section of card.querySelectorAll(".appYa-modal-section")) section.hidden = open;
+            card.scrollTop = 0;
+            (open ? screen : button).focus();
+        }
+        button.addEventListener("click", async () => {
+            try {
+                settings = await bridge.getSettings();
+                showScreens(await bridge.getWallpaperScreens());
+                togglePanel(true);
+            } catch {
+                showToast("Не удалось получить список экранов", true);
+            }
+        });
+        find("#appya-wallpaper-back").addEventListener("click", () => togglePanel(false));
+        find("#appya-wallpaper-identify").addEventListener("click", async () => {
+            try {
+                await bridge.identifyWallpaperScreens();
+            } catch {
+                showToast("Не удалось показать номера экранов", true);
+            }
+        });
+        screen.addEventListener("change", showScreen);
+        shade.addEventListener("input", () => { find("output").textContent = shade.value + "%"; });
+        enabled.addEventListener("change", () => save({ wallpaper: enabled.checked }));
+        pause.addEventListener("change", () => save({ wallpaperAutoPause: pause.checked }));
+        for (const control of controls) {
+            control.addEventListener("change", () => {
+                const config = { id: selected.id };
+                for (const input of controls) {
+                    config[input.name] = input.type === "checkbox" ? input.checked :
+                        input.type === "range" || input.name === "fps" ? Number(input.value) : input.value;
+                }
+                const others = (settings.wallpaperScreens || []).filter((item) => item.id !== selected.id);
+                save({ wallpaperScreens: [...others, config] });
+            });
+        }
+        const unsubscribe = bridge.onWallpaperScreensChanged?.(showScreens);
+        const unsubscribeSettings = bridge.onSettingsChanged?.((updated) => {
+            settings = updated;
+            if (!saving) showScreen();
+        });
+        return () => {
+            unsubscribe?.();
+            unsubscribeSettings?.();
+        };
+    };
 
-	const openSettingsModal = async () => {
-		if (!window.appYaDesktop) return;
+    const openSettingsModal = async () => {
+        if (!window.appYaDesktop) return;
 
-		const existing = document.querySelector(".appYa-modal-overlay");
-		if (existing) existing.querySelector(".appYa-modal-close")?.click();
+        const existing = document.querySelector(".appYa-modal-overlay");
+        if (existing) existing.querySelector(".appYa-modal-close")?.click();
 
-		const settingsNavItem = document.querySelector(".appYa-nav-settings");
-		if (settingsNavItem) {
-			settingsNavItem.classList.add("appYa-nav-settings-active");
-			settingsNavItem.setAttribute("aria-current", "page");
-		}
+        const settingsNavItem = document.querySelector(".appYa-nav-settings");
+        if (settingsNavItem) {
+            settingsNavItem.classList.add("appYa-nav-settings-active");
+            settingsNavItem.setAttribute("aria-current", "page");
+        }
 
-		const [authStatus, settings] = await Promise.all([
-			window.appYaDesktop.getAuthStatus(),
-			window.appYaDesktop.getSettings(),
-		]);
+        const [authStatus, settings] = await Promise.all([
+            window.appYaDesktop.getAuthStatus(),
+            window.appYaDesktop.getSettings(),
+        ]);
 
-		const overlay = document.createElement("div");
-		overlay.className = "appYa-modal-overlay";
+        const overlay = document.createElement("div");
+        overlay.className = "appYa-modal-overlay";
 
-		const card = document.createElement("div");
-		card.className = "appYa-modal-card";
+        const card = document.createElement("div");
+        card.className = "appYa-modal-card";
 
-		card.innerHTML = `
+        card.innerHTML = `
 			<div class="appYa-modal-header">
 				<div class="appYa-modal-title">
 					AppYa Desktop Mod
@@ -498,11 +498,10 @@
 						<span class="appYa-status-text ${authStatus.authorized ? "authorized" : "unauthorized"}">${authStatus.authorized ? "Авторизован" : "Не авторизован"}</span>
 					</div>
 					<div>
-						${
-							authStatus.authorized
-								? `<button class="appYa-btn appYa-btn-danger" id="appya-logout-btn">Выйти</button>`
-								: `<button class="appYa-btn appYa-btn-primary" id="appya-login-btn">Авторизовать</button>`
-						}
+						${authStatus.authorized
+                ? `<button class="appYa-btn appYa-btn-danger" id="appya-logout-btn">Выйти</button>`
+                : `<button class="appYa-btn appYa-btn-primary" id="appya-login-btn">Авторизовать</button>`
+            }
 					</div>
 				</div>
 			</div>
@@ -552,156 +551,156 @@
 			</div>
 		`;
 
-		card.querySelector("#appya-folder-display").textContent =
-			settings.downloadFolder || "Папка «Музыка» (по умолчанию)";
-		overlay.appendChild(card);
-		document.body.appendChild(overlay);
-		syncSettingsButton();
+        card.querySelector("#appya-folder-display").textContent =
+            settings.downloadFolder || "Папка «Музыка» (по умолчанию)";
+        overlay.appendChild(card);
+        document.body.appendChild(overlay);
+        syncSettingsButton();
 
-		// Event handlers
-		const cleanupWallpaper = setupWallpaperSettings(card, settings);
-		let onKeyDown = null;
-		const closeModal = () => {
-			cleanupWallpaper();
-			overlay.remove();
-			if (
-				onKeyDown &&
-				typeof window !== "undefined" &&
-				typeof window.removeEventListener === "function"
-			) {
-				window.removeEventListener("keydown", onKeyDown);
-			}
-			syncSettingsButton();
-		};
+        // Event handlers
+        const cleanupWallpaper = setupWallpaperSettings(card, settings);
+        let onKeyDown = null;
+        const closeModal = () => {
+            cleanupWallpaper();
+            overlay.remove();
+            if (
+                onKeyDown &&
+                typeof window !== "undefined" &&
+                typeof window.removeEventListener === "function"
+            ) {
+                window.removeEventListener("keydown", onKeyDown);
+            }
+            syncSettingsButton();
+        };
 
-		onKeyDown = (e) => {
-			if (e.key === "Escape") {
-				closeModal();
-			}
-		};
-		if (
-			typeof window !== "undefined" &&
-			typeof window.addEventListener === "function"
-		) {
-			window.addEventListener("keydown", onKeyDown);
-		}
+        onKeyDown = (e) => {
+            if (e.key === "Escape") {
+                closeModal();
+            }
+        };
+        if (
+            typeof window !== "undefined" &&
+            typeof window.addEventListener === "function"
+        ) {
+            window.addEventListener("keydown", onKeyDown);
+        }
 
-		overlay
-			.querySelector(".appYa-modal-close")
-			.addEventListener("click", () => closeModal());
-		overlay.addEventListener("click", (e) => {
-			if (e.target === overlay) closeModal();
-		});
+        overlay
+            .querySelector(".appYa-modal-close")
+            .addEventListener("click", () => closeModal());
+        overlay.addEventListener("click", (e) => {
+            if (e.target === overlay) closeModal();
+        });
 
-		const loginBtn = overlay.querySelector("#appya-login-btn");
-		overlay
-			.querySelector("#appya-equalizer-btn")
-			?.addEventListener("click", () => {
-				if (window.appYaEqualizer?.toggleDesktopModal) {
-					closeModal();
-					window.appYaEqualizer.toggleDesktopModal();
-				} else {
-					showToast("Эквалайзер пока не загрузился", true);
-				}
-			});
-		if (loginBtn) {
-			loginBtn.addEventListener("click", async () => {
-				loginBtn.disabled = true;
-				loginBtn.textContent = "Авторизация...";
-				const res = await window.appYaDesktop.startOAuth();
-				if (res.success) {
-					closeModal();
-					openSettingsModal();
-					showToast("Авторизация успешно завершена!");
-				} else {
-					loginBtn.disabled = false;
-					loginBtn.textContent = "Авторизовать";
-					showToast(
-						`Ошибка авторизации: ${res.error || "Отменено"}`,
-						true,
-					);
-				}
-			});
-		}
+        const loginBtn = overlay.querySelector("#appya-login-btn");
+        overlay
+            .querySelector("#appya-equalizer-btn")
+            ?.addEventListener("click", () => {
+                if (window.appYaEqualizer?.toggleDesktopModal) {
+                    closeModal();
+                    window.appYaEqualizer.toggleDesktopModal();
+                } else {
+                    showToast("Эквалайзер пока не загрузился", true);
+                }
+            });
+        if (loginBtn) {
+            loginBtn.addEventListener("click", async () => {
+                loginBtn.disabled = true;
+                loginBtn.textContent = "Авторизация...";
+                const res = await window.appYaDesktop.startOAuth();
+                if (res.success) {
+                    closeModal();
+                    openSettingsModal();
+                    showToast("Авторизация успешно завершена!");
+                } else {
+                    loginBtn.disabled = false;
+                    loginBtn.textContent = "Авторизовать";
+                    showToast(
+                        `Ошибка авторизации: ${res.error || "Отменено"}`,
+                        true,
+                    );
+                }
+            });
+        }
 
-		const logoutBtn = overlay.querySelector("#appya-logout-btn");
-		if (logoutBtn) {
-			logoutBtn.addEventListener("click", async () => {
-				await window.appYaDesktop.logout();
-				closeModal();
-				openSettingsModal();
-				showToast("Сессия AppYa завершена");
-			});
-		}
+        const logoutBtn = overlay.querySelector("#appya-logout-btn");
+        if (logoutBtn) {
+            logoutBtn.addEventListener("click", async () => {
+                await window.appYaDesktop.logout();
+                closeModal();
+                openSettingsModal();
+                showToast("Сессия AppYa завершена");
+            });
+        }
 
-		const qualitySelect = overlay.querySelector("#appya-quality-select");
-		qualitySelect.addEventListener("change", async (e) => {
-			await window.appYaDesktop.updateSettings({
-				audioQuality: e.target.value,
-			});
-		});
+        const qualitySelect = overlay.querySelector("#appya-quality-select");
+        qualitySelect.addEventListener("change", async (e) => {
+            await window.appYaDesktop.updateSettings({
+                audioQuality: e.target.value,
+            });
+        });
 
 
-		const numberingCheck = overlay.querySelector("#appya-numbering-check");
-		numberingCheck.addEventListener("change", async (e) => {
-			await window.appYaDesktop.updateSettings({
-				numberingTracks: e.target.checked,
-			});
-		});
+        const numberingCheck = overlay.querySelector("#appya-numbering-check");
+        numberingCheck.addEventListener("change", async (e) => {
+            await window.appYaDesktop.updateSettings({
+                numberingTracks: e.target.checked,
+            });
+        });
 
-		const concurrencyInput = overlay.querySelector(
-			"#appya-concurrency-input",
-		);
-		concurrencyInput.addEventListener("change", async (e) => {
-			const val = parseInt(e.target.value, 10);
-			if (!isNaN(val) && val >= 1 && val <= 16) {
-				await window.appYaDesktop.updateSettings({
-					downloadCount: val,
-				});
-			}
-		});
+        const concurrencyInput = overlay.querySelector(
+            "#appya-concurrency-input",
+        );
+        concurrencyInput.addEventListener("change", async (e) => {
+            const val = parseInt(e.target.value, 10);
+            if (!isNaN(val) && val >= 1 && val <= 16) {
+                await window.appYaDesktop.updateSettings({
+                    downloadCount: val,
+                });
+            }
+        });
 
-		const chooseFolderBtn = overlay.querySelector(
-			"#appya-choose-folder-btn",
-		);
-		chooseFolderBtn.addEventListener("click", async () => {
-			const res = await window.appYaDesktop.chooseDownloadFolder();
-			if (res.success && res.folder) {
-				overlay.querySelector("#appya-folder-display").textContent =
-					res.folder;
-			}
-		});
-	};
+        const chooseFolderBtn = overlay.querySelector(
+            "#appya-choose-folder-btn",
+        );
+        chooseFolderBtn.addEventListener("click", async () => {
+            const res = await window.appYaDesktop.chooseDownloadFolder();
+            if (res.success && res.folder) {
+                overlay.querySelector("#appya-folder-display").textContent =
+                    res.folder;
+            }
+        });
+    };
 
-	const syncDownloadControls = () => {
-		playerUI.syncPlayerUI();
-		document.querySelectorAll("[data-appya-download]").forEach(downloads.renderTrackDownloadButton);
-		syncSettingsButton();
-	};
+    const syncDownloadControls = () => {
+        playerUI.syncPlayerUI();
+        document.querySelectorAll("[data-appya-download]").forEach(downloads.renderTrackDownloadButton);
+        syncSettingsButton();
+    };
 
-	const runtime = globalThis.appYaCore.startSiteRuntime({
-		root: document.body || document.documentElement,
-		adapter: { syncUi: syncDownloadControls },
-	});
-	const scheduleUiSync = runtime?.schedule || syncDownloadControls;
+    const runtime = globalThis.appYaCore.startSiteRuntime({
+        root: document.body || document.documentElement,
+        adapter: { syncUi: syncDownloadControls },
+    });
+    const scheduleUiSync = runtime?.schedule || syncDownloadControls;
 
-	playerUI.observePlayback((id) => {
-		currentTrackId = id;
-		scheduleUiSync();
-	});
-	syncDownloadControls();
-	console.log("[AppYa/renderer] AppYa Desktop UI initialized successfully.");
+    playerUI.observePlayback((id) => {
+        currentTrackId = id;
+        scheduleUiSync();
+    });
+    syncDownloadControls();
+    console.log("[AppYa/renderer] AppYa Desktop UI initialized successfully.");
 
-	if (typeof module !== "undefined" && module.exports) {
-		module.exports = {
-			...playerUI,
-			...keys,
-			ICONS,
-			getCurrentCollectionInfo,
-			syncSettingsButton,
-			syncDownloadControls,
-			setButtonState,
-			showToast,
-		};
-	}
+    if (typeof module !== "undefined" && module.exports) {
+        module.exports = {
+            ...playerUI,
+            ...keys,
+            ICONS,
+            getCurrentCollectionInfo,
+            syncSettingsButton,
+            syncDownloadControls,
+            setButtonState,
+            showToast,
+        };
+    }
 })();
