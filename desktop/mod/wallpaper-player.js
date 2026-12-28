@@ -1,6 +1,8 @@
 "use strict";
 
 (() => {
+    const dom = typeof module !== "undefined" && module.exports
+        ? require("../../js/sites/yandex/player-dom.js") : globalThis.appYaYandexDom;
     // The player and the full-screen lyrics view share this MobX model.
     function modelFromNode(node, player) {
         const key = Object.keys(node || {}).find((name) => name.startsWith("__reactFiber$"));
@@ -21,9 +23,7 @@
     }
 
     function findPlayerModel(doc, player = {}) {
-        const bar = doc.querySelector(
-            '[class*="PlayerBarDesktop"], [class*="VibePlayerBar"], [class*="FullscreenPlayer"], section[aria-label="Плеер"]',
-        );
+        const bar = doc.querySelector(dom.playerSelector);
         const model = modelFromNode(bar, player);
         if (model) return model;
         for (const node of doc.querySelectorAll("body > div, main")) {
@@ -235,6 +235,8 @@
             reactive = active;
             if (!reactive) spectrum(null);
         });
+        let demand = {};
+        let resumePending = false;
         const player = {};
         let timer;
         let current;
@@ -255,28 +257,33 @@
                         missingTrack = true;
                         return;
                     }
-                    if (current) bridge.sendWallpaper(null);
+                    if (current || resumePending) bridge.sendWallpaper(null);
+                    resumePending = false;
                     current = previous = null;
                     return;
                 }
-                missingTrack = false;
+                missingTrack = resumePending = false;
+                const state = dom.playback(doc).update(track.id, track.position, !track.playing);
+                track.id = state.id || track.id;
+                track.position = state.position;
+                track.playing = !state.paused;
                 if (current?.id !== track.id || current?.artistId !== track.artistId) {
                     if (current && !player.state) findPlayerModel(doc, player);
                     current = { id: track.id, artistId: track.artistId, requested: {} };
                     const request = current;
-                    if (track.artistId && root) {
+                    if (demand.artist && track.artistId && root) {
                         getArtist(root, track.artistId).then((info) => {
                             if (request === current) current.info = info;
                         }).catch(() => { });
                     }
                 }
-                if (!current.lyrics) current.lyrics = getLyrics(root, current.requested);
+                if (demand.lyrics && !current.lyrics) current.lyrics = getLyrics(root, current.requested);
                 const { artist, lastMonthListeners } = current.info || {};
                 track.photo = artist?.cover?.uri || artist?.coverUri || track.photo;
                 track.cutout ||= artist?.cutoutCover?.uri || "";
                 track.listeners = lastMonthListeners;
-                const queue = readQueue(player.state?.queueState, track.id, root?.library);
-                const queueKey = JSON.stringify(queue);
+                const queue = demand.queue ? readQueue(player.state?.queueState, track.id, root?.library) : undefined;
+                const queueKey = queue && JSON.stringify(queue);
                 const changed = !previous || previous.id !== track.id ||
                     previous.title !== track.title || previous.artist !== track.artist ||
                     previous.source !== track.source || previous.liked !== track.liked ||
@@ -298,21 +305,50 @@
             }
         }
 
-        function setEnabled(settings) {
-            if (settings.wallpaper === true && !timer) {
+        let enabled = false;
+        let version = 0;
+        function applyScreens(screens) {
+            const active = enabled ? screens.filter(s => !s.paused && (s.view === "player" || s.view === "clock")) : [];
+            if (!active.length) {
+                if (timer) {
+                    clearInterval(timer);
+                    spectrum(null);
+                    resumePending = Boolean(current);
+                    timer = previous = current = audio = null;
+                    missingTrack = false;
+                    player.root = player.state = null;
+                    doc.removeEventListener("play", onPlay, true);
+                }
+                return;
+            }
+            const next = {
+                queue: active.some(s => s.view === "clock" && s.queue !== false),
+                lyrics: active.some(s => s.view === "player" && s.lyrics !== false),
+                artist: active.some(s => s.view === "player" || s.portrait !== false),
+            };
+            if (timer && Object.keys(next).every(key => next[key] === demand[key])) return;
+            demand = next;
+            previous = current = null;
+            if (!timer) {
                 doc.addEventListener("play", onPlay, true);
                 audio = doc.querySelector("audio") || doc.querySelector("video");
-                update();
                 timer = setInterval(update, 250);
-            } else if (settings.wallpaper !== true && timer) {
-                clearInterval(timer);
-                spectrum(null);
-                timer = previous = current = audio = null;
-                reactive = true;
-                missingTrack = false;
-                player.root = player.state = null;
-                doc.removeEventListener("play", onPlay, true);
             }
+            update();
+        }
+        bridge.onWallpaperScreensChanged?.((screens) => {
+            version++;
+            applyScreens(screens);
+        });
+        function setEnabled(settings) {
+            const request = ++version;
+            enabled = settings.wallpaper === true;
+            if (!enabled) return applyScreens([]);
+            const fallback = settings.wallpaperScreens?.length ? settings.wallpaperScreens : [{ view: "player" }, { view: "clock" }];
+            if (!bridge.getWallpaperScreens) return applyScreens(fallback);
+            bridge.getWallpaperScreens().catch(() => fallback).then((screens) => {
+                if (version === request) applyScreens(screens);
+            });
         }
         let receivedSettings = false;
         bridge.onSettingsChanged((settings) => {

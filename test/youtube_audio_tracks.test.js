@@ -94,3 +94,17 @@ test("An unavailable native selection never downloads an English dub in its plac
 	assert.equal(result.code, "AUDIO_TRACK_UNAVAILABLE");
 	assert.equal(plan(result.entity), null);
 });
+
+test("profile pairs wait for the requested language and stop at the first playable pair", async () => {
+	const { youtube, data, english, russian } = setup();
+	const video = data.streamingData.adaptiveFormats.at(-1);
+	for (const language of ["en-US.10", "ru.4", "es-US.10"]) {
+		const seen = [];
+		const result = await youtube.resolveProfiles([0,1,2,3,4], async index => {
+			seen.push(index);
+			return { streamingData: { adaptiveFormats: [[video], [english], [russian], []][index] } };
+		}, { requestedAudioTrack: language });
+		assert.deepEqual(seen, language === "en-US.10" ? [0,1] : [0,1,2,3]);
+		assert.equal(youtube.hasUsableMedia([], result.adaptive, language), language !== "es-US.10");
+	}
+});

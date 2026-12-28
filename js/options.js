@@ -48,7 +48,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 	const data = await chrome.storage.local.get("app_setting");
 	if (data.app_setting) {
 		folderInput.value = data.app_setting.downloadFolder || "music/";
-		coverSelect.value = data.app_setting.coverQuality || 600;
+		coverSelect.value = data.app_setting.coverQuality || 400;
 		audioSelect.value = globalThis.appYaYandexDownload.audioQuality(data.app_setting.audioQuality);
 		const count = String(globalThis.appYaCore.readDownloadCount(data.app_setting));
 		if (!Array.from(downloadCount.options).some((option) => option.value === count))
@@ -105,8 +105,8 @@ document.addEventListener("DOMContentLoaded", async function () {
 
 		const settings_submit = {
 			downloadFolder: folderInput.value || "music/",
-			coverQuality: parseInt(coverSelect.value || "600"),
-			audioQuality: audioSelect.value || "nq",
+			coverQuality: parseInt(coverSelect.value || "400"),
+			audioQuality: audioSelect.value || "lossless",
 			downloadCount: Number(downloadCount.value || 4),
 			numberingTracks: numberingCheckbox.checked,
 			// Добавляем значение чекбокса ИИ в объект настроек

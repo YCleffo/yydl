@@ -40,16 +40,6 @@
 
 	const cancelled = () =>
 		Object.assign(new Error("Download cancelled"), { name: "AbortError" });
-	function detectAudioContainer(buffer) {
-		const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 4));
-		if (bytes.length >= 4 && bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43)
-			return "flac";
-		if (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
-			return "mp3";
-		if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 && (bytes[1] & 0x06) === 0x02)
-			return "mp3";
-		return null;
-	}
 	async function waitForConnection(onStatus, signal, trustOfflineStatus = true) {
 		if (signal?.aborted) throw cancelled();
 		if (!trustOfflineStatus) return false;
@@ -697,50 +687,35 @@
 					sendProgress(data);
 				};
 
-				const fetchVideo = () => fetchBinaryWithProgress(job.url, {
+				const fetchStream = (url, phase, expectedLength, rangeChunkBytes) =>
+					fetchBinaryWithProgress(url, {
 						...(job.fallbackUrl ? { maxRetries: 1, idleTimeoutMs: 15000, ignoreOfflineStatus: true } : {}),
-						expectedLength: videoTotal,
-						credentials: fetchCredentials,
-						referrer: fetchReferrer,
-						signal,
-						rangeConcurrency: 1,
+						expectedLength, rangeChunkBytes, credentials: fetchCredentials,
+						referrer: fetchReferrer, signal, rangeConcurrency: 1,
 						requireContentRange: Boolean(job.requiresMerge),
-						onDiagnostic: diagnostic,
-						onStatus: updateNetworkPhase,
+						onDiagnostic: diagnostic, onStatus: updateNetworkPhase,
 						onProgress: (loaded, total, _complete, attempt) => {
 							progressAttempt = Math.max(progressAttempt, attempt || 0);
-							videoLoaded = loaded;
-							if (total > 0) videoTotal = total;
-							reportCombinedProgress("video");
-						},
-					});
-				const fetchAudio = () => fetchBinaryWithProgress(job.audioUrl, {
-						rangeChunkBytes: core.sources?.get?.(job.source)?.mergeAudioRangeChunkBytes,
-						...(job.fallbackUrl ? { maxRetries: 1, idleTimeoutMs: 15000, ignoreOfflineStatus: true } : {}),
-						expectedLength: audioTotal,
-						credentials: fetchCredentials,
-						referrer: fetchReferrer,
-						signal,
-						rangeConcurrency: 1,
-						requireContentRange: Boolean(job.requiresMerge),
-						onDiagnostic: diagnostic,
-						onStatus: updateNetworkPhase,
-						onProgress: (loaded, total, _complete, attempt) => {
-							progressAttempt = Math.max(progressAttempt, attempt || 0);
-							audioLoaded = loaded;
-							if (total > 0) audioTotal = total;
-							reportCombinedProgress("audio");
+							if (phase === "video") {
+								videoLoaded = loaded;
+								if (total > 0) videoTotal = total;
+							} else {
+								audioLoaded = loaded;
+								if (total > 0) audioTotal = total;
+							}
+							reportCombinedProgress(phase);
 						},
 					});
 				// Avoid overlapping requests while resuming two media streams.
-				const vBuf = await fetchVideo();
+				const vBuf = await fetchStream(job.url, "video", videoTotal);
 				if (videoTotal > 0 && vBuf.byteLength !== videoTotal)
 					throw new Error("Incomplete video track");
 				diagnostic("video_complete", { received: vBuf.byteLength, expected: videoTotal });
 				reportCombinedProgress("audio");
 				activeMediaStream = "audio";
 				activeMediaFormat = job.audioFormatId || "unknown";
-				const aBuf = await fetchAudio();
+				const aBuf = await fetchStream(job.audioUrl, "audio", audioTotal,
+					core.sources?.get?.(job.source)?.mergeAudioRangeChunkBytes);
 				if (audioTotal > 0 && aBuf.byteLength !== audioTotal)
 					throw new Error("Incomplete audio track");
 				diagnostic("audio_complete", { received: aBuf.byteLength, expected: audioTotal });
@@ -869,18 +844,7 @@
 					onJobUpdate?.(currentJob);
 					sendProgress({ task: job, state: "processing", phase: "tagging", percent: null });
 				}
-				const actualContainer = detectAudioContainer(videoBytes);
-				if (!actualContainer) {
-					const prefix = new Uint8Array(videoBytes, 0, Math.min(videoBytes.byteLength, 32));
-					const first = prefix.find((byte) => byte !== 0x20 && byte !== 0x0a && byte !== 0x0d && byte !== 0x09);
-					if (first === 0x3c || first === 0x7b || first === 0x5b)
-						throw Object.assign(new Error("Site returned a document instead of audio"), {
-							code: "MEDIA_RESPONSE_NOT_AUDIO",
-						});
-					throw Object.assign(new Error("Audio format is not MP3 or FLAC"), {
-						code: "AUDIO_FORMAT_UNSUPPORTED",
-					});
-				}
+				const actualContainer = core.detectAudioContainer(videoBytes);
 				if (actualContainer !== job.container) {
 					outputTask = {
 						...job,

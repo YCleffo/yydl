@@ -3,7 +3,7 @@
 
 	let isObserverInitialized = false;
 	let syncRafId = null;
-	let currentTrackId = null;
+	const playback = globalThis.appYaYandexDom.playback(globalThis.document || globalThis);
 	let currentAudioStreamUrl = null;
 	let playerInfoRequest = null;
 	let playerInfoAt = -Infinity;
@@ -135,10 +135,7 @@
 
 
 	function getCurrentlyPlayingTrackId() {
-		if (typeof document === "undefined") return currentTrackId;
-		const id = globalThis.appYaYandexDom.playingTrackId(document);
-		if (id) currentTrackId = id;
-		return currentTrackId;
+		return playback.read().id;
 	}
 
 	function syncCurrentPlayerTrack() {
@@ -167,7 +164,15 @@
 			.catch(() => {});
 	}
 
+	function skipAiEnabled() {
+		try { return localStorage.getItem("aYa_setting_aiSuspicion") === "true"; }
+		catch { return false; }
+	}
 	function applyLegacyAiSkip(trackId, trackData) {
+		if (!skipAiEnabled()) {
+			legacySkipTrackId = null;
+			return;
+		}
 		if (legacySkipTrackId !== trackId || getCurrentlyPlayingTrackId() !== trackId ||
 			yandexDownload.trackId(trackData?.trackinfo?.id) !== trackId) return;
 		legacySkipTrackId = null;
@@ -175,21 +180,21 @@
 		if (!Array.isArray(credits) || !credits.some((item) =>
 			item?.title === "Использование ИИ" ||
 			String(item?.value || "").toLowerCase().includes("использование ии"))) return;
-		const target = document.querySelector('[aria-label="Не нравится"]:not([aria-pressed="true"])') ||
-			document.querySelector('[aria-label="Следующая песня"]');
-		target?.click();
+		const dom = globalThis.appYaYandexDom;
+		const buttons = dom.findControls(document);
+		const target = dom.enabled(buttons?.dislike) ? buttons.dislike : buttons?.next;
+		if (dom.enabled(target) && skipAiEnabled() && getCurrentlyPlayingTrackId() === trackId) target.click();
 	}
 
 	function monitorAudioConstructor() {
-		let skipAi = false;
-		try { skipAi = localStorage.getItem("aYa_setting_aiSuspicion") === "true"; } catch {}
-		playerUI.observePlayback((id, source) => {
-			currentTrackId = id;
+		window.addEventListener?.("appYa:ai-setting", () => {
+			if (!skipAiEnabled()) legacySkipTrackId = null;
+		});
+		playerUI.observePlayback((id, source, media) => {
+			playback.update(id, media?.currentTime, media?.paused);
 			currentAudioStreamUrl = source;
-			if (skipAi) {
-				legacySkipTrackId = id;
-				applyLegacyAiSkip(id, currentTrackInfo);
-			}
+			legacySkipTrackId = skipAiEnabled() ? id : null;
+			if (legacySkipTrackId) applyLegacyAiSkip(id, currentTrackInfo);
 			scheduleUiSync();
 		});
 	}
@@ -287,12 +292,7 @@
 			});
 
 			// Keep only media fields. Page patches can contain the signed-in profile.
-			const ids = (items) =>
-				Array.isArray(items)
-					? items
-							.map((item) => String(item?.id || item || ""))
-							.filter((id) => /^\d+$/.test(id))
-					: [];
+			const ids = items => yandexDownload.collectionTrackIds(items, { deduplicate: false });
 			const projectCollection = (value) =>
 				value
 					? {
@@ -450,9 +450,9 @@
 
 	// Expose public API on appYa for tests and external scripts
 	Object.defineProperty(appYa, "currentTrackId", {
-		get: () => currentTrackId,
+		get: () => playback.current.id,
 		set: (v) => {
-			currentTrackId = v;
+			playback.update(v);
 		},
 		configurable: true,
 		enumerable: true,

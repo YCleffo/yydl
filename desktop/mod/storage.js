@@ -17,8 +17,6 @@ const DEFAULT_SETTINGS = Object.freeze({
     downloadFolder: "",
     downloadCount: 4,
     numberingTracks: true,
-    savehistory: 1,
-    aiSuspicion: false,
     wallpaper: false,
     wallpaperAutoPause: true,
     wallpaperScreens: Object.freeze([]),
@@ -36,6 +34,7 @@ function screenOptions(item) {
         view,
         animation: ["wave", "pulse", "drift", "static"].includes(item.animation)
             ? item.animation : clock ? "drift" : "wave",
+        background: ["liquid", "aurora", "prism", "bokeh", "classic"].includes(item.background) ? item.background : "liquid",
         fps: [15, 30, 60].includes(item.fps) ? item.fps : clock ? 30 : 60,
         portrait: item.portrait !== false,
         source: item.source !== false,
@@ -92,6 +91,8 @@ class StorageManager {
                         }
                     }
                     sanitized.downloadCount = readDownloadCount(parsed, 16);
+                    sanitized.coverQuality = VALID_COVERS.has(String(sanitized.coverQuality))
+                        ? String(sanitized.coverQuality) : DEFAULT_SETTINGS.coverQuality;
                     if (!VALID_QUALITIES.has(sanitized.audioQuality)) sanitized.audioQuality = DEFAULT_SETTINGS.audioQuality;
                     if (typeof sanitized.numberingTracks !== "boolean") sanitized.numberingTracks = DEFAULT_SETTINGS.numberingTracks;
                     sanitized.wallpaper = sanitized.wallpaper === true;
@@ -127,7 +128,7 @@ class StorageManager {
                 current[key] = readWallpaperScreens(val);
             } else if (key === "wallpaper" || key === "wallpaperAutoPause") {
                 current[key] = val === true;
-            } else if (key === "numberingTracks" || key === "aiSuspicion") {
+            } else if (key === "numberingTracks") {
                 current[key] = Boolean(val);
             } else if (key === "audioQuality") {
                 if (VALID_QUALITIES.has(String(val))) {
@@ -150,8 +151,6 @@ class StorageManager {
                         }
                     }
                 }
-            } else if (key === "savehistory") {
-                current[key] = Number(val) === 0 ? 0 : 1;
             }
         }
 

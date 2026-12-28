@@ -21,6 +21,33 @@
 		throw new Error("SoundCloud source definition not loaded");
 	}
 
+	const batches = new Map();
+	function updateBatch(batch) {
+		const entry = batches.get(batch?.batchId);
+		if (!entry) return;
+		const { button, skipped } = entry;
+		const done = batch.completed + batch.failed + batch.cancelled;
+		if (done < entry.done) return;
+		entry.done = done;
+		if (batch.pending > 0) {
+			if (button) core.setDownloadButtonState(button, "loading", {
+				progress: Math.floor(done * 100 / batch.accepted),
+				title: `Обработано треков: ${done} из ${batch.accepted}`,
+			});
+			return;
+		}
+		batches.delete(batch.batchId);
+		const title = core.jobState.describeBatchResult(batch) + (skipped ? `, пропущено: ${skipped}` : "");
+		core.showToast?.(title);
+		if (button) {
+			const state = batch.cancelled ? "cancelled" : batch.failed || skipped ? "error" : "success";
+			core.setDownloadButtonState(button, state, { title });
+			setTimeout(() => {
+				if (button.dataset?.state === state) core.setDownloadButtonState(button, "idle");
+			}, 2500);
+		}
+	}
+
 	const adapter = {
 		id: "soundcloud",
 		label: "SoundCloud",
@@ -70,8 +97,7 @@
 			const job = this.pendingTracks.get(key) || this.jobsByTrack.get(String(id));
 			const playerBtn = document.querySelector(".yyidl-sc-player-button");
 			if (!playerBtn) return;
-			const phase = core.jobState.isTerminal(job) ? job.state : job?.phase || job?.state || "idle";
-			const percent = Number.isFinite(job?.percent) ? Math.min(99, Math.max(0, Math.floor(job.percent))) : null;
+			const { phase, percent } = core.jobState.presentation(job);
 			const titles = {
 				idle: "Скачать текущий трек (AppYa)", queued: "Трек в очереди",
 				resolving: "Получаем ссылку на трек…", downloading: "Скачивание трека",
@@ -280,43 +306,34 @@
 					);
 				}
 
-				const total = playlist.tracks.length;
-				const albumTitle = playlist.title || (playlist.is_album || playlist.set_type === "album" ? "Album" : "Playlist");
-				const outputFolder = `${playlist.user?.username || "SoundCloud Artist"} - ${albumTitle}`;
+				const collection = main.buildPlaylistMediaEntity(playlist, { pageUrl: globalThis.location?.href });
 				const plans = [];
-				const errors = [];
-				for (const [index, track] of playlist.tracks.entries()) {
-					const entity = track?.id && main.buildTrackMediaEntity(track, null, {
-						albumTitle,
-						trackNumber: index + 1,
-						trackTotal: total,
-						index,
-						pageUrl: playlist.permalink_url || globalThis.location?.href,
-					});
-					const item = entity?.items[0];
-					const task = item && core.downloadPlanner.defer({
-						source: this.id, entityId: entity.id, pageUrl: entity.pageUrl,
+				const errors = playlist.tracks.filter(track => !track?.id).map(() => ({ error: "Трек недоступен" }));
+				for (const item of collection.items) {
+					const { title, artist: author } = item.metadata;
+					const task = core.downloadPlanner.defer({
+						source: this.id, entityId: item.id, pageUrl: item.resolverData.url,
 						resolverData: item.resolverData, formatId: "mp3", container: "mp3", mime: "audio/mpeg",
-						title: entity.title, author: entity.author,
+						title, author,
 						filename: core.buildMediaPath({
-							source: this.id, title: entity.title, author: entity.author, kind: "audio",
-							ext: "mp3", outputFolder, index, numberingTracks: true,
+							source: this.id, title, author, kind: "audio", ext: "mp3",
+							outputFolder: collection.outputFolder, index: item.index, numberingTracks: true,
 						}),
 						metadata: item.metadata, coverUrl: item.coverUrl, requireCover: item.requireCover,
 						processors: [{ type: "audio-tag" }],
 					});
 					if (task) plans.push(task);
-					else errors.push({ itemId: track?.id, error: "Трек недоступен" });
+					else errors.push({ itemId: item.id, error: "Трек недоступен" });
 				}
-				const result = await this.getSession().enqueuePlans(plans, { errors });
+				const session = this.getSession();
+				const result = await session.enqueuePlans(plans, { errors });
 				core.showToast?.(core.jobState.describeBatch(result));
-
-				if (button) {
-					core.setDownloadButtonState(button, "success");
-					setTimeout(() => {
-						core.setDownloadButtonState(button, "idle");
-					}, 2500);
-				}
+				if (result.batchId) {
+					const batchId = result.batchId;
+					batches.set(batchId, { button, skipped: result.failed, done: 0 });
+					const snapshot = await session.request("appya.media.batch.get", { batchId }).catch(() => null);
+					if (snapshot?.batch) updateBatch(snapshot.batch);
+				} else if (button) core.setDownloadButtonState(button, "idle");
 				return result;
 			} catch (err) {
 				if (button) {
@@ -632,6 +649,7 @@
 
 	core.registerContentAdapter({
 		id: adapter.id,
+		onBatchUpdate: updateBatch,
 		onJobUpdate(job) {
 			if (adapter.session?.getJob()?.taskId === job.taskId) adapter.session.setJob(job);
 			else if (adapter.rememberJob(job)) adapter.updateButtons();

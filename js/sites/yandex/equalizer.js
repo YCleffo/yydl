@@ -16,9 +16,7 @@
 				})[char],
 		);
 	function findNativeSoundSettingsButton() {
-		return document.querySelector(
-			'button[class*="PlayerBarDesktopWithBackgroundProgressBar_settingsButton"], button[aria-label="Настройки звука"]',
-		);
+		return globalThis.appYaYandexDom?.findNativeSoundSettingsButton() || null;
 	}
 	// --- Equalizer Studio & DSP ---
 

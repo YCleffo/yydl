@@ -184,7 +184,8 @@ function getDisplays(screen, settings) {
 }
 
 function needsSpectrum(options) {
-    return options.animation === "wave" || options.animation === "pulse" ||
+    return (options.background === "liquid" && options.animation !== "static") ||
+        options.animation === "wave" || options.animation === "pulse" ||
         (options.animation === "drift" && options.view === "clock" && options.queue);
 }
 
@@ -243,7 +244,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
 
     function getScreens() {
         return getDisplays(screen, settings).map(({ display, options, number }) => ({
-            ...options, number, label: display.label || "",
+            ...options, paused: views.get(display.id)?.paused === true, number, label: display.label || "",
             width: Math.round(display.bounds.width * (display.scaleFactor || 1)),
             height: Math.round(display.bounds.height * (display.scaleFactor || 1)),
         }));
@@ -312,6 +313,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
         view.paused = paused;
         configure(view);
         updateSpectrum();
+        broadcast("appya:wallpaper:screens-changed", getScreens());
     }
 
     function updateVisibility() {

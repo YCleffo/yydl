@@ -20,9 +20,9 @@ chrome.runtime.sendMessage(
 
 const yandexRules = globalThis.appYaYandexDownload;
 const applySettings = (settings) => {
-	if (!settings) return;
 	try {
-		localStorage.setItem("aYa_setting_aiSuspicion", settings.aiSuspicion === true);
+		localStorage.setItem("aYa_setting_aiSuspicion", settings?.aiSuspicion === true);
+		window.dispatchEvent(new CustomEvent("appYa:ai-setting"));
 	} catch (_) {}
 };
 
@@ -30,7 +30,7 @@ chrome.storage.local.get("app_setting", (res) =>
 	applySettings(res.app_setting),
 );
 chrome.storage.onChanged.addListener((changes, area) => {
-	if (area === "local" && changes.app_setting?.newValue)
+	if (area === "local" && changes.app_setting)
 		applySettings(changes.app_setting.newValue);
 });
 
@@ -77,11 +77,8 @@ function getYandexPageContext() {
 					'[class*="PlayerBarDesktop"], [class*="VibePlayerBar"], [class*="FullscreenPlayer"]',
 				);
 	const playerLink = player?.querySelector?.('a[href*="/track/"]');
-	const playerId =
-		String(
-			playerLink?.href || playerLink?.getAttribute?.("href") || "",
-		).match(/\/track\/(\d+)/)?.[1] || null;
-	const id = playerId || (player && current?.id ? String(current.id) : null);
+	const dom = globalThis.appYaYandexDom;
+	const id = player ? dom.playback(document).read(dom.trackLinkId(playerLink) || current?.id || null).id : null;
 	const track = id && String(current?.id) === id ? current : null;
 	let entity = null;
 	let collection = null;
@@ -241,6 +238,7 @@ async function queueYandexDownload(data) {
 		requestId: data.requestId,
 		accepted: response.success === true,
 		...(Number.isSafeInteger(response.accepted) && { count: response.accepted, failed: response.failed }),
+		...(response.duplicates && { duplicates: response.duplicates }),
 		...(batchId && { observeBatch: true }),
 		...(Number.isSafeInteger(response.generation) && { generation: response.generation }),
 		...(typeof response.taskId === "string" && { taskId: response.taskId }),

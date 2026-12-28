@@ -5,7 +5,7 @@ function formatTime(seconds) {
     return Math.floor(value / 60) + ":" + String(value % 60).padStart(2, "0");
 }
 
-function createGpuWave(canvas) {
+function createProgram(canvas, fragment) {
     const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false });
     if (!gl) return null;
     const program = gl.createProgram();
@@ -22,7 +22,18 @@ function createGpuWave(canvas) {
 			point = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0;
 			gl_Position = vec4(point, 0.0, 1.0);
 		}`);
-    shader(gl.FRAGMENT_SHADER, `#version 300 es
+    shader(gl.FRAGMENT_SHADER, fragment);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        console.warn("[AppYa/wallpaper]", gl.getProgramInfoLog(program));
+        return null;
+    }
+    gl.useProgram(program);
+    return { gl, program };
+}
+
+function createGpuWave(canvas) {
+    const gpu = createProgram(canvas, `#version 300 es
 		precision highp float;
 		in vec2 point;
 		uniform vec4 motion;
@@ -44,12 +55,8 @@ function createGpuWave(canvas) {
 			}
 			color = vec4(vec3(light), light);
 		}`);
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        console.warn("[AppYa/wallpaper]", gl.getProgramInfoLog(program));
-        return null;
-    }
-    gl.useProgram(program);
+    if (!gpu) return null;
+    const { gl, program } = gpu;
     const motion = gl.getUniformLocation(program, "motion");
     const pulse = gl.getUniformLocation(program, "beat");
     return (phase, levels, beat) => {
@@ -59,24 +66,129 @@ function createGpuWave(canvas) {
     };
 }
 
+// Render a low resolution colour field independently of the portrait, wave and cover.
+function createLiquid(canvas, motion) {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const source = `#version 300 es
+        precision highp float;
+        in vec2 point;
+        uniform vec4 flow;
+        uniform vec3 bands;
+        out vec4 color;
+        vec3 pigment(float h) {
+            vec3 c = .5 + .5 * cos(h + vec3(0., 4.18879, 2.0944));
+            return .012 + .988 * c * c * c;
+        }
+        void main() {
+            float t = flow.x;
+            vec2 p = point * vec2(flow.y, 1.);
+            p *= 1.0 - .055 * bands.x;
+            vec2 q = p;
+            for (int i = 0; i < 4; ++i) {
+                float f = float(i) + 1.;
+                q += .38 / f * sin(q.yx * (1.1 + f) + vec2(t, -t) / f + 1.7 * f);
+                q = mat2(.86, .51, -.51, .86) * q;
+            }
+            float a = q.y + .28 * sin(q.x * 2. - t * .6);
+            float b = q.x - .38 * cos(q.y * 1.9 + t * .5);
+            float hue = flow.z + 2.65 + .42 * t + 1.05 * a - .95 * b;
+            float width = .041 + flow.w * .12;
+            float ridge = abs(a + .28 + .16 * sin(t));
+            float glow = exp(-ridge * (3.4 - bands.x)) + .43 * exp(-ridge / width);
+            float thread = .5 + .5 * sin(38. * a + 3. * b - 2. * t);
+            vec3 light = pigment(hue) * (.11 + glow * (1.1 + .38 * bands.x));
+            light += pigment(hue + 1.65) * (.06 + 1.06 * exp(-abs(b - .46) * 3.6));
+            light += pigment(hue - 1.1) * .88 * exp(-abs(a - .82) * 4.);
+            light += (.09 + .14 * bands.z) * thread * glow * (1. - flow.w);
+            light += vec3(.32, .35, .4) * exp(-ridge / (width * .3));
+            color = vec4(1. - exp(-light * 1.3), 1.);
+        }`;
+    let gpu, frame, last, next = 0, time = 0, playing = false, id, hue, desiredHue = 0;
+    const bands = [0, 0, 0];
+    let target = [0, 0, 0];
+    function paint(now) {
+        const dt = last == null || motion.matches ? 0 : Math.min(.1, (now - last) / 1000);
+        last = now;
+        for (let i = 0; i < 3; i++) {
+            bands[i] += (target[i] - bands[i]) * (1 - Math.exp(-dt * 9));
+            target[i] *= Math.exp(-dt * 2);
+        }
+        time += dt * (.42 + .46 * bands[0] + .24 * bands[1]);
+        hue += (desiredHue - hue) * (1 - Math.exp(-dt * .85));
+        const { gl, flow, levels } = gpu;
+        gl.uniform4f(flow, time, innerWidth / innerHeight, hue, (motion.blur ?? 7) / 15);
+        gl.uniform3fv(levels, bands);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    function animate(now) {
+        frame = requestAnimationFrame(animate);
+        if (now + .1 < next) return;
+        next = (next && now - next < 1000 / motion.fps ? next : now) + 1000 / motion.fps;
+        paint(now);
+    }
+    function sync() {
+        const visible = motion.background === "liquid";
+        if (visible && gpu === undefined) {
+            gpu = createProgram(canvas, source);
+            if (gpu) {
+                gpu.flow = gpu.gl.getUniformLocation(gpu.program, "flow");
+                gpu.levels = gpu.gl.getUniformLocation(gpu.program, "bands");
+            }
+        }
+        canvas.hidden = !visible || !gpu;
+        if (!canvas.hidden && playing && !motion.matches) {
+            if (!frame) frame = requestAnimationFrame(animate);
+            return;
+        }
+        cancelAnimationFrame(frame);
+        frame = last = null;
+        next = 0;
+        if (!canvas.hidden && !motion.paused) paint(performance.now());
+    }
+    reduced.addEventListener("change", sync);
+    canvas.addEventListener("webglcontextlost", event => {
+        event.preventDefault();
+        gpu = null;
+        sync();
+    });
+    canvas.addEventListener("webglcontextrestored", () => { gpu = undefined; sync(); });
+    return data => {
+        if (data.levels) {
+            if (playing && data.id === id) target = data.levels.slice();
+            return;
+        }
+        if (data.title && id !== data.id) {
+            id = data.id;
+            let seed = 0;
+            for (const char of id) seed = (seed * 31 + char.charCodeAt(0)) % 360;
+            desiredHue = seed * Math.PI / 180;
+            if (hue == null || motion.matches) hue = desiredHue;
+        }
+        if (data.playing !== undefined) playing = data.playing;
+        if (id && (data.title || data.playing !== undefined || !data.id)) sync();
+    };
+}
+
 function createMotion(doc) {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     return {
-        animation: "wave", fps: 60, paused: false, portrait: true, source: true, queue: true, shade: 69,
+        animation: "wave", background: "liquid", fps: 60, paused: false, portrait: true, source: true, queue: true, shade: 69,
         get matches() { return reduced.matches || this.paused || this.animation === "static"; },
         get reactive() { return this.animation === "wave" || this.animation === "pulse"; },
         set(options) {
             Object.assign(this, options);
+            doc.body.dataset.background = this.background || "liquid";
             doc.body.dataset.animation = this.animation;
             doc.body.classList.toggle("hide-likes", this.likes === false);
             doc.body.classList.toggle("show-seconds", this.seconds === true);
             doc.body.style.setProperty("--background-blur", (this.blur ?? 7) + "vmin");
             doc.body.classList.toggle("paused", this.paused);
             doc.body.style.setProperty("--drift-steps", this.fps * 30);
+            doc.body.style.setProperty("--light-steps", this.fps * 12);
             doc.body.style.setProperty("--portrait-opacity", (100 - this.shade) / 100);
             if (this.matches) {
                 for (const animation of doc.getAnimations()) {
-                    if (animation.animationName !== "drift") animation.finish();
+                    if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
                 }
             }
         },
@@ -184,7 +296,7 @@ function swipe(old, next, direction, axis, distance) {
     next.animate([{ transform: move(1), opacity: 0 }, { transform: "none", opacity: 1 }], options);
 }
 
-function createCover(doc, motion, onClear) {
+function createCover(doc, motion, onClear, onLayout) {
     const front = doc.getElementById("cover");
     const back = doc.getElementById("colors");
     let cover;
@@ -195,6 +307,7 @@ function createCover(doc, motion, onClear) {
             onClear?.();
             front.replaceChildren();
             back.replaceChildren();
+            onLayout?.();
             return;
         }
         const image = doc.createElement("img");
@@ -218,6 +331,7 @@ function createCover(doc, motion, onClear) {
                 const next = image.cloneNode();
                 const old = front.lastElementChild;
                 front.replaceChildren(next);
+                if (!old) onLayout?.();
                 next.classList.add("visible");
                 if (old && !motion.matches) {
                     front.prepend(old);
@@ -453,12 +567,32 @@ function createView(doc, motion = createMotion(doc)) {
     const lyrics = byId("lyrics");
     const showPhoto = createArtistPhoto(byId("photo"));
     const titleLike = byId("title-like");
+    const title = doc.querySelector("h1");
+    const heading = byId("heading");
+    // Reserve roughly three full-size lines, letting long names wrap at a smaller size.
+    function fitTitle() {
+        const height = parseFloat(getComputedStyle(heading).lineHeight) * 3 + 1;
+        title.style.fontSize = "";
+        if (heading.offsetHeight <= height) return;
+        let low = .24, high = 1;
+        for (let i = 0; i < 6; i++) {
+            const size = (low + high) / 2;
+            title.style.fontSize = size + "em";
+            if (heading.offsetHeight > height) high = size;
+            else low = size;
+        }
+        title.style.fontSize = low + "em";
+    }
+    window.addEventListener("resize", fitTitle);
+    main.addEventListener("transitionend", event => {
+        if (event.target === main && event.propertyName === "width") fitTitle();
+    });
     const elapsed = byId("elapsed");
     const wave = createWave(byId("wave"), motion);
     const setCover = createCover(doc, motion, () => {
         cover = "";
         wave(false);
-    });
+    }, fitTitle);
     const numberFormat = new Intl.NumberFormat("ru-RU");
     const plural = new Intl.PluralRules("ru-RU");
     const listeners = { one: "слушатель", few: "слушателя", many: "слушателей" };
@@ -557,7 +691,6 @@ function createView(doc, motion = createMotion(doc)) {
             const direction = trackDirection(track, data);
             cover = data.cover;
             setCover(data.cover, direction);
-            const title = doc.querySelector("h1");
             const artist = byId("artist");
             title.textContent = data.title;
             titleLike.hidden = !data.liked;
@@ -585,6 +718,7 @@ function createView(doc, motion = createMotion(doc)) {
                 lyrics.classList.toggle("plain", !lines.length);
                 main.classList.toggle("simple", !lines.length && !lyrics.textContent);
             }
+            fitTitle();
         }
         track = data.title ? data : { ...track, ...data };
         wave(track.playing && Boolean(cover));
@@ -612,13 +746,16 @@ if (typeof document !== "undefined") {
             return;
         }
         const motion = createMotion(document);
+        const light = createLiquid(document.getElementById("liquid"), motion);
         const draw = query.get("view") === "clock" ? createClock(document, motion) : createView(document, motion);
         ipcRenderer.on("appya:wallpaper:options", (_event, options) => {
             motion.set(options);
+            light({});
             if (motion.paused) draw({});
         });
         ipcRenderer.on("appya:wallpaper:draw", (_event, data) => {
             if (data.playing !== undefined) document.body.classList.toggle("playing", data.playing);
+            light(data);
             draw(data);
         });
     }, { once: true });

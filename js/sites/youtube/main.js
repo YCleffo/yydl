@@ -276,32 +276,9 @@
 				if (timer) clearTimeout(timer);
 			}
 		};
-		let profileFormats = [];
-		let profileAdaptive = [];
-		const hasUsableMedia = () => {
-			const preferred = preferredAudioTrack();
-			const matchesAudio = (rep) => !preferred || rep.audioTrackId === preferred;
-			const direct = profileFormats.some((format) => {
-				const rep = ytMedia.describeFormat(format, "single");
-				return rep?.url && rep.hasVideo && rep.hasAudio && matchesAudio(rep);
-			});
-			const adaptive = profileAdaptive.map((format) =>
-				ytMedia.describeFormat(format, "adaptive"));
-			return direct || (adaptive.some((rep) => rep?.url && rep.kind === "video" && rep.container === "mp4") &&
-				adaptive.some((rep) => rep?.url && rep.kind === "audio" && rep.container === "m4a" && matchesAudio(rep)));
-		};
-		for (let start = 0; start < Math.min(4, profiles.length); start += 2) {
-			const responses = await Promise.all(
-				profiles.slice(start, start + 2).map(fetchProfile),
-			);
-			for (const data of responses) {
-				if (!data) continue;
-				profileFormats = ytMedia.mergeRawFormats(
-					profileFormats, data.streamingData?.formats || [],
-				);
-				profileAdaptive = ytMedia.mergeRawFormats(
-					profileAdaptive, data.streamingData?.adaptiveFormats || [],
-				);
+		await ytMedia.resolveProfiles(profiles, fetchProfile, {
+			preferred: preferredAudioTrack,
+			consume(data) {
 				rawFormats = ytMedia.mergeRawFormats(
 					data.streamingData?.formats || [], rawFormats,
 				);
@@ -320,9 +297,8 @@
 						"",
 				).match(/^\d{4}-\d{2}-\d{2}/)?.[0];
 				if (nextDate) publishDate = nextDate;
-			}
-			if (hasUsableMedia()) break;
-		}
+			},
+		});
 		const result = makeResult();
 		result.resolverMeta.profileResults = profileResults;
 		return result;

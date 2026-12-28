@@ -18,7 +18,7 @@
 				const id = source.match(/\.(\d+)\/(?:aac|mp3|mp4|flac|m4a)\b/)?.[1];
 				if (!id) return;
 				lastSource = source;
-				onTrackChange(id, source);
+				onTrackChange(id, source, media);
 			};
 			proto.originalPlay = proto.play;
 			proto.play = function (...args) {
@@ -971,54 +971,7 @@
 			return btn;
 		}
 
-		function isNativeSoundSettingsButton(btn) {
-			if (!btn || (btn.nodeType !== undefined && btn.nodeType !== 1))
-				return false;
-			if (
-				btn.dataset?.appyaVibeAction === "equalizer" ||
-				btn.classList?.contains?.("yandex-vibe-equalizer-button") ||
-				btn.getAttribute?.("data-appya-vibe-action") === "equalizer" ||
-				btn.dataset?.appyaDownload
-			)
-				return false;
-			const cls = String(btn.className || "");
-			if (
-				cls.includes(
-					"PlayerBarDesktopWithBackgroundProgressBar_settingsButton",
-				)
-			)
-				return true;
-			const label = String(btn.getAttribute?.("aria-label") || "");
-			if (label === "Настройки звука") return true;
-			const parent = btn.closest?.('[class*="PlayerBarDesktop"]');
-			if (
-				parent &&
-				(label === "Настройки" ||
-					cls.includes("settingsButton") ||
-					cls.includes("SettingsButton"))
-			)
-				return true;
-			return false;
-		}
-
-		function findNativeSoundSettingsButton() {
-			if (typeof document === "undefined") return null;
-			const candidates = [
-				document.querySelector(
-					'button[class*="PlayerBarDesktopWithBackgroundProgressBar_settingsButton"]',
-				),
-				...Array.from(
-					document.querySelectorAll?.(
-						'[class*="PlayerBarDesktop"] button',
-					) || [],
-				),
-				document.querySelector('button[aria-label="Настройки звука"]'),
-			];
-			for (const btn of candidates) {
-				if (btn && isNativeSoundSettingsButton(btn)) return btn;
-			}
-			return null;
-		}
+		const { findNativeSoundSettingsButton } = playerDom;
 
 		function toggleVibeSoundSettings(trigger) {
 			const equalizer = window.appYaEqualizer || appYa.equalizer;

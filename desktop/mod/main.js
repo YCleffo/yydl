@@ -2,7 +2,6 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const crypto = require("node:crypto");
 let electron;
 try {
     electron = require("electron");
@@ -42,6 +41,62 @@ function collectionRequest(payload) {
     };
 }
 
+async function authStatus(storage, sessionCookies) {
+    const status = storage.getAuthStatus();
+    if (status.authorized) return { ...status, source: "oauth" };
+    const cookies = await sessionCookies();
+    if (cookies.has("Session_id") || cookies.has("sessionid2"))
+        return { authorized: true, source: "session", expiresAt: 0 };
+    return status;
+}
+
+// Reuse successful steps when Chromium signals completion twice. A new document
+// owns a fresh set, even if an old insertion is still in flight.
+function attachDocument(contents, files) {
+    let document = {};
+    contents.on("did-start-navigation", (_event, details, inPlace, mainFrame) => {
+        if ((details?.isMainFrame ?? mainFrame) && !(details?.isSameDocument ?? inPlace)) document = {};
+    });
+    contents.on("dom-ready", inject);
+    contents.on("did-finish-load", inject);
+    function inject() {
+        const state = document;
+        const valid = () => document === state && !contents.isDestroyed?.() && isTrustedDesktopUrl(contents.getURL());
+        if (!valid()) return;
+        if (state.pending) {
+            state.retry = true;
+            return state.pending;
+        }
+        async function apply(name, run) {
+            if (state[name] || !valid()) return;
+            try {
+                await run(fs.readFileSync(files[name], "utf8"));
+                state[name] = true;
+            } catch (error) {
+                console.warn("[AppYa/main]", name, error.message);
+            }
+        }
+        const script = source => contents.executeJavaScript(source);
+        const css = apply("styles", async source => {
+            try { await contents.insertCSS(source); }
+            catch (error) {
+                if (!valid()) throw error;
+                await contents.insertCSS(source, { cssOrigin: "user" });
+            }
+        });
+        const scripts = apply("equalizer", script).then(() => apply("renderer", script));
+        state.pending = Promise.all([css, scripts]).finally(() => {
+            state.pending = null;
+            if (state.retry && valid()) {
+                state.retry = false;
+                inject();
+            }
+        });
+        return state.pending;
+    }
+    return inject;
+}
+
 function initAppYa() {
     if (initialized || !electron.app) return;
     initialized = true;
@@ -54,40 +109,23 @@ function initAppYa() {
     const equalizerPath = path.join(modDir, "equalizer.js");
 
     const storage = new StorageManager();
-    const api = new YandexMusicApi(() => storage.getToken(), {
-        cookieProvider: async () => {
+    async function sessionCookies() {
+        const result = new Map();
+        const jar = session?.defaultSession?.cookies;
+        if (!jar) return result;
+        for (const target of [
+            { domain: "yandex.ru" }, { domain: "yandex.com" }, { domain: "yandex.by" },
+            { domain: "yandex.kz" }, { url: "https://api.music.yandex.ru" }, { url: "https://music.yandex.ru" },
+        ]) {
             try {
-                const cookieTargets = [
-                    { domain: "yandex.ru" },
-                    { domain: "yandex.com" },
-                    { domain: "yandex.by" },
-                    { domain: "yandex.kz" },
-                    { url: "https://api.music.yandex.ru" },
-                    { url: "https://music.yandex.ru" },
-                ];
-                const cookieMap = new Map();
-                if (session?.defaultSession?.cookies) {
-                    for (const target of cookieTargets) {
-                        try {
-                            const cookies =
-                                await session.defaultSession.cookies.get(
-                                    target,
-                                );
-                            for (const c of cookies) {
-                                if (c && c.name && c.value) {
-                                    cookieMap.set(c.name, c.value);
-                                }
-                            }
-                        } catch (_) { }
-                    }
-                }
-                return Array.from(cookieMap.entries())
-                    .map(([k, v]) => `${k}=${v}`)
-                    .join("; ");
-            } catch (_) {
-                return "";
-            }
-        },
+                for (const cookie of await jar.get(target))
+                    if (cookie?.name && cookie.value) result.set(cookie.name, cookie.value);
+            } catch (_) { }
+        }
+        return result;
+    }
+    const api = new YandexMusicApi(() => storage.getToken(), {
+        cookieProvider: async () => [...await sessionCookies()].map(([key, value]) => key + "=" + value).join("; "),
     });
     const oauth = new DesktopOAuthFlow(storage);
 
@@ -141,46 +179,23 @@ function initAppYa() {
     // --- 2. IPC Channels with Sender Validation (P0 Security) ---
     ipcMain.handle("appya:auth:status", async (event) => {
         assertTrustedSender(event);
-        const oauthStatus = storage.getAuthStatus();
-        if (oauthStatus && oauthStatus.authorized) {
-            return oauthStatus;
-        }
-        try {
-            if (session?.defaultSession?.cookies) {
-                const cookies = await session.defaultSession.cookies.get({
-                    domain: "yandex.ru",
-                });
-                const hasSession = cookies.some(
-                    (c) => c.name === "Session_id" || c.name === "sessionid2",
-                );
-                if (hasSession) {
-                    return {
-                        authorized: true,
-                        source: "session",
-                        expiresAt: 0,
-                    };
-                }
-            }
-        } catch (_) { }
-        return oauthStatus;
+        return authStatus(storage, sessionCookies);
     });
 
     ipcMain.handle("appya:auth:start", async (event) => {
         assertTrustedSender(event);
         const senderWin = BrowserWindow.fromWebContents(event.sender);
         const res = await oauth.startOAuth(senderWin);
-        broadcast("appya:auth:changed-event", storage.getAuthStatus());
+        broadcast("appya:auth:changed-event", await authStatus(storage, sessionCookies));
         return res;
     });
 
     ipcMain.handle("appya:auth:logout", async (event) => {
         assertTrustedSender(event);
         storage.clearToken();
-        broadcast("appya:auth:changed-event", {
-            authorized: false,
-            expiresAt: 0,
-        });
-        return { success: true };
+        const status = await authStatus(storage, sessionCookies);
+        broadcast("appya:auth:changed-event", status);
+        return { success: true, status };
     });
 
     ipcMain.handle("appya:settings:get", async (event) => {
@@ -240,6 +255,18 @@ function initAppYa() {
         return { success: downloadManager.queue.cancelJob(jobId) };
     });
 
+    ipcMain.handle("appya:download:retry", (event, jobId) => {
+        assertTrustedSender(event);
+        return downloadManager.retryFailed(jobId);
+    });
+
+    ipcMain.handle("appya:download:folder", async (event, jobId) => {
+        assertTrustedSender(event);
+        const folder = downloadManager.queue.jobs.get(jobId)?.targetDir;
+        if (!folder || !(await fs.promises.stat(folder)).isDirectory()) return false;
+        return (await electron.shell.openPath(folder)) === "";
+    });
+
     ipcMain.handle("appya:folder:choose", async (event) => {
         assertTrustedSender(event);
         const win = BrowserWindow.fromWebContents(event.sender);
@@ -258,117 +285,22 @@ function initAppYa() {
     });
 
     // --- 3. Renderer & CSS Injection Lifecycle ---
-    const injectIntoWebContents = (webContents) => {
-        const url = webContents.getURL() || "";
-        if (!isTrustedDesktopUrl(url)) return;
-
-        // Inject CSS
-        try {
-            if (fs.existsSync(cssPath)) {
-                const css = fs.readFileSync(cssPath, "utf8");
-                const cssHash = crypto
-                    .createHash("sha256")
-                    .update(css)
-                    .digest("hex");
-                if (webContents._appYaInsertedCssKey) {
-                    webContents
-                        .removeInsertedCSS(webContents._appYaInsertedCssKey)
-                        .catch(() => { });
-                    webContents._appYaInsertedCssKey = null;
-                }
-                webContents
-                    .insertCSS(css)
-                    .then((key) => {
-                        webContents._appYaInsertedCssKey = key;
-                        console.log(
-                            `[AppYa/main] injected styles.css ${cssHash}`,
-                        );
-                    })
-                    .catch(() => {
-                        webContents
-                            .insertCSS(css, { cssOrigin: "user" })
-                            .then((key) => {
-                                webContents._appYaInsertedCssKey = key;
-                                console.log(
-                                    `[AppYa/main] injected styles.css fallback ${cssHash}`,
-                                );
-                            })
-                            .catch(() => { });
-                    });
-            }
-        } catch (e) {
-            console.warn("[AppYa/main] CSS injection warning:", e.message);
+    const attached = new WeakMap();
+    function attach(contents) {
+        if (!attached.has(contents)) {
+            registerPreloadForSession(contents.session);
+            attached.set(contents, attachDocument(contents, {
+                styles: cssPath, renderer: rendererPath, equalizer: equalizerPath,
+            }));
         }
-
-        // Install the WebAudio hooks before the renderer adds the settings entry.
-        let equalizerReady = Promise.resolve();
-        if (fs.existsSync(equalizerPath)) {
-            equalizerReady = webContents
-                .executeJavaScript(fs.readFileSync(equalizerPath, "utf8"))
-                .catch((err) =>
-                    console.warn(
-                        "[AppYa/main] Equalizer injection warning:",
-                        err.message,
-                    ),
-                );
-        }
-
-        // Inject Renderer script
-        try {
-            if (fs.existsSync(rendererPath)) {
-                const rendererJs = fs.readFileSync(rendererPath, "utf8");
-                const rendererHash = crypto
-                    .createHash("sha256")
-                    .update(rendererJs)
-                    .digest("hex");
-                equalizerReady
-                    .then(() => {
-                        if (isTrustedDesktopUrl(webContents.getURL())) return webContents.executeJavaScript(rendererJs);
-                    })
-                    .then(() => {
-                        console.log(
-                            `[AppYa/main] injected renderer.js ${rendererHash}`,
-                        );
-                    })
-                    .catch((err) => {
-                        console.warn(
-                            "[AppYa/main] Renderer injection warning:",
-                            err.message,
-                        );
-                    });
-            }
-        } catch (e) {
-            console.warn(
-                "[AppYa/main] Renderer script read warning:",
-                e.message,
-            );
-        }
-    };
-
-    app.on("web-contents-created", (_event, webContents) => {
-        registerPreloadForSession(webContents.session);
-        webContents.on("dom-ready", () => {
-            injectIntoWebContents(webContents);
-        });
-        webContents.on("did-finish-load", () => {
-            injectIntoWebContents(webContents);
-        });
-    });
-
-    // Handle already open windows
-    try {
+        return attached.get(contents);
+    }
+    app.on("web-contents-created", (_event, contents) => { attach(contents); });
+    if (app.isReady()) {
         for (const win of BrowserWindow.getAllWindows()) {
-            if (!win.isDestroyed() && win.webContents) {
-                win.webContents.on("dom-ready", () => {
-                    injectIntoWebContents(win.webContents);
-                });
-                win.webContents.on("did-finish-load", () => {
-                    injectIntoWebContents(win.webContents);
-                });
-                injectIntoWebContents(win.webContents);
-            }
+            if (!win.isDestroyed() && win.webContents) attach(win.webContents)();
         }
-    } catch (_) { }
+    }
 
     console.log("[AppYa/main] Desktop mod ready.");
 }
@@ -380,7 +312,7 @@ try {
 }
 
 module.exports = {
-    initAppYa,
+    initAppYa, authStatus, attachDocument,
     assertTrustedSender,
     collectionRequest,
 };

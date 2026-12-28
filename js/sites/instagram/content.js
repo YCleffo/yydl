@@ -2300,76 +2300,10 @@
 				return fallback;
 			};
 			const dialog = document.querySelector?.('[role="dialog"]');
-			if (dialog?.querySelector?.("video")) {
-				const dialogVideos = Array.from(
-					dialog.querySelectorAll("video"),
-				).filter((v) => {
-					try {
-						const r = v.getBoundingClientRect?.();
-						return !r || r.width * r.height >= 50000;
-					} catch (_) {
-						return true;
-					}
-				});
-				if (dialogVideos.length)
-					return findScope(dialogVideos[0], dialog.parentElement);
-			}
-			const videos = Array.from(
-				document.querySelectorAll?.("video") || [],
-			)
-				.filter((video) => {
-					try {
-						const r = video.getBoundingClientRect?.();
-						if (
-							!r ||
-							r.width < 220 ||
-							r.height < 300 ||
-							r.bottom <= 0 ||
-							r.top >= (innerHeight || 10_000)
-						)
-							return false;
-						return r.width * r.height >= 100000;
-					} catch (_) {
-						return false;
-					}
-				})
-				.sort((a, b) => {
-					try {
-						const ar = a.getBoundingClientRect();
-						const br = b.getBoundingClientRect();
-						const vh =
-							innerHeight ||
-							document.documentElement?.clientHeight ||
-							0;
-						const aCenter = (ar.top + ar.bottom) / 2;
-						const bCenter = (br.top + br.bottom) / 2;
-						const aContainsCenter =
-							ar.top <= vh / 2 && ar.bottom >= vh / 2;
-						const bContainsCenter =
-							br.top <= vh / 2 && br.bottom >= vh / 2;
-						if (aContainsCenter !== bContainsCenter)
-							return aContainsCenter ? -1 : 1;
-						const centerDelta =
-							Math.abs(aCenter - vh / 2) -
-							Math.abs(bCenter - vh / 2);
-						if (Math.abs(centerDelta) > 1) return centerDelta;
-						return (
-							Math.max(
-								0,
-								Math.min(br.bottom, vh) - Math.max(br.top, 0),
-							) *
-								br.width -
-							Math.max(
-								0,
-								Math.min(ar.bottom, vh) - Math.max(ar.top, 0),
-							) *
-								ar.width
-						);
-					} catch (_) {
-						return 0;
-					}
-				});
-			return videos[0] ? findScope(videos[0]) : null;
+			const modalVideo = globalThis.appYaInstagramVideo(dialog, { dialog: true });
+			if (modalVideo) return findScope(modalVideo, dialog.parentElement);
+			const video = globalThis.appYaInstagramVideo(document);
+			return video ? findScope(video) : null;
 		},
 
 		findReelActionTarget(scope = this.findActiveReelScope()) {

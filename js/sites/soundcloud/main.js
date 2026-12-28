@@ -126,154 +126,43 @@
 		return match ? match[1] : s;
 	}
 
-	async function resolveTrack(trackUrlOrId, clientId = null) {
-		let idOrUrl = normalizeUrlOrId(trackUrlOrId);
-		if (!idOrUrl) throw new Error("Missing track URL or ID");
+	const resolveTrack = (value, clientId) => resolveResource("track", value, clientId);
+	const resolvePlaylist = (value, clientId) => resolveResource("playlist", value, clientId);
 
-		const cleaned = cleanTrackId(idOrUrl);
-		const isNumeric = /^\d+$/.test(cleaned);
-
-		if (!isNumeric) {
-			if (idOrUrl.startsWith("/")) {
-				idOrUrl = `https://soundcloud.com${idOrUrl}`;
-			} else if (
-				!idOrUrl.startsWith("http://") &&
-				!idOrUrl.startsWith("https://")
-			) {
-				idOrUrl = `https://soundcloud.com/${idOrUrl}`;
-			}
-
-			try {
-				const parsed = new URL(idOrUrl);
-				const parts = parsed.pathname.split("/").filter(Boolean);
-				if (
-					parts.length < 2 ||
-					/^(?:discover|stream|search|charts|settings|you|upload|messages|imprint|terms|pages)$/i.test(
-						parts[0],
-					)
-				) {
-					throw new Error(
-						"Указанный адрес не является страницей трека SoundCloud",
-					);
-				}
-			} catch (e) {
-				if (e.message.includes("не является страницей трека")) throw e;
-			}
+	async function resolveResource(kind, value, clientId) {
+		const playlist = kind === "playlist";
+		const cache = playlist ? playlistCache : trackCache;
+		let key = cleanTrackId(value);
+		if (!key) throw new Error(`Missing ${kind} URL or ID`);
+		const numeric = /^\d+$/.test(key);
+		if (!numeric) {
+			const parsed = new URL(key, "https://soundcloud.com/");
+			const parts = parsed.pathname.split("/").filter(Boolean);
+			if (parts.length < 2 || /^(?:discover|stream|search|charts|settings|you|upload|messages|imprint|terms|pages)$/i.test(parts[0]))
+				throw new Error(`Указанный адрес не является страницей ${playlist ? "плейлиста" : "трека"} SoundCloud`);
+			key = parsed.origin + parsed.pathname;
 		}
-
-		if (trackCache.has(idOrUrl)) {
-			const cached = trackCache.get(idOrUrl);
-			return cached;
+		if (cache.has(key)) return cache.get(key);
+		const endpoint = numeric ? `${kind}s/${key}?` : `resolve?url=${encodeURIComponent(key)}&`;
+		const request = cid => fetch(`https://api-v2.soundcloud.com/${endpoint}client_id=${encodeURIComponent(cid)}`);
+		let cid = clientId || await getClientId();
+		let response = await request(cid);
+		if ([401, 403].includes(response.status)) {
+			cid = await getClientId({ forceRefresh: true });
+			response = await request(cid);
 		}
-		if (trackCache.has(cleaned)) {
-			const cached = trackCache.get(cleaned);
-			return cached;
+		if (!response.ok) throw new Error(`SoundCloud ${kind} resolution failed with HTTP ${response.status}`);
+		const item = await response.json();
+		if (playlist && item) await hydratePlaylist(item, cid);
+		if (item?.id) {
+			cache.set(key, item);
+			cache.set(String(item.id), item);
+			if (item.permalink_url) cache.set(normalizeUrlOrId(item.permalink_url), item);
 		}
-
-		const cid = clientId || (await getClientId());
-		const apiUrl = isNumeric
-			? `https://api-v2.soundcloud.com/tracks/${encodeURIComponent(
-					cleaned,
-			  )}?client_id=${cid}`
-			: `https://api-v2.soundcloud.com/resolve?url=${encodeURIComponent(
-					idOrUrl,
-			  )}&client_id=${cid}`;
-
-		let response = await fetch(apiUrl);
-		if (response.status === 401 || response.status === 403) {
-			const freshCid = await getClientId({ forceRefresh: true });
-			const retryUrl = isNumeric
-				? `https://api-v2.soundcloud.com/tracks/${encodeURIComponent(
-						cleaned,
-				  )}?client_id=${freshCid}`
-				: `https://api-v2.soundcloud.com/resolve?url=${encodeURIComponent(
-						idOrUrl,
-				  )}&client_id=${freshCid}`;
-			response = await fetch(retryUrl);
-		}
-
-		if (!response.ok) {
-			throw new Error(
-				`SoundCloud track resolution failed with HTTP ${response.status}`,
-			);
-		}
-
-		const track = await response.json();
-		if (track && track.id) {
-			trackCache.set(String(track.id), track);
-			if (track.permalink_url) trackCache.set(track.permalink_url, track);
-		}
-		return track;
+		return item;
 	}
 
-	async function resolvePlaylist(playlistUrlOrId, clientId = null) {
-		let idOrUrl = String(playlistUrlOrId || "").trim();
-		if (!idOrUrl) throw new Error("Missing playlist URL or ID");
-
-		const cleaned = cleanTrackId(idOrUrl);
-		const isNumeric = /^\d+$/.test(cleaned);
-
-		if (!isNumeric) {
-			if (idOrUrl.startsWith("/")) {
-				idOrUrl = `https://soundcloud.com${idOrUrl}`;
-			} else if (
-				!idOrUrl.startsWith("http://") &&
-				!idOrUrl.startsWith("https://")
-			) {
-				idOrUrl = `https://soundcloud.com/${idOrUrl}`;
-			}
-
-			try {
-				const parsed = new URL(idOrUrl);
-				const parts = parsed.pathname.split("/").filter(Boolean);
-				if (
-					parts.length < 2 ||
-					/^(?:discover|stream|search|charts|settings|you|upload|messages|imprint|terms|pages)$/i.test(
-						parts[0],
-					)
-				) {
-					throw new Error(
-						"Указанный адрес не является страницей трека SoundCloud",
-					);
-				}
-			} catch (e) {
-				if (e.message.includes("не является страницей трека")) throw e;
-			}
-		}
-
-		if (playlistCache.has(idOrUrl)) return playlistCache.get(idOrUrl);
-		if (playlistCache.has(cleaned)) return playlistCache.get(cleaned);
-
-		const cid = clientId || (await getClientId());
-		const apiUrl = isNumeric
-			? `https://api-v2.soundcloud.com/playlists/${encodeURIComponent(
-					cleaned,
-			  )}?client_id=${cid}`
-			: `https://api-v2.soundcloud.com/resolve?url=${encodeURIComponent(
-					idOrUrl,
-			  )}&client_id=${cid}`;
-
-		let response = await fetch(apiUrl);
-		if (response.status === 401 || response.status === 403) {
-			const freshCid = await getClientId({ forceRefresh: true });
-			const retryUrl = isNumeric
-				? `https://api-v2.soundcloud.com/playlists/${encodeURIComponent(
-						cleaned,
-				  )}?client_id=${freshCid}`
-				: `https://api-v2.soundcloud.com/resolve?url=${encodeURIComponent(
-						idOrUrl,
-				  )}&client_id=${freshCid}`;
-			response = await fetch(retryUrl);
-		}
-
-		if (!response.ok) {
-			throw new Error(
-				`SoundCloud playlist resolution failed with HTTP ${response.status}`,
-			);
-		}
-
-		const playlist = await response.json();
-
+	async function hydratePlaylist(playlist, cid) {
 		// Check for stub tracks (tracks that only contain { id: 12345 } without title/media)
 		if (Array.isArray(playlist.tracks)) {
 			const missingIds = [];
@@ -318,12 +207,6 @@
 			}
 		}
 
-		if (playlist && playlist.id) {
-			playlistCache.set(String(playlist.id), playlist);
-			if (playlist.permalink_url)
-				playlistCache.set(playlist.permalink_url, playlist);
-		}
-		return playlist;
 	}
 
 	async function resolveMediaStream(track, clientId = null) {
@@ -477,7 +360,7 @@
 		if (!playlist) return null;
 		const id = String(playlist.id);
 		const artist = playlist.user?.username || "SoundCloud Artist";
-		const title = playlist.title || "Playlist";
+		const title = playlist.title || (playlist.is_album || playlist.set_type === "album" ? "Album" : "Playlist");
 		const pageUrl =
 			playlist.permalink_url ||
 			options.pageUrl ||
@@ -490,12 +373,13 @@
 		const tracks = Array.isArray(playlist.tracks) ? playlist.tracks : [];
 		const totalTracks = tracks.length;
 
-		const items = tracks.map((track, index) => {
+		const items = tracks.flatMap((track, index) => {
+			if (!track?.id) return [];
 			const entity = buildTrackMediaEntity({
 				...track,
-				id: track?.id || `${id}:${index}`,
+				id: track.id,
 				title: track?.title || `Track ${index + 1}`,
-				user: track?.user || playlist.user,
+				user: track.user?.username ? track.user : playlist.user,
 				artwork_url: track?.artwork_url || track?.user?.avatar_url || rawCover,
 				release_date: track?.release_date || track?.created_at || playlist.release_date || playlist.created_at,
 				genre: track?.genre || playlist.genre,

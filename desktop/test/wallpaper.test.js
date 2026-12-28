@@ -301,3 +301,43 @@ test("wallpaper only accepts Yandex image URLs and bounds the playback clock", (
 	assert.equal(update.speed, 1);
 	assert.equal(update.lines[0].text, "early");
 });
+
+test("disabled or covered displays stop polling, resume with a snapshot and request only visible data", async t => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const { screenOptions } = require("../mod/storage");
+	assert.equal(screenOptions({ view: "clock", background: "unknown" }).background, "liquid");
+	assert.equal(screenOptions({ view: "player", background: "prism" }).background, "prism");
+	let change, reads = 0, lyrics = 0;
+	const updates = [];
+	const root = {
+		isRootModel: true,
+		sonataState: { isPlaying: true, entityMeta: { id: "15", title: "Yay Yay", isSyncLyricsAvailable: true } },
+		fullscreenPlayer: { syncLyrics: { getData() { lyrics++; } } },
+	};
+	const bar = { __reactFiber$test: { memoizedProps: { value: root } } };
+	const doc = { querySelector() { reads++; return bar; }, addEventListener() {}, removeEventListener() {} };
+	observePlayer({
+		getSettings: async () => ({ wallpaper: true }),
+		getWallpaperScreens: async () => [{ view: "off" }],
+		onSettingsChanged() {},
+		onWallpaperScreensChanged(fn) { change = fn; },
+		sendWallpaper(value) { updates.push(value); },
+	}, doc);
+	await new Promise(setImmediate);
+	t.mock.timers.tick(1000);
+	assert.equal(reads, 0);
+	change([{ view: "clock", queue: false, portrait: false }]);
+	assert.equal(updates[0].title, "Yay Yay");
+	assert.equal(updates[0].queue, undefined);
+	assert.equal(lyrics, 0);
+	change([{ view: "clock", paused: true }]);
+	root.sonataState.position = 45;
+	t.mock.timers.tick(1000);
+	assert.equal(updates.length, 1);
+	change([{ view: "player", lyrics: true }, { view: "clock", queue: true }]);
+	assert.equal(updates.at(-1).title, "Yay Yay");
+	assert.equal(updates.at(-1).position, 45);
+	assert.deepEqual(updates.at(-1).queue, []);
+	assert.equal(lyrics, 1);
+	change([]);
+});

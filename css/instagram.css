@@ -446,10 +446,10 @@
     pointer-events: auto !important;
 }
 
-[data-instancekey] [role="slider"][aria-label*="громкост"i],
-[data-instancekey] [role="slider"][aria-label*="volume"i],
-[aria-label="Video player"] [role="slider"][aria-label*="громкост"i],
-[aria-label="Video player"] [role="slider"][aria-label*="volume"i],
+[data-instancekey] [role="slider"][aria-label*="громкост" i],
+[data-instancekey] [role="slider"][aria-label*="volume" i],
+[aria-label="Video player"] [role="slider"][aria-label*="громкост" i],
+[aria-label="Video player"] [role="slider"][aria-label*="volume" i],
 .instagram-native-sound-hidden {
     display: none !important;
     visibility: hidden !important;

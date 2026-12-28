@@ -339,8 +339,33 @@ button[aria-label*="Beta "] {
     gap: .85rem;
 }
 
+#appya-downloads article {
+    padding: 1rem 0;
+    border-bottom: 1px solid #8884;
+    overflow-wrap: anywhere;
+}
+
+#appya-downloads progress {
+    width: 100%;
+    height: .45rem;
+    accent-color: #fc0;
+}
+
+.appYa-job-status {
+    font-size: .88rem;
+    margin: .4rem 0;
+    opacity: .8;
+}
+
+.appYa-job-actions {
+    display: flex;
+    flex-wrap: wrap;
+    margin-top: .65rem;
+    gap: .6rem;
+}
+
 .appYa-tabs {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     padding: 4px;
     border-radius: 14px;
     background: #8882;

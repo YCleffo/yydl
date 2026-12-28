@@ -50,9 +50,10 @@
 			const job = tracks.get(id);
 			if (pending.has(id) && !core.jobState.isActive(job)) return setButtonState(button, "pending");
 			if (!job) return setButtonState(button, "idle");
-			if (job.state === "completed") return setButtonState(button, "success", job);
+			const view = core.jobState.presentation(job);
+			if (view.success) return setButtonState(button, "success", job);
 			if (job.state === "cancelled") return setButtonState(button, "cancelled");
-			if (core.jobState.isTerminal(job)) return setButtonState(button, "error", job);
+			if (view.retryable) return setButtonState(button, "error", job);
 			if (job.state === "processing" || job.state === "saving")
 				return setButtonState(button, "pending", { phase: "saving" });
 			if (job.phase === "waiting_network" || !(job.bytesReceived > 0))
@@ -73,7 +74,7 @@
 			else if (frame === null) frame = window.requestAnimationFrame(refresh);
 		}
 
-		function acceptTrack(value, job) {
+		function acceptTrack(value, job, silent = false) {
 			const id = rules.trackId(value);
 			if (!id || !job) return;
 			const previous = tracks.get(id);
@@ -86,6 +87,8 @@
 				if (finished) tracks.delete(finished[0]);
 			}
 			renderTrack(id);
+			if (silent) return;
+			if (next.warning) return showNotice(next.warning, true);
 			if (next.state === "completed" && next.savedFile)
 				showNotice("Файл сохранён: " + next.savedFile.name, false);
 			if (next.state === "failed" || next.state === "interrupted")
@@ -130,31 +133,34 @@
 		function acceptCollection(id, batch) {
 			if (!id || !batch) return;
 			const current = collections.get(id);
-			if (!current) {
-				if (pendingCollections) {
-					earlyBatches.set(id, batch);
-					if (earlyBatches.size > 30) earlyBatches.delete(earlyBatches.keys().next().value);
-				}
-				return;
+			if (pendingCollections) {
+				earlyBatches.set(id, batch);
+				if (earlyBatches.size > 30) earlyBatches.delete(earlyBatches.keys().next().value);
 			}
+			if (!current) return;
 			const { completed = 0, failed = 0, cancelled = 0 } = batch;
 			const finished = completed + failed + cancelled;
-			if (finished <= current.finished) return;
+			if (finished < current.finished) return;
+			current.last = batch;
 			current.finished = finished;
-			const accepted = batch.accepted || batch.total || current.accepted;
-			const button = current.page === current.button?.dataset.appyaCollectionPage ? current.button : null;
+			const accepted = batch.total || batch.accepted || current.accepted;
+			const paint = (state, options) => {
+				for (const [button, page] of current.buttons)
+					if (button?.dataset.appyaCollectionPage === page) setButtonState(button, state, options);
+			};
 			if (batch.status === "active" || batch.pending > 0) {
 				const percent = accepted ? Math.floor(finished * 100 / accepted) : null;
-				setButtonState(button, finished ? "loading" : "pending", {
+				paint(finished ? "loading" : "pending", {
 					percent, title: accepted ? `Обработано треков: ${finished} из ${accepted}` : undefined,
 				});
 				return;
 			}
 			collections.delete(id);
 			const state = cancelled ? "cancelled" : failed ? "error" : "success";
-			const title = core.jobState.describeBatchResult({ completed, failed, cancelled });
-			setButtonState(button, state, { title });
-			showNotice(title, failed > 0);
+			const title = [core.jobState.describeBatchResult({ completed, failed, cancelled }), batch.warning]
+				.filter(Boolean).join(" · ");
+			paint(state, { title });
+			showNotice(title, failed > 0 || Boolean(batch.warning));
 		}
 
 		async function requestCollection(info, button) {
@@ -169,13 +175,14 @@
 				if (!response?.accepted) throw new Error("Загрузка не была принята.");
 				const accepted = response.count ?? response.total;
 				const notice = Number.isSafeInteger(accepted) && accepted > 0
-					? core.jobState.describeBatch({ accepted, failed: response.failed })
+					? core.jobState.describeBatch({ accepted, failed: response.failed, duplicates: response.duplicates })
 					: "Коллекция добавлена в очередь.";
 				showNotice(notice, false);
 				if (response.jobId) {
-					collections.set(response.jobId, { button, page, accepted, finished: -1 });
-					acceptCollection(response.jobId, earlyBatches.get(response.jobId));
-					earlyBatches.delete(response.jobId);
+					const current = collections.get(response.jobId) || { buttons: new Map(), accepted, finished: -1 };
+					current.buttons.set(button, page);
+					collections.set(response.jobId, current);
+					acceptCollection(response.jobId, earlyBatches.get(response.jobId) || current.last);
 				} else if (button?.dataset.appyaCollectionPage === page) setButtonState(button, "idle");
 				return true;
 			} catch (error) {

@@ -854,6 +854,18 @@
 		return result;
 	}
 
+	function serializeMoov(children) {
+		const box = new Uint8Array(8 + children.reduce((size, child) => size + child.length, 0));
+		writeUint32(box, 0, box.length);
+		box.set([0x6d, 0x6f, 0x6f, 0x76], 4);
+		let offset = 8;
+		for (const child of children) {
+			box.set(child, offset);
+			offset += child.length;
+		}
+		return box;
+	}
+
 	function buildMergedMoov(
 		videoBytes,
 		audioBytes,
@@ -991,22 +1003,7 @@
 		children.push(audioTrak);
 		if (metadataBox.length) children.push(metadataBox);
 
-		const payloadLength = children.reduce(
-			(sum, child) => sum + child.length,
-			0,
-		);
-		const moov = new Uint8Array(8 + payloadLength);
-		writeUint32(moov, 0, moov.length);
-		moov[4] = 0x6d;
-		moov[5] = 0x6f;
-		moov[6] = 0x6f;
-		moov[7] = 0x76;
-		let cursor = 8;
-		for (const child of children) {
-			moov.set(child, cursor);
-			cursor += child.length;
-		}
-
+		const moov = serializeMoov(children);
 		return {
 			moov,
 			originalVideoTrackId,
@@ -1345,22 +1342,7 @@
 		}
 		keepChildren.push(udta);
 
-		const newPayloadSize = keepChildren.reduce(
-			(sum, c) => sum + c.length,
-			0,
-		);
-		const newMoov = new Uint8Array(8 + newPayloadSize);
-		writeUint32(newMoov, 0, newMoov.length);
-		newMoov[4] = 0x6d;
-		newMoov[5] = 0x6f;
-		newMoov[6] = 0x6f;
-		newMoov[7] = 0x76;
-		let cur = 8;
-		for (const child of keepChildren) {
-			newMoov.set(child, cur);
-			cur += child.length;
-		}
-
+		const newMoov = serializeMoov(keepChildren);
 		const delta = newMoov.length - moov.size;
 		const mdat = boxes.find((box) => box.type === "mdat");
 		const moovPrecedesMdat = mdat && moov.offset < mdat.offset;

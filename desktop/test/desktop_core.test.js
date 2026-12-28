@@ -34,7 +34,7 @@ test("a stalled audio body and an empty response release the slot without leavin
 		getFileInfo: async (id) => ({ url: `https://example.invalid/${id}`, codec: "flac" }),
 		getTrackInfo: async (id) => ({ id, title: `Track ${id}` }),
 	};
-	const audio = Uint8Array.from([102, 76, 97, 67, 1, 2, 3]);
+	const audio = Buffer.concat([Buffer.from("fLaC"), Buffer.from([128,0,0,34]), Buffer.alloc(34), Buffer.from([255,248,1,2])]);
 	global.fetch = async (url) => {
 		if (url.endsWith("/1")) return new Response(new ReadableStream({ start() {} }));
 		if (url.endsWith("/2")) return new Response(new Uint8Array());
@@ -53,7 +53,7 @@ test("a stalled audio body and an empty response release the slot without leavin
 		assert.deepEqual(saved.savedFile, {
 			name: "Unknown Artist - Track 3.flac",
 			path: path.join(folder, "Unknown Artist - Track 3.flac"),
-			bytes: audio.length,
+			bytes: fs.statSync(saved.savedFile.path).size,
 		});
 		assert.ok(!events.some((job) => job.status !== "completed" && job.savedFile));
 		assert.equal(events.find((j) => j.trackId === "1" && j.status === "failed").errorCode, "NETWORK_ERROR");
@@ -63,7 +63,8 @@ test("a stalled audio body and an empty response release the slot without leavin
 		assert.equal(transfer.bytesReceived, audio.length);
 		assert.equal(transfer.percent, null);
 		assert.deepEqual(fs.readdirSync(folder), ["Unknown Artist - Track 3.flac"]);
-		assert.deepEqual(fs.readFileSync(path.join(folder, "Unknown Artist - Track 3.flac")), Buffer.from(audio));
+		assert.ok(saved.savedFile.bytes > audio.length);
+		assert.deepEqual(fs.readFileSync(saved.savedFile.path).subarray(-4), audio.subarray(-4));
 	} finally {
 		global.fetch = originalFetch;
 		for (const file of fs.readdirSync(folder)) fs.unlinkSync(path.join(folder, file));
@@ -81,7 +82,7 @@ describe("AppYa Desktop Storage & Settings Tests", () => {
 		assert.equal(settings.coverQuality, "400");
 		assert.equal(settings.downloadCount, 4);
 		assert.equal(settings.numberingTracks, true);
-		assert.equal(settings.aiSuspicion, false);
+		assert.equal("aiSuspicion" in settings || "savehistory" in settings, false);
 		assert.equal(settings.wallpaper, false);
 	});
 
@@ -603,6 +604,7 @@ describe("AppYa Desktop Streaming & Memory Verification (Req 1, 6, 54)", () => {
 
 		// 3MB synthetic audio data
 		const mp3AudioData = Buffer.alloc(3 * 1024 * 1024, 0xee);
+		mp3AudioData.set([0xff, 0xfb, 0x90, 0x64]);
 
 		const fakeApi = {
 			getFileInfo: async () => ({
@@ -652,7 +654,7 @@ describe("AppYa Desktop Streaming & Memory Verification (Req 1, 6, 54)", () => {
 
 		try {
 			const res = await manager._executeTrackDownload(
-				"large_track_id",
+				"101",
 				fakeStorage.getSettings(),
 				{
 					targetDir: tmpStreamDir,
@@ -710,7 +712,10 @@ describe("AppYa Desktop Streaming & Memory Verification (Req 1, 6, 54)", () => {
 		// Synthetic FLAC audio starting with 'fLaC' marker
 		const flacData = Buffer.concat([
 			Buffer.from("fLaC"),
-			Buffer.alloc(1024, 0xaa),
+			Buffer.from([0,0,0,34]), Buffer.alloc(34),
+			// Old Vorbis vendor and zero comments. New metadata should be smaller.
+			Buffer.from([132,0,4,8,0,4,0,0]), Buffer.alloc(1024, 0x61), Buffer.alloc(4),
+			Buffer.from([255,248,0,1]), Buffer.alloc(256, 0xaa),
 		]);
 
 		const fakeApi = {
@@ -743,7 +748,7 @@ describe("AppYa Desktop Streaming & Memory Verification (Req 1, 6, 54)", () => {
 
 		try {
 			const res = await manager._executeTrackDownload(
-				"flac_id",
+				"102",
 				fakeStorage.getSettings(),
 				{
 					targetDir: tmpStreamDir,
@@ -758,6 +763,9 @@ describe("AppYa Desktop Streaming & Memory Verification (Req 1, 6, 54)", () => {
 			fs.readSync(fd, magic, 0, 4, 0);
 			fs.closeSync(fd);
 
+			const saved = fs.readFileSync(res.filePath);
+			assert.ok(saved.length < flacData.length);
+			assert.deepEqual(saved.subarray(-260), flacData.subarray(-260));
 			// FLAC magic marker preserved, NO ID3v2 injected!
 			assert.equal(
 				magic.toString("utf8"),
@@ -896,7 +904,7 @@ describe("AppYa Desktop API Parity & Quality Profiles", () => {
 			ok: true,
 			status: 200,
 			headers: new Headers({ "content-length": "100" }),
-			body: Readable.toWeb(Readable.from(Buffer.alloc(100, 0x55))),
+			body: Readable.toWeb(Readable.from(Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(96)]))),
 		});
 
 		try {
@@ -931,4 +939,124 @@ describe("AppYa Desktop API Parity & Quality Profiles", () => {
 			global.fetch = origFetch;
 		}
 	});
+});
+
+test("audio headers select the actual file type, reject documents and replace existing ID3", async t => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "appya-check-"));
+	t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+	const settings = { downloadFolder: folder, audioQuality: "lossless" };
+	const manager = new DownloadManager({
+		getFileInfo: async () => ({ codec: "flac", url: "https://example.invalid/audio" }),
+		getTrackInfo: async id => ({ id, title: "A/B: C?", artists: [{ name: "Artist" }] }),
+	}, { getSettings: () => settings });
+	const frame = Buffer.concat([Buffer.from([255,251,144,100]), Buffer.alloc(413, 0x11)]);
+	const tag = Buffer.from([73,68,51,3,0,0,0,0,0,1,0]);
+	let body = Buffer.concat([tag,tag,frame]);
+	t.mock.method(global, "fetch", async () => new Response(body, {
+		headers: { "content-type": "application/octet-stream" },
+	}));
+	const saved = await manager._executeTrackDownload("1", settings);
+	assert.equal(path.basename(saved.filePath), "Artist - A B C.mp3");
+	assert.equal(saved.mime, "audio/mpeg");
+	const bytes = fs.readFileSync(saved.filePath);
+	assert.equal(bytes.indexOf("ID3"), 0);
+	assert.equal(bytes.indexOf("ID3", 3), -1);
+	assert.deepEqual(bytes.subarray(-frame.length), frame);
+	for (body of [Buffer.from("<html>sign in</html>"), Buffer.from("ID3"), tag,
+		Buffer.from("fLaC"), Buffer.from([0,1,2,3])]) {
+		await assert.rejects(manager._executeTrackDownload("2", settings),
+			error => ["MEDIA_RESPONSE_NOT_AUDIO", "AUDIO_FORMAT_UNSUPPORTED"].includes(error.code));
+	}
+	assert.deepEqual(fs.readdirSync(folder), ["Artist - A B C.mp3"]);
+	const { detectAudioContainer } = require("../../js/core/audio-format");
+	const m4a = Buffer.from("00000018667479704d344120000000004d3441206d703432", "hex");
+	assert.equal(detectAudioContainer(m4a, { allowM4a: true }), "m4a");
+	assert.equal(detectAudioContainer(Buffer.from("fff15080013ffc0000", "hex"), { allowM4a: true }), "aac");
+	assert.throws(() => detectAudioContainer(m4a), { code: "AUDIO_FORMAT_UNSUPPORTED" });
+});
+
+test("album coalesces during lookup, preserves repeats and retries failed positions in the original folder", async t => {
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "appya-retry-"));
+	t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+	let settings = { downloadFolder: folder, downloadCount: 1, audioQuality: "nq" };
+	let reads = 0;
+	const runs = [];
+	const manager = new DownloadManager({
+		getAlbum: async () => { reads++; return { authoritativeTrackIds: ["1", "2", "1"] }; },
+	}, { getSettings: () => settings });
+	manager._executeTrackDownload = async (id, opts, { baseDir, targetDir }) => {
+		assert.equal(baseDir, folder);
+		assert.equal(targetDir, path.join(folder, "album", "Test"));
+		assert.equal(opts.audioQuality, "nq");
+		runs.push(id);
+		if (runs.length === 2) throw new Error("offline");
+		return { success: true };
+	};
+	const plan = { type: "album", id: "4", title: "Test" };
+	const pending = [manager.downloadCollection(plan), manager.downloadCollection(plan)];
+	settings = { ...settings, audioQuality: "lossless", downloadFolder: path.join(folder, "other") };
+	const [one, two] = await Promise.all(pending);
+	assert.deepEqual(one, two);
+	assert.equal(reads, 1);
+	await new Promise(setImmediate);
+	assert.deepEqual(runs, ["1", "2", "1"]);
+	assert.equal(manager.queue.getState()[0].retryable, true);
+	const retry = await manager.retryFailed(one.jobId);
+	assert.equal(retry.total, 1);
+	await new Promise(setImmediate);
+	assert.deepEqual(runs, ["1", "2", "1", "2"]);
+	assert.equal(manager.queue.getState()[1].status, "completed");
+	await assert.rejects(manager.retryFailed(one.jobId));
+});
+
+test("queue keeps every active job and only the last twenty terminal records", async () => {
+	const events = [];
+	const queue = new DownloadQueue({ concurrency: 1, onProgress: job => events.push(job) });
+	let release;
+	const gate = new Promise(resolve => { release = resolve; });
+	const tasks = Array.from({ length: 51 }, () => {
+		const job = queue.createJob("single", 1);
+		return queue.enqueue(job.id, () => gate);
+	});
+	const snapshot = queue.getState();
+	assert.equal(snapshot.length, 51);
+	assert.equal(snapshot[0].active, 1);
+	assert.equal(snapshot[1].phase, "queued");
+	assert.deepEqual(snapshot[0], events[0]);
+	release();
+	await Promise.all(tasks);
+	assert.equal(queue.jobs.size, 20);
+	assert.deepEqual(queue.getState().at(-1), events.at(-1));
+});
+
+test("session survives AppYa sign-out and document injection retries only failed steps", async () => {
+	const { authStatus, attachDocument } = require("../mod/main");
+	const storage = { getAuthStatus: () => ({ authorized: true }) };
+	const session = async () => new Map([["Session_id", "fixture"]]);
+	assert.equal((await authStatus(storage, session)).source, "oauth");
+	storage.getAuthStatus = () => ({ authorized: false });
+	assert.equal((await authStatus(storage, session)).source, "session");
+	assert.equal((await authStatus(storage, async () => new Map())).authorized, false);
+	const contents = new (require("node:events").EventEmitter)();
+	const calls = [];
+	contents.getURL = () => "music-application://desktop/";
+	contents.insertCSS = async () => calls.push("css");
+	contents.executeJavaScript = async () => {
+		calls.push("script");
+		if (calls.length === 3) throw new Error("simulated transient failure");
+	};
+	attachDocument(contents, { styles: __filename, equalizer: __filename, renderer: __filename });
+	const load = async () => {
+		contents.emit("dom-ready");
+		contents.emit("did-finish-load");
+		await new Promise(setImmediate);
+	};
+	await load();
+	assert.deepEqual(calls, ["css", "script", "script", "script"]);
+	contents.emit("did-start-navigation", {}, "", true, true);
+	await load();
+	assert.equal(calls.length, 4);
+	contents.emit("did-start-navigation", {}, "", false, true);
+	await load();
+	assert.deepEqual(calls.slice(4), ["css", "script", "script"]);
 });

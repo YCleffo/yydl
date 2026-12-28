@@ -1,5 +1,22 @@
 (() => {
 	const core = (globalThis.appYaCore = globalThis.appYaCore || {});
+	function textFields(input) {
+		return {
+			...(input.title
+				? { title: String(input.title).slice(0, 300) }
+				: {}),
+			...(input.author
+				? { author: String(input.author).slice(0, 160) }
+				: {}),
+			...(input.publishDate
+				? { publishDate: String(input.publishDate).slice(0, 32) }
+				: {}),
+			...(input.description
+				? { description: String(input.description).slice(0, 5000) }
+				: {}),
+		};
+	}
+
 	const TYPES = new Set(["audio", "video", "image", "gallery", "playlist"]);
 	const KINDS = new Set(["audio", "video", "image"]);
 	const ROLES = new Set(["audio", "video", "image", "muxed"]);
@@ -256,18 +273,7 @@
 			id: id.slice(0, 160),
 			...(surface ? { surface } : {}),
 			pageUrl: String(input.pageUrl),
-			...(input.title
-				? { title: String(input.title).slice(0, 300) }
-				: {}),
-			...(input.author
-				? { author: String(input.author).slice(0, 160) }
-				: {}),
-			...(input.publishDate
-				? { publishDate: String(input.publishDate).slice(0, 32) }
-				: {}),
-			...(input.description
-				? { description: String(input.description).slice(0, 5000) }
-				: {}),
+			...textFields(input),
 			...(input.thumbnail &&
 			core.isHttpUrl(input.thumbnail) &&
 			(!policy?.validateThumbnailUrl ||
@@ -425,18 +431,7 @@
 				? { container: String(input.container).slice(0, 20) }
 				: {}),
 			...(contentLength != null ? { contentLength } : {}),
-			...(input.title
-				? { title: String(input.title).slice(0, 300) }
-				: {}),
-			...(input.author
-				? { author: String(input.author).slice(0, 160) }
-				: {}),
-			...(input.publishDate
-				? { publishDate: String(input.publishDate).slice(0, 32) }
-				: {}),
-			...(input.description
-				? { description: String(input.description).slice(0, 5000) }
-				: {}),
+			...textFields(input),
 			...(input.thumbnail &&
 			(!policy.validateThumbnailUrl ||
 				policy.validateThumbnailUrl(input.thumbnail))

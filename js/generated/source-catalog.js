@@ -21,6 +21,7 @@ globalThis.appYaSourceCatalog = [
     "contentScripts": [
       "js/sites/yandex/download-common.js",
       "js/sites/yandex/media.js",
+      "js/sites/yandex/player-dom.js",
       "js/sites/yandex/keyboard.js",
       "js/sites/yandex/content.js"
     ],
@@ -163,9 +164,11 @@ globalThis.appYaSourceCatalog = [
     ],
     "contentScripts": [
       "js/sites/instagram/media.js",
+      "js/sites/instagram/video-target.js",
       "js/sites/instagram/content.js"
     ],
     "pageScripts": [
+      "js/sites/instagram/video-target.js",
       "js/sites/instagram/main.js"
     ],
     "styles": [

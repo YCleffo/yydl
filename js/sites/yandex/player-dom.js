@@ -109,7 +109,125 @@
 			? { type: "player", trackId: trackId(getPlaying()), trigger }
 			: { type: "other", trigger };
 	}
-	const dom = Object.freeze({ findTrackRow, rowTrackId, playingTrackId, menuTrackTarget });
+	function isNativeSoundSettingsButton(btn) {
+		if (!btn || (btn.nodeType !== undefined && btn.nodeType !== 1))
+			return false;
+		if (
+			btn.dataset?.appyaVibeAction === "equalizer" ||
+			btn.classList?.contains?.("yandex-vibe-equalizer-button") ||
+			btn.getAttribute?.("data-appya-vibe-action") === "equalizer" ||
+			btn.dataset?.appyaDownload
+		)
+			return false;
+		const cls = String(btn.className || "");
+		if (
+			cls.includes(
+				"PlayerBarDesktopWithBackgroundProgressBar_settingsButton",
+			)
+		)
+			return true;
+		const label = String(btn.getAttribute?.("aria-label") || "");
+		if (label === "Настройки звука") return true;
+		const parent = btn.closest?.('[class*="PlayerBarDesktop"]');
+		if (
+			parent &&
+			(label === "Настройки" ||
+				cls.includes("settingsButton") ||
+				cls.includes("SettingsButton"))
+		)
+			return true;
+		return false;
+	}
+
+	function findNativeSoundSettingsButton() {
+		if (typeof document === "undefined") return null;
+		const candidates = [
+			document.querySelector(
+				'button[class*="PlayerBarDesktopWithBackgroundProgressBar_settingsButton"]',
+			),
+			...Array.from(
+				document.querySelectorAll?.(
+					'[class*="PlayerBarDesktop"] button',
+				) || [],
+			),
+			document.querySelector('button[aria-label="Настройки звука"]'),
+		];
+		for (const btn of candidates) {
+			if (btn && isNativeSoundSettingsButton(btn)) return btn;
+		}
+		return null;
+	}
+
+	const playerSelector = [
+		'section[aria-label="Плеер"]',
+		'[class*="PlayerBarDesktop_root__"]',
+		'[class*="PlayerBarDesktopWithBackgroundProgressBar_root__"]',
+		'[class*="PlayerBar_root__"]',
+		'[class*="BaseSonataControlsDesktop_root__"]',
+		'[class*="VibePlayerControls_root__"]', '[class*="VibePlayerBar_root__"]',
+		'[class*="VibePage_player__"]',
+		'[class*="FullscreenPlayer_root__"]',
+		'[class*="SonataFullscreenControlsDesktop_root__"]',
+	].join(", ");
+	const selectors = {
+		previous: 'button[data-test-id="PREVIOUS_TRACK_BUTTON"], button[aria-label="Предыдущая песня"]',
+		next: 'button[data-test-id="NEXT_TRACK_BUTTON"], button[aria-label="Следующая песня"]',
+		pause: 'button[data-test-id="PAUSE_BUTTON"], button[aria-label="Пауза"]',
+		play: 'button[data-test-id="PLAY_BUTTON"], button[aria-label="Воспроизведение"]',
+	};
+	const controls = Object.values(selectors).join(", ");
+
+	function findControls(doc) {
+		// Track rows have their own play buttons. Only use the active player's controls.
+		for (const bar of doc.querySelectorAll?.(playerSelector) || []) {
+			if (bar.closest?.('[hidden], [aria-hidden="true"]') || findTrackRow(bar)) continue;
+			const pause = bar.querySelector(selectors.pause);
+			const toggle = pause || bar.querySelector(selectors.play);
+			if (toggle && !findTrackRow(toggle)) {
+				const dislike = bar.querySelector('[aria-label="Не нравится"]:not([aria-pressed="true"])');
+				return {
+					bar, dislike, previous: bar.querySelector(selectors.previous),
+					toggle,
+					next: bar.querySelector(selectors.next),
+					playing: Boolean(pause),
+				};
+			}
+		}
+		return null;
+	}
+
+	function enabled(button) {
+		return Boolean(button && !button.disabled && button.getAttribute?.("aria-disabled") !== "true");
+	}
+
+	// Each JS world keeps one playback snapshot per document. Page-only metadata
+	// can enrich the snapshot without exposing the audio URL to the isolated world.
+	const players = new WeakMap();
+	function playback(doc) {
+		if (players.has(doc)) return players.get(doc);
+		let value = { id: null, position: 0, paused: true, revision: 0 };
+		function update(id, position, paused) {
+			id = trackId(id);
+			const change = id !== value.id;
+			position = Number.isFinite(position) ? Math.max(0, position) : change ? 0 : value.position;
+			paused = paused ?? (change ? true : value.paused);
+			if (change || position !== value.position || paused !== value.paused)
+				value = { id, position, paused, revision: value.revision + 1 };
+			return value;
+		}
+		const player = {
+			update,
+			get current() { return value; },
+			read(fallback = value.id) {
+				const media = doc.querySelector?.("audio") || doc.querySelector?.("video");
+				return update(playingTrackId(doc) || fallback, media?.currentTime, media?.paused);
+			},
+		};
+		players.set(doc, player);
+		return player;
+	}
+
+	const dom = Object.freeze({ playback, trackLinkId, findNativeSoundSettingsButton, playerSelector, findControls, controls, enabled, findTrackRow, rowTrackId, playingTrackId, menuTrackTarget });
 	if (typeof module !== "undefined" && module.exports) module.exports = dom;
 	else globalThis.appYaYandexDom = dom;
 })();

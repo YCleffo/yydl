@@ -27,7 +27,7 @@
         close: `<svg class="appYa-close-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
     };
 
-    let currentTrackId = null;
+    const playback = globalThis.appYaYandexDom.playback(document);
 
     const showToast = (message, isError = false) => {
         const existing = document.querySelector(".appYa-toast");
@@ -69,8 +69,20 @@
 
     const setButtonState = (button, state, percent, savedFile) =>
         downloads.setButtonState(button, state, { percent, savedFile });
-    window.appYaDesktop?.onDownloadProgress?.((job) => {
+    const jobs = new Map();
+    let refreshList;
+    function receiveDownload(job, silent = false) {
         if (!job?.jobId) return;
+        const old = jobs.get(job.jobId);
+        if (old && (old.generation > job.generation ||
+            (old.generation === job.generation && old.revision >= job.revision))) return;
+        jobs.set(job.jobId, job);
+        if (job.finishedOrder) {
+            const recent = [...jobs.values()].filter(item => item.finishedOrder)
+                .sort((a, b) => b.finishedOrder - a.finishedOrder);
+            for (const expired of recent.slice(20)) jobs.delete(expired.jobId);
+        }
+        refreshList?.();
         if (job.type !== "single") {
             downloads.acceptCollection(job.jobId, job);
             return;
@@ -87,9 +99,17 @@
         }
         downloads.acceptTrack(job.trackId, {
             taskId: job.jobId, generation: job.generation, revision: job.revision,
-            state, phase, bytesReceived: job.bytesReceived, percent: job.percent, error, savedFile,
-        });
-    });
+            state, phase, bytesReceived: job.bytesReceived, percent: job.percent, error, savedFile, warning: job.warning,
+        }, silent);
+    }
+    const desktop = window.appYaDesktop;
+    desktop?.onDownloadProgress?.(job => receiveDownload(job));
+    function restoreDownloads() {
+        desktop?.getDownloadState?.().then(snapshot => {
+            for (const job of snapshot) receiveDownload(job, true);
+        }).catch(() => showToast("Не удалось восстановить список загрузок", true));
+    }
+    restoreDownloads();
 
     const getCurrentlyPlayingTrackId = () => {
         if (
@@ -99,9 +119,7 @@
         ) {
             return module.exports.currentTrackId;
         }
-        const id = globalThis.appYaYandexDom.playingTrackId(document);
-        if (id) currentTrackId = id;
-        return currentTrackId;
+        return playback.read().id;
     };
 
     const getCurrentCollectionInfo = () => {
@@ -294,10 +312,76 @@
 
     window.appYaDesktop?.onWallpaperError?.((message) => showToast(message, true));
 
+    function renderDownloads(list) {
+        const rows = new Map(Array.from(list.children, row => [row.dataset.job, row]));
+        if (!jobs.size) {
+            list.textContent = "Пока нет загрузок. Здесь появятся текущие задания и 20 последних результатов.";
+            return;
+        }
+        if (!rows.size) list.textContent = "";
+        const ordered = [...jobs.values()].sort((a, b) =>
+            Number(Boolean(a.finishedOrder)) - Number(Boolean(b.finishedOrder)) ||
+            b.finishedOrder - a.finishedOrder || b.generation - a.generation);
+        for (const [index, job] of ordered.entries()) {
+            let row = rows.get(job.jobId);
+            if (!row) {
+                row = document.createElement("article");
+                row.dataset.job = job.jobId;
+                row.innerHTML = `<strong></strong><div class="appYa-job-status"></div>
+                    <progress max="100"></progress><div class="appYa-job-actions">
+                    <button class="appYa-btn" data-action="folder">Открыть папку</button>
+                    <button class="appYa-btn appYa-btn-danger" data-action="cancel">Отменить</button>
+                    <button class="appYa-btn appYa-btn-primary" data-action="retry">Повторить ошибки</button></div>`;
+                row.addEventListener("click", async event => {
+                    const action = event.target.dataset.action;
+                    if (!action) return;
+                    event.target.disabled = true;
+                    try {
+                        const id = row.dataset.job;
+                        if (action === "folder" && !await desktop.openDownloadFolder(id)) throw new Error();
+                        if (action === "cancel") await desktop.cancelDownload(id);
+                        if (action === "retry") await desktop.retryDownload(id);
+                    } catch {
+                        showToast(action === "folder" ? "Папка недоступна" : "Не удалось изменить задание", true);
+                    } finally {
+                        event.target.disabled = false;
+                    }
+                });
+            }
+            if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
+            rows.delete(job.jobId);
+            if (row.dataset.revision === String(job.revision)) continue;
+            row.dataset.revision = String(job.revision);
+            row.querySelector("strong").textContent = job.title || job.savedFile?.name || "Загрузка";
+            const busy = job.status === "active";
+            const phase = { preparing: "Подготовка", queued: "В очереди", saving: "Сохранение", transferring: "Скачивание" };
+            const progress = row.querySelector("progress");
+            progress.hidden = !busy;
+            if (Number.isFinite(job.percent)) progress.value = job.percent;
+            else progress.removeAttribute("value");
+            const status = busy ? [phase[job.phase], job.total > 1 ? `${job.completed + job.failed} из ${job.total}` :
+                Number.isFinite(job.percent) ? job.percent + "%" : ""].filter(Boolean).join(" · ")
+                : globalThis.appYaCore.jobState.describeBatchResult(job);
+            row.querySelector(".appYa-job-status").textContent = [
+                status, job.warning, job.failed && (yandexDownload.errorMessages[job.errorCode] || job.errorCode),
+            ].filter(Boolean).join(" · ");
+            const folder = row.querySelector("[data-action=folder]");
+            folder.hidden = !job.folder;
+            folder.title = job.folder || "";
+            row.querySelector("[data-action=cancel]").hidden = !busy;
+            const retry = row.querySelector("[data-action=retry]");
+            retry.hidden = !job.retryable;
+            retry.textContent = job.total === 1 ? "Повторить" : `Повторить неудачные (${job.failed})`;
+        }
+        for (const row of rows.values()) row.remove();
+    }
+
     const setupWallpaperSettings = (card, initial) => {
         const bridge = window.appYaDesktop;
         const button = card.querySelector("#appya-wallpaper-options");
         const general = card.querySelector("#appya-wallpaper-back");
+        const history = card.querySelector("#appya-downloads-tab");
+        const list = card.querySelector("#appya-downloads");
         const switches = (fields) => fields.map(([name, text]) => `
             <label class="appYa-switch-label">
                 <input type="checkbox" class="appYa-checkbox" name="${name}">
@@ -348,6 +432,15 @@
                 ${switches([["lyrics", "Текст песни"], ["progress", "Прогресс трека"], ["listeners", "Число слушателей"]])}
             </div>
             <div class="appYa-wallpaper-grid" id="appya-wallpaper-background">
+                <label class="appYa-wallpaper-field">Стиль фона
+                    <select class="appYa-select" name="background">
+                        <option value="liquid">Жидкий свет</option>
+                        <option value="aurora">Северное сияние</option>
+                        <option value="prism">Призма</option>
+                        <option value="bokeh">Боке</option>
+                        <option value="classic">Размытая обложка</option>
+                    </select>
+                </label>
                 ${switches([["likes", "Сердечки у любимых треков"]])}
                 <label class="appYa-wallpaper-field">
                     <span>Размытие фона <output></output></span>
@@ -446,23 +539,29 @@
             showScreen();
         }
 
-        function togglePanel(open) {
-            panel.hidden = !open;
-            for (const section of card.querySelectorAll(".appYa-modal-section")) section.hidden = open;
+        function togglePanel(tab) {
+            panel.hidden = tab !== button;
+            list.hidden = tab !== history;
+            for (const section of card.querySelectorAll(".appYa-modal-section")) section.hidden = tab !== general;
             card.scrollTop = 0;
-            general.setAttribute("aria-pressed", String(!open));
-            button.setAttribute("aria-pressed", String(open));
+            for (const item of [general, button, history]) item.setAttribute("aria-pressed", String(item === tab));
         }
+        refreshList = () => { if (!list.hidden) renderDownloads(list); };
+        history.addEventListener("click", () => {
+            togglePanel(history);
+            refreshList();
+            restoreDownloads();
+        });
         button.addEventListener("click", async () => {
             try {
                 settings = await bridge.getSettings();
                 showScreens(await bridge.getWallpaperScreens());
-                togglePanel(true);
+                togglePanel(button);
             } catch {
                 showToast("Не удалось получить список экранов", true);
             }
         });
-        general.addEventListener("click", () => togglePanel(false));
+        general.addEventListener("click", () => togglePanel(general));
         find("#appya-wallpaper-identify").addEventListener("click", async () => {
             try {
                 await bridge.identifyWallpaperScreens();
@@ -491,6 +590,7 @@
             if (!saving) showScreen();
         });
         return () => {
+            refreshList = null;
             unsubscribe?.();
             unsubscribeSettings?.();
         };
@@ -528,18 +628,21 @@
 			</div>
             <div class="appYa-tabs">
                 <button type="button" id="appya-wallpaper-back" aria-pressed="true">Общие</button>
+                <button type="button" id="appya-downloads-tab" aria-pressed="false">Загрузки</button>
                 <button type="button" id="appya-wallpaper-options" aria-pressed="false">Живые обои</button>
             </div>
+
+            <div id="appya-downloads" hidden></div>
 
 			<div class="appYa-modal-section">
 				<div class="appYa-modal-label">Авторизация</div>
 				<div class="appYa-auth-box">
 					<div class="appYa-status-tag">
-						<span class="appYa-status-text ${authStatus.authorized ? "authorized" : "unauthorized"}">${authStatus.authorized ? "Авторизован" : "Не авторизован"}</span>
+						<span class="appYa-status-text ${authStatus.authorized ? "authorized" : "unauthorized"}">${authStatus.source === "session" ? "Вход через Яндекс Музыку" : authStatus.authorized ? "Вход через AppYa" : "Нет авторизации"}</span>
 					</div>
 					<div>
-						${authStatus.authorized
-                ? `<button class="appYa-btn appYa-btn-danger" id="appya-logout-btn">Выйти</button>`
+						${authStatus.source === "session" ? "" : authStatus.authorized
+                ? `<button class="appYa-btn appYa-btn-danger" id="appya-logout-btn">Отключить авторизацию AppYa</button>`
                 : `<button class="appYa-btn appYa-btn-primary" id="appya-login-btn">Авторизовать</button>`
             }
 					</div>
@@ -556,6 +659,13 @@
 			</div>
 
 			<div class="appYa-modal-section">
+                <label class="appYa-modal-label" for="appya-cover-select">Размер обложки</label>
+                <select class="appYa-select" id="appya-cover-select">
+                    ${["100", "200", "400", "600", "800", "1000"].map(size =>
+                        `<option value="${size}" ${size === settings.coverQuality ? "selected" : ""}>${size} × ${size}</option>`).join("")}
+                </select>
+            </div>
+            <div class="appYa-modal-section">
 				<div class="appYa-modal-label">Звук</div>
 				<button type="button" class="appYa-btn appYa-btn-primary" id="appya-equalizer-btn">Эквалайзер</button>
 			</div>
@@ -660,10 +770,12 @@
                 await window.appYaDesktop.logout();
                 closeModal();
                 openSettingsModal();
-                showToast("Сессия AppYa завершена");
+                showToast("Авторизация AppYa отключена");
             });
         }
 
+        overlay.querySelector("#appya-cover-select").addEventListener("change", event =>
+            window.appYaDesktop.updateSettings({ coverQuality: event.target.value }));
         const qualitySelect = overlay.querySelector("#appya-quality-select");
         qualitySelect.addEventListener("change", async (e) => {
             await window.appYaDesktop.updateSettings({
@@ -705,7 +817,11 @@
 
     const syncDownloadControls = () => {
         playerUI.syncPlayerUI();
-        document.querySelectorAll("[data-appya-download]").forEach(downloads.renderTrackDownloadButton);
+        // Detached/reused controls outside a native player surface can change ID.
+        for (const button of document.querySelectorAll("[data-appya-download][data-appya-render-key]")) {
+            if (button.dataset.appyaRenderKey.split("|", 1)[0] !== button.dataset.appyaTrackId)
+                downloads.renderTrackDownloadButton(button);
+        }
         syncSettingsButton();
     };
 
@@ -715,8 +831,8 @@
     });
     const scheduleUiSync = runtime?.schedule || syncDownloadControls;
 
-    playerUI.observePlayback((id) => {
-        currentTrackId = id;
+    playerUI.observePlayback((id, _source, media) => {
+        playback.update(id, media?.currentTime, media?.paused);
         scheduleUiSync();
     });
     syncDownloadControls();

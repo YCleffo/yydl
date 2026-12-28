@@ -12,6 +12,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test("music album and Instagram gallery share bounded queue across tabs", async () => {
 	const started = [];
+	const folders = [];
 	const releases = new Map();
 	let activeProcessed = 0;
 	let peakProcessed = 0;
@@ -27,11 +28,14 @@ test("music album and Instagram gallery share bounded queue across tabs", async 
 		appYaCore: {
 			validateDownloadTask: (task) => task,
 			createMediaTaskId: (task) => task.taskId,
-			sources: new Map([["yandex", { resolveRequest: async (task) => ({ ...task, deferred: false, processors: [{ type: "audio-tag" }] }) }], ["instagram", {}]]),
+			sources: new Map([["yandex", { resolveRequest: async (task, _tab, settings) => {
+				folders.push(settings.downloadFolder);
+				return { ...task, deferred: false, processors: [{ type: "audio-tag" }] };
+			} }], ["instagram", {}]]),
 		},
 		mediaJobTracker: tracker,
 		chrome: { action: { setBadgeText() {}, setBadgeBackgroundColor() {} },
-			storage: { local: { get: async () => ({ app_setting: { downlodadCount: 4 } }) } } },
+			storage: { local: { get: async () => ({ app_setting: { downlodadCount: 4, downloadFolder: "first" } }) } } },
 	});
 	run(context, "js/core/download-queue.js");
 	run(context, "js/background/download-manager.js");
@@ -58,6 +62,7 @@ test("music album and Instagram gallery share bounded queue across tabs", async 
 	assert.equal(manager.enqueueMany(gallery, 22).accepted, 6);
 	await tick();
 	await tick();
+	manager.cachedSettings = { downloadFolder: "second", downlodadCount: 4 };
 	assert.equal(Object.keys(tracker.jobs).length, 78);
 	assert.equal(peakProcessed, 1);
 	assert.ok(peakTotal <= 4);
@@ -72,6 +77,7 @@ test("music album and Instagram gallery share bounded queue across tabs", async 
 		await tick();
 	}
 	assert.equal(manager.activeCount + manager.queue.length, 0);
+	assert.deepEqual(folders, Array(72).fill("first"));
 	assert.equal(manager.hasPendingSource("yandex"), false);
 	assert.equal(peakProcessed, 1);
 	assert.ok(peakTotal <= 4);
@@ -159,7 +165,9 @@ test("overlapping albums keep the first destination until cancellation releases 
 	});
 	const first = manager.enqueueMany([plan("First")], 11);
 	assert.equal(first.accepted, 1);
-	assert.equal(manager.enqueueMany([plan("Second")], 12).accepted, 0);
+	const overlap = manager.enqueueMany([plan("Second")], 12);
+	assert.equal(overlap.accepted, 0);
+	assert.equal(overlap.duplicates, 1);
 	assert.equal(manager.queue[0].request.resolverData.playlistName, "album/First");
 	const cancellation = manager.cancelBatch(first.batchId);
 	await tick();

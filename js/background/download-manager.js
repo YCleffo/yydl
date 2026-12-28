@@ -77,7 +77,13 @@
 					});
 			});
 		},
-		enqueue(task, tabId) {
+		async readSettings() {
+			try {
+				const res = await chrome.storage.local.get("app_setting");
+				return res?.app_setting || null;
+			} catch { return null; }
+		},
+		enqueue(task, tabId, batchSettings) {
 			const core = globalThis.appYaCore;
 			const valid = core.validateDownloadTask(task);
 			if (!valid) return 0;
@@ -88,7 +94,7 @@
 			const generation = tracker?.reserveGeneration?.();
 			const jobReady = tracker?.queue(valid, tabId, generation) || Promise.resolve();
 			tasks.enqueue({
-				taskId, request: valid, generation, tabId, enqueuedAt: Date.now(), jobReady,
+				taskId, request: valid, generation, tabId, batchSettings, enqueuedAt: Date.now(), jobReady,
 				processed: Boolean(valid.deferred || valid.requiresMerge || valid.processors?.length),
 			});
 			this.updateBadge();
@@ -104,22 +110,28 @@
 				Array.from(tasks.active.values()).some((item) => item.request.source === source);
 		},
 
-		enqueueMany(tasks, tabId) {
-			if (!Array.isArray(tasks)) return { accepted: 0, rejected: 0 };
+		enqueueMany(plans, tabId) {
+			if (!Array.isArray(plans)) return { accepted: 0, rejected: 0 };
 			const batchId =
 				globalThis.crypto?.randomUUID?.() ||
 				`batch:${Date.now()}:${Math.random()}`;
-			const batch = new DownloadBatch(tasks.length);
+			const batch = new DownloadBatch(plans.length);
 			batch.tabId = tabId;
 			this.batches.set(batchId, batch);
-			for (const task of tasks) {
-				if (!this.enqueue(task, tabId)) continue;
+			// Start a single immutable read before the first track enters the queue.
+			const settings = plans.some(task => task?.deferred) ? this.readSettings().then(value => ({ ...value })) : null;
+			let duplicates = 0;
+			for (const task of plans) {
+				if (!this.enqueue(task, tabId, settings)) {
+					if (task && tasks.byId.has(globalThis.appYaCore.createMediaTaskId(task))) duplicates++;
+					continue;
+				}
 				const taskId = globalThis.appYaCore.createMediaTaskId(task);
 				batch.accept(taskId);
 				this.batchByTask.set(taskId, { batchId, generation: this.getJobGeneration(taskId) });
 			}
 			if (!batch.accepted) this.batches.delete(batchId);
-			return { batchId, accepted: batch.accepted, rejected: batch.rejected };
+			return { batchId, accepted: batch.accepted, rejected: batch.rejected, ...(duplicates && { duplicates }) };
 		},
 
 		getBatch(batchId) {
@@ -232,17 +244,9 @@
 			this.isProcessing = true;
 			try {
 				let settings = this.cachedSettings;
-				if (
-					!settings &&
-					typeof chrome !== "undefined" &&
-					chrome.storage?.local
-				) {
-					try {
-						const res =
-							await chrome.storage.local.get("app_setting");
-						settings = res?.app_setting || null;
-						this.cachedSettings = settings;
-					} catch (_) {}
+				if (!settings) {
+					settings = await this.readSettings();
+					this.cachedSettings ||= settings;
 				}
 				tasks.concurrency = globalThis.appYaCore.readDownloadCount(settings);
 				let item;
@@ -259,6 +263,7 @@
 			let task = item.request;
 			try {
 				await item.jobReady;
+				if (item.batchSettings) settings = await item.batchSettings;
 				if (item.cancelled) return;
 				if (task.deferred) {
 					await globalThis.mediaJobTracker?.updateProgress(task, {

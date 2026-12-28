@@ -1374,3 +1374,44 @@ describe("Universal Native Download UI Tests", () => {
 		}
 	});
 });
+
+test("AI skipping follows live settings and disabling cancels a pending metadata action", async () => {
+	let enabled = false, changeTrack, resolveInfo, clicks = 0;
+	const listeners = {};
+	const action = { click: () => { clicks++; } };
+	const bar = { querySelector: key => key.includes("PAUSE_BUTTON") || key.includes("aria-pressed") ? action : null };
+	const context = vm.createContext({
+		console, appYa: {}, appYaCore: {},
+		window: { addEventListener(name, fn) { listeners[name] = fn; } },
+		document: { querySelector: () => null, querySelectorAll: () => [bar] },
+		localStorage: { getItem: () => String(enabled) },
+		createYandexDownloads: () => ({}),
+		createYandexPlayerUI: () => ({ observePlayback(fn) { changeTrack = fn; }, syncPlayerUI() {} }),
+	});
+	for (const name of ["download-common", "player-dom", "main"]) {
+		const file = path.join(__dirname, "../js/sites/yandex", name + ".js");
+		vm.runInContext(fs.readFileSync(file, "utf8"), context);
+	}
+	context.appYa.fetchTrackInfo = () => new Promise(resolve => { resolveInfo = resolve; });
+	context.appYa.monitorAudioConstructor();
+	const finish = async id => {
+		resolveInfo({ trackinfo: { id, credits: [{ title: "Использование ИИ" }] } });
+		await new Promise(setImmediate);
+	};
+	changeTrack("1");
+	await new Promise(setImmediate);
+	await finish("1");
+	assert.equal(clicks, 0);
+	enabled = true;
+	changeTrack("2");
+	await new Promise(setImmediate);
+	await finish("2");
+	assert.equal(clicks, 1);
+	changeTrack("3");
+	await new Promise(setImmediate);
+	enabled = false;
+	listeners["appYa:ai-setting"]();
+	enabled = true;
+	await finish("3");
+	assert.equal(clicks, 1);
+});

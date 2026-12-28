@@ -6,6 +6,8 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 function runInContext(source, context, options) {
+	if (!context.appYaInstagramVideo && (options?.filename?.includes("sites/instagram/") || source.includes("appYaInstagramVideo")))
+		vm.runInContext(fs.readFileSync(path.join(root, "js/sites/instagram/video-target.js"), "utf8"), context);
 	if (
 		options?.filename === "js/sites/instagram/main.js" &&
 		!context.addEventListener
@@ -909,8 +911,8 @@ test("Instagram MAIN-world capture runs at document_start and observes API JSON 
 	);
 	const capture = manifest.content_scripts.find(
 		(entry) =>
-			entry.js?.length === 1 &&
-			entry.js[0] === "js/sites/instagram/main.js",
+			entry.js?.length === 2 &&
+			entry.js[0] === "js/sites/instagram/video-target.js" && entry.js[1] === "js/sites/instagram/main.js",
 	);
 	assert.ok(capture, "MAIN-world Instagram capture script missing");
 	assert.equal(capture.run_at, "document_start");
@@ -3980,8 +3982,16 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 			"Native lookup must not hide the custom slider");
 		assert.match(fs.readFileSync(path.join(root, "css/instagram.css"), "utf8"),
 			/\.instagram-native-sound-hidden\s*\{\s*display:\s*none\s*!important/);
-		assert.match(fs.readFileSync(path.join(root, "css/instagram.css"), "utf8"),
-			/\[data-instancekey\] \[role="slider"\]\[aria-label\*="громкост" i\]/);
+		const stylesheet = fs.readFileSync(path.join(root, "css/instagram.css"), "utf8");
+		const hidden = stylesheet.match(/([^{}]*\.instagram-native-sound-hidden)\s*\{([^}]+)\}/);
+		assert.ok(hidden, "Native controls need a shared hiding rule");
+		assert.match(hidden[2], /display:\s*none\s*!important/);
+		for (const host of ['[data-instancekey]', '[aria-label="Video player"]']) {
+			for (const label of ["громкост", "volume"]) {
+				const selectors = hidden[1].replace(/"\s*i\]/g, '" i]').split(",").map(s => s.trim());
+				assert.ok(selectors.includes(host + ' [role="slider"][aria-label*="' + label + '" i]'));
+			}
+		}
 	});
 
 	test("29. Dragging a feed or player control does not drag the enclosing reel link", async () => {
@@ -4117,4 +4127,23 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 			`Menu left (${leftNum}) must be pushed away from right screen edge`,
 		);
 	});
+});
+
+test("Reels ranking prefers a visible center, ignores off-screen media and changes on scroll", () => {
+	const context = makeContext();
+	context.innerHeight = 900;
+	context.innerWidth = 1000;
+	const video = (top, height, left = 0) => ({
+		top, getBoundingClientRect() { return { top: this.top, height, width: 400, left }; },
+	});
+	const near = video(140, 300);
+	const centered = video(444, 800);
+	const modal = video(325, 250);
+	const root = { querySelectorAll: () => [near, centered, modal, video(300, 300, 1100)] };
+	const pick = context.appYaInstagramVideo;
+	assert.equal(pick(root), centered);
+	assert.equal(pick(root, { dialog: true }), modal);
+	near.top = 310;
+	centered.top = 620;
+	assert.equal(pick(root), near);
 });

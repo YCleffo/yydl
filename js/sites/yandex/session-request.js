@@ -39,18 +39,10 @@
 	async function resolve(trackId, settings = {}) {
 		const profile = rules.getQualityProfile(settings.audioQuality);
 		const path = await requests.fileInfoPath(trackId, profile);
-		const [file, track] = await Promise.all([
-			request(path),
-			request(requests.trackInfoPath(trackId)).catch((error) => {
-				if (error.code === "SITE_LOGIN_REQUIRED") throw error;
-				return null;
-			}),
-		]);
-		const rawTrack = rules.responseTrack(track, trackId);
-		const downloadInfo = rules.responseMedia(rawTrack?.preview
-			? { result: { preview: true } } : file);
+		const { downloadInfo, trackInfo: trackinfo } = await rules.resolveTrack(trackId,
+			async () => rules.responseMedia(await request(path)),
+			async () => rules.responseTrack(await request(requests.trackInfoPath(trackId)), trackId));
 		const { codec } = rules.audioFormat(downloadInfo.codec, profile.id);
-		const trackinfo = rules.normalizeTrack(rawTrack || { id: trackId, title: `Track ${trackId}` });
 		const coverUrl = rules.coverUrl(trackinfo.albums[0].coverUri, settings.coverQuality) || null;
 		return { download: downloadInfo.url, codec, trackinfo, coverUrl };
 	}

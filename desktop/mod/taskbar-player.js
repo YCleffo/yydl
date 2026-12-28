@@ -1,45 +1,8 @@
 "use strict";
 
 (() => {
-    const player = [
-        'section[aria-label="Плеер"]',
-        '[class*="PlayerBarDesktop_root__"]',
-        '[class*="PlayerBarDesktopWithBackgroundProgressBar_root__"]',
-        '[class*="PlayerBar_root__"]',
-        '[class*="BaseSonataControlsDesktop_root__"]',
-        '[class*="VibePlayerControls_root__"]',
-        '[class*="VibePage_player__"]',
-        '[class*="FullscreenPlayer_root__"]',
-        '[class*="SonataFullscreenControlsDesktop_root__"]',
-    ].join(", ");
-    const selectors = {
-        previous: 'button[data-test-id="PREVIOUS_TRACK_BUTTON"], button[aria-label="Предыдущая песня"]',
-        next: 'button[data-test-id="NEXT_TRACK_BUTTON"], button[aria-label="Следующая песня"]',
-        pause: 'button[data-test-id="PAUSE_BUTTON"], button[aria-label="Пауза"]',
-        play: 'button[data-test-id="PLAY_BUTTON"], button[aria-label="Воспроизведение"]',
-    };
-    const controls = Object.values(selectors).join(", ");
-
-    function findControls(doc) {
-        // Track rows have their own play buttons. Only use the active player's controls.
-        for (const bar of doc.querySelectorAll(player)) {
-            const pause = bar.querySelector(selectors.pause);
-            const toggle = pause || bar.querySelector(selectors.play);
-            if (toggle) {
-                return {
-                    previous: bar.querySelector(selectors.previous),
-                    toggle,
-                    next: bar.querySelector(selectors.next),
-                    playing: Boolean(pause),
-                };
-            }
-        }
-        return null;
-    }
-
-    function enabled(button) {
-        return Boolean(button && !button.disabled && button.getAttribute("aria-disabled") !== "true");
-    }
+    const { controls, enabled, findControls } = typeof module !== "undefined" && module.exports
+        ? require("../../js/sites/yandex/player-dom.js") : globalThis.appYaYandexDom;
 
     function observeTaskbar(bridge, doc) {
         let lastState;

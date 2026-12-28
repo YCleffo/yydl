@@ -173,6 +173,7 @@
 				batchId: response.batchId,
 				accepted: response.accepted,
 				failed: errors.length + plans.length - response.accepted,
+				...(response.duplicates && { duplicates: response.duplicates }),
 				errors: [...errors, ...(response.errors || [])],
 			};
 		}

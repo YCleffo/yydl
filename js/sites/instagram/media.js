@@ -1368,6 +1368,24 @@
 		);
 	}
 
+	function bindElements(uiBindings, entityBindings, entity) {
+		return uiBindings
+			.map((binding) => {
+				const index = entityBindings.findIndex(
+					(candidate) =>
+						candidate === binding ||
+						candidate.url === binding.url ||
+						(candidate.sourceId &&
+							candidate.sourceId === binding.sourceId),
+				);
+				return {
+					...binding,
+					itemId: entity.items[index]?.id || binding.itemId || null,
+				};
+			})
+			.filter((binding) => binding.element && binding.itemId);
+	}
+
 	function resolveScope(doc, scope, pageRef, options = {}) {
 		if (!pageRef || !doc || !scope)
 			return { pageRef, entity: null, bindings: [] };
@@ -1404,21 +1422,7 @@
 				binding.itemId = entity.items[index]?.id || null;
 			}
 		}
-		const byElement = uiBindings
-			.map((binding) => {
-				const index = entityBindings.findIndex(
-					(candidate) =>
-						candidate === binding ||
-						candidate.url === binding.url ||
-						(candidate.sourceId &&
-							candidate.sourceId === binding.sourceId),
-				);
-				return {
-					...binding,
-					itemId: entity.items[index]?.id || binding.itemId || null,
-				};
-			})
-			.filter((binding) => binding.element && binding.itemId);
+		const byElement = bindElements(uiBindings, entityBindings, entity);
 		return {
 			pageRef,
 			entity,
@@ -1472,21 +1476,7 @@
 		if (!entity) return { pageRef, entity: null, bindings: [] };
 		for (let i = 0; i < entityBindings.length; i++)
 			entityBindings[i].itemId = entity.items[i]?.id || null;
-		const bindings = associated.visible
-			.map((binding) => {
-				const index = entityBindings.findIndex(
-					(candidate) =>
-						candidate === binding ||
-						candidate.url === binding.url ||
-						(candidate.sourceId &&
-							candidate.sourceId === binding.sourceId),
-				);
-				return {
-					...binding,
-					itemId: entity.items[index]?.id || binding.itemId || null,
-				};
-			})
-			.filter((binding) => binding.element && binding.itemId);
+		const bindings = bindElements(associated.visible, entityBindings, entity);
 		return { pageRef, entity, bindings, allBindings: entityBindings };
 	}
 

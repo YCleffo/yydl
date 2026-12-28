@@ -143,6 +143,7 @@ test("Yandex content bridge returns normalized current media and uses the existi
 		"js/extension/content-client.js",
 		"js/sites/yandex/download-common.js",
 		"js/sites/yandex/media.js",
+		"js/sites/yandex/player-dom.js",
 		"js/sites/yandex/keyboard.js",
 		"js/sites/yandex/content.js",
 	]) {

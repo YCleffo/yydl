@@ -1013,37 +1013,20 @@
 					isCurrent && this.currentJob?.entityId === currentVideoId
 						? this.currentJob
 						: null;
-				const active = Boolean(core.jobState.isActive(job));
+				const view = core.jobState.presentation(job);
+				const { active, percent: progress } = view;
 				const starting = Boolean(
 					this.startingDownload &&
 					this.downloadStartVideoId === currentVideoId,
 				);
 				const mediaReady = isCurrent && formats.length > 0;
 				const phase = active
-					? job.phase === "muxing"
-						? "muxing"
-						: job.phase === "waiting_network"
-							? "waiting_network"
-							: ["downloading", "processing", "saving"].includes(
-										job.state,
-								  )
-								? "downloading"
-								: "queued"
-					: starting
-						? "queued"
-						: this.pendingIntent && !mediaReady
-							? "resolving"
-							: job?.state === "completed"
-								? "completed"
-								: [
-											"failed",
-											"interrupted",
-											"cancelled",
-									  ].includes(job?.state)
-									? "interrupted"
-									: mediaReady
-										? "ready"
-										: this.resolver.state;
+					? ["muxing", "waiting_network"].includes(view.phase) ? view.phase
+						: ["downloading", "processing", "saving"].includes(view.state) ? "downloading" : "queued"
+					: starting ? "queued"
+					: this.pendingIntent && !mediaReady ? "resolving"
+					: view.success ? "completed" : view.retryable ? "interrupted"
+					: mediaReady ? "ready" : this.resolver.state;
 				const selected = isShorts
 					? this.getShortsSelectedMedia(isCurrent ? formats : [])
 					: this.getSelectedMedia(isCurrent ? formats : []);
@@ -1059,41 +1042,12 @@
 					: is2K
 						? "2K"
 						: selected?.quality || "видео";
-				const progress =
-					active ? job?.percent : null;
-				const phaseLabel = active ? ({
-					video: "Скачиваем видео…",
-					audio: "Видео загружено. Скачиваем аудио…",
-					muxing: "Объединяем дорожки…",
-					handoff: "Передаём файл браузеру…",
-					saving: "Сохранение…",
-				})[job.phase] : null;
-				let label =
-					job?.state === "completed"
-						? "Скачано — 100%"
-						: ["failed", "interrupted", "cancelled"].includes(
-									job?.state,
-							  )
-							? "Повторить"
-							: active
-								? phaseLabel || (job.phase === "waiting_network"
-										? "Ждём сеть…"
-										: job.state === "queued"
-											? "В очереди"
-											: job.percent == null
-												? "Скачивание…"
-												: `${job.percent}%`)
-								: starting
-									? "Запускаем…"
-									: phase === "unsupported"
-										? "Недоступно"
-										: phase === "resolving"
-											? "Определяем…"
-											: isShorts
-												? "Скачать"
-												: `Скачать ${qualityText}`;
-
-				if (job && (active || core.jobState.isTerminal(job))) label = core.jobState.describe?.({ ...job, kind: job.kind || "video" }) || label;
+				const label = active || view.terminal
+					? core.jobState.describe({ ...job, kind: job.kind || "video", percent: progress })
+					: starting ? "Запускаем…"
+					: phase === "unsupported" ? "Недоступно"
+					: phase === "resolving" ? "Определяем…"
+					: isShorts ? "Скачать" : `Скачать ${qualityText}`;
 				if (isShorts) {
 					const host =
 						button.closest?.(".youtube-shorts-download-host") ||
@@ -1102,7 +1056,7 @@
 						".youtube-shorts-label",
 					);
 					const shortLabel = job?.state === "completed" ? "Готово"
-						: ["failed", "interrupted", "cancelled"].includes(job?.state) ? "Повторить"
+						: view.retryable ? "Повторить"
 						: active ? (job.state === "saving" ? "Сохранение"
 							: ({ audio: "Звук…", muxing: "Сборка…", waiting_network: "Сеть…" })[job.phase]
 								|| (Number.isFinite(progress) ? Math.floor(progress) + "%" : "Загрузка…"))

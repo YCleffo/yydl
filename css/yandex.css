@@ -1716,3 +1716,8 @@ section[class*="VibePlayerBar_root__"] button[aria-label*="Dislike"i],
     width: var(--ym-icon-size-xs, 24px) !important;
     height: var(--ym-icon-size-xs, 24px) !important;
 }
+
+/* Seasonal promotion next to the window controls on the home page. */
+[class*="MainPageEntryPointButton_root__"] {
+    display: none !important;
+}

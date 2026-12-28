@@ -28,6 +28,7 @@
 				"js/sites/yandex/player-ui.js"
 			],
 			"contentScripts": [
+				"js/sites/yandex/player-dom.js",
 				"js/sites/yandex/keyboard.js",
 				"js/sites/yandex/content.js"
 			],
@@ -133,8 +134,8 @@
 			"styles": ["css/instagram.css"],
 			"coreModules": ["muxing", "page-bridge"],
 			"mediaScript": "js/sites/instagram/media.js",
-			"contentScripts": ["js/sites/instagram/content.js"],
-			"pageScripts": ["js/sites/instagram/main.js"],
+			"contentScripts": ["js/sites/instagram/video-target.js", "js/sites/instagram/content.js"],
+			"pageScripts": ["js/sites/instagram/video-target.js", "js/sites/instagram/main.js"],
 			"backgroundScripts": ["js/sites/instagram/background.js"],
 			"runAt": "document_idle",
 			"pageRunAt": "document_start",

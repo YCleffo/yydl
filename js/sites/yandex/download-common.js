@@ -13,6 +13,7 @@
 		TRACK_UNAVAILABLE: "Яндекс Музыка не вернула ссылку на этот трек.",
 		AUDIO_FORMAT_UNSUPPORTED: "Сайт вернул неподдерживаемый формат аудио вместо MP3 или FLAC.",
 		MEDIA_RESPONSE_NOT_AUDIO: "Яндекс Музыка вернула пустой или неполный аудиофайл.",
+		INVALID_PATH: "Не удалось открыть выбранную папку.",
 		NETWORK_ERROR: "Скачивание остановилось из-за сетевой ошибки. Попробуйте ещё раз.",
 		WRITE_FAILED: "Не удалось записать аудиофайл в папку сохранения.",
 	});
@@ -63,7 +64,8 @@
 			return { codec: actual, ext, mime };
 		}
 		if (allowM4a && (actual === "aac" || actual === "m4a"))
-			return { codec: actual, ext: ".m4a", mime: "audio/mp4" };
+			return actual === "aac" ? { codec: actual, ext: ".aac", mime: "audio/aac" }
+				: { codec: actual, ext: ".m4a", mime: "audio/mp4" };
 		throw Object.assign(new Error(errorMessages.AUDIO_FORMAT_UNSUPPORTED), { code: "AUDIO_FORMAT_UNSUPPORTED" });
 	}
 
@@ -121,6 +123,19 @@
 			],
 		};
 	}
+	// Both transports permit missing descriptive metadata, but never ignore access or preview errors.
+	async function resolveTrack(id, getFile, getTrack) {
+		const [media, track] = await Promise.all([
+			getFile(),
+			getTrack().catch(error => {
+				if (["SITE_LOGIN_REQUIRED", "AUTH_EXPIRED", "TRACK_PREVIEW_ONLY"].includes(error?.code)) throw error;
+				return null;
+			}),
+		]);
+		const downloadInfo = responseMedia({ result: { downloadInfo: media, preview: track?.preview } });
+		const trackInfo = normalizeTrack({ ...track, id: track?.id ?? id, title: track?.title || "Track " + id });
+		return { downloadInfo, trackInfo };
+	}
 	function trackMetadata(track) {
 		const album = track?.albums?.[0] || {};
 		return {
@@ -160,7 +175,7 @@
 		};
 	}
 	const rules = Object.freeze({
-		trackId, collectionRoute, collectionTrackIds, responseTrack, responseMedia, normalizeTrack,
+		trackId, collectionRoute, collectionTrackIds, responseTrack, responseMedia, normalizeTrack, resolveTrack,
 		QUALITY_PROFILES, getQualityProfile, audioQuality, audioFormat, trackMetadata, trackFile,
 		coverUrl, errorMessages,
 	});

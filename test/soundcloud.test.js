@@ -44,6 +44,7 @@ function createTestContext(overrides = {}) {
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
 		"js/core/filename-builder.js",
+		"js/core/audio-format.js",
 		"js/core/download-runner.js",
 		"js/extension/download-output.js",
 		"js/core/runtime.js",
@@ -844,25 +845,33 @@ describe("SoundCloud Integration Tests", () => {
 		await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(answered, false);
 		assert.equal(sent[0].action, "appya.media.download-many");
-		assert.equal(sent[0].data.plans[1].filename, "Artist - Test/02. SoundCloud Artist - Second.mp3");
+		assert.equal(sent[0].data.plans[1].filename, "Artist - Test/02. Artist - Second.mp3");
+		assert.equal(sent[0].data.plans[1].metadata.artist, "Artist");
+		assert.equal(sent[0].data.plans[1].coverUrl, "https://i1.sndcdn.com/artworks-t500x500.jpg");
 		reply({ success: false, accepted: 0, failed: 2, error: "Очередь занята" });
 		assert.equal((await first).success, false);
 		assert.equal(notices.at(-1), "Очередь занята");
 		const retry = ask("collection");
 		await new Promise((resolve) => setImmediate(resolve));
 		reply({ success: true, batchId: "batch-2", accepted: 1, failed: 1 });
+		await new Promise(setImmediate);
+		assert.equal(sent[2].action, "appya.media.batch.get");
+		reply({ success: true, batch: { batchId: "batch-2", pending: 1, accepted: 1, completed: 0, failed: 0, cancelled: 0 } });
 		const result = await retry;
 		assert.equal(result.accepted, 1);
 		assert.equal(result.failed, 2);
 		assert.equal(result.batchId, "batch-2");
 		assert.equal(notices.at(-1), "Добавлено: 1, пропущено: 2");
 
+		for (const listener of ctx.messageListeners) listener({ action: "appya.media-batch-update",
+			batch: { batchId: "batch-2", pending: 0, completed: 1, failed: 0, cancelled: 0 } }, {}, () => {});
+		assert.equal(notices.at(-1), "Скачано: 1, пропущено: 2");
 		const cover = ask("thumbnail");
 		await new Promise((resolve) => setImmediate(resolve));
-		assert.equal(sent[2].action, "appya.media.download");
-		assert.equal(sent[2].data.kind, "image");
-		assert.equal(sent[2].data.url, "https://i1.sndcdn.com/artworks-t500x500.jpg");
-		assert.equal(sent[2].data.filename, "Artist - Test - cover.jpg");
+		assert.equal(sent[3].action, "appya.media.download");
+		assert.equal(sent[3].data.kind, "image");
+		assert.equal(sent[3].data.url, "https://i1.sndcdn.com/artworks-t500x500.jpg");
+		assert.equal(sent[3].data.filename, "Artist - Test - cover.jpg");
 		reply({ success: true, taskId: "image-77" });
 		assert.equal((await cover).taskId, "image-77");
 		ctx.appYaSites.soundcloud.session.stopPolling();

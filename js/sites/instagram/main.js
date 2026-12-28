@@ -533,50 +533,10 @@
 		}
 
 		if (["reel", "reels_feed", "post"].includes(ref.surface)) {
-			let targetVideo =
-				hintedMedia && hintedMedia.tagName === "VIDEO"
-					? hintedMedia
-					: scope !== document
-						? scope.querySelector?.("video")
-						: null;
-			if (!targetVideo && scope === document) {
-				const videos = Array.from(
-					document.querySelectorAll?.("video") || [],
-				)
-					.filter((v) => {
-						try {
-							const r = v.getBoundingClientRect?.();
-							return (
-								r &&
-								r.width >= 180 &&
-								r.height >= 240 &&
-								r.bottom > 0 &&
-								r.top < (innerHeight || 10000)
-							);
-						} catch (_) {
-							return false;
-						}
-					})
-					.sort((a, b) => {
-						try {
-							const ar = a.getBoundingClientRect();
-							const br = b.getBoundingClientRect();
-							const vh =
-								innerHeight ||
-								document.documentElement?.clientHeight ||
-								0;
-							const aCenter = (ar.top + ar.bottom) / 2;
-							const bCenter = (br.top + br.bottom) / 2;
-							return (
-								Math.abs(aCenter - vh / 2) -
-								Math.abs(bCenter - vh / 2)
-							);
-						} catch (_) {
-							return 0;
-						}
-					});
-				targetVideo = videos[0] || null;
-			}
+			const dialog = scope === document ? document.querySelector?.('[role="dialog"]') : scope;
+			const targetVideo = hintedMedia?.tagName === "VIDEO" ? hintedMedia :
+				globalThis.appYaInstagramVideo(dialog, { dialog: true }) ||
+				(scope === document ? globalThis.appYaInstagramVideo(document) : scope.querySelector?.("video"));
 
 			if (targetVideo) {
 				exactRoot = findReactMediaRoot(

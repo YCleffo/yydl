@@ -49,7 +49,19 @@
 	core.jobState = {
 		states: STATES,
 		kindLabel(kind) { return ({ video: "Видео", audio: "Аудио", image: "Фото" })[kind] || "Медиа"; },
-		describeBatch({ accepted, failed }) {
+		presentation(job) {
+			const state = job?.state || "idle";
+			const terminal = this.isTerminal(job);
+			const active = this.isActive(job);
+			const phase = terminal ? state : job?.phase || state;
+			const percent = active && Number.isFinite(job.percent)
+				? Math.min(99, Math.max(0, Math.floor(job.percent))) : null;
+			return { state, phase, terminal, active, percent,
+				success: state === "completed", retryable: terminal && state !== "completed" };
+		},
+		describeBatch({ accepted, failed, duplicates }) {
+			if (duplicates) return `Добавлено: ${accepted}, уже загружается: ${duplicates}` +
+				(failed > duplicates ? `, пропущено: ${failed - duplicates}` : "");
 			return failed
 				? `Добавлено: ${accepted}, пропущено: ${failed}`
 				: accepted > 1 ? `Добавлено в загрузки: ${accepted}` : "Добавлено в загрузки";

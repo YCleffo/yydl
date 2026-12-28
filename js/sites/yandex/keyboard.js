@@ -49,28 +49,12 @@
 		]).has(type);
 	};
 
+	const dom = typeof module !== "undefined" && module.exports
+		? require("./player-dom.js") : globalThis.appYaYandexDom;
 	const findPlaybackToggle = () => {
 		if (typeof document === "undefined") return null;
-		for (const prev of document.querySelectorAll(
-			'button[aria-label="Предыдущая песня"]',
-		)) {
-			const toggle = prev.parentElement?.querySelector?.(
-				'button[aria-label="Пауза"], button[aria-label="Воспроизведение"], button[data-test-id="PAUSE_BUTTON"], button[data-test-id="PLAY_BUTTON"]',
-			);
-			if (toggle && !toggle.disabled) return toggle;
-		}
-		for (const root of document.querySelectorAll(
-			'section[aria-label="Плеер"], [class*="PlayerBar_root__"], [class*="VibePlayerBar_root__"], [class*="FullscreenPlayer"]',
-		)) {
-			const toggle = root.querySelector?.(
-				'button[aria-label="Пауза"], button[aria-label="Воспроизведение"], button[data-test-id="PAUSE_BUTTON"], button[data-test-id="PLAY_BUTTON"]',
-			);
-			if (toggle && !toggle.disabled) return toggle;
-		}
-		const pause = document.querySelector(
-			'button[aria-label="Пауза"], button[aria-label="Воспроизведение"], button[data-test-id="PAUSE_BUTTON"], button[data-test-id="PLAY_BUTTON"]',
-		);
-		return pause && !pause.disabled ? pause : null;
+		const button = dom.findControls(document)?.toggle;
+		return dom.enabled(button) ? button : null;
 	};
 
 	const isSpace = (e) => e.code === "Space" || e.key === " ";

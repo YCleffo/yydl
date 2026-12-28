@@ -1723,3 +1723,21 @@ describe("Universal Native Download UI Tests", () => {
 		);
 	});
 });
+
+test("Space and taskbar ignore row controls and aria-disabled player toggles", t => {
+	const dom = require("../../js/sites/yandex/player-dom.js");
+	const keys = require("../../js/sites/yandex/keyboard.js");
+	const old = global.document;
+	t.after(() => { global.document = old; });
+	const button = { getAttribute: name => name === "aria-disabled" ? "true" : null };
+	const row = { closest: () => ({}), querySelector: () => button };
+	global.document = { querySelector: () => button, querySelectorAll: () => [row] };
+	assert.equal(keys.findPlaybackToggle(), null);
+	assert.equal(dom.findControls(document), null);
+	const bar = { querySelector: selector => selector.includes("PAUSE_BUTTON") ? button : null };
+	document.querySelectorAll = () => [row, bar];
+	assert.equal(keys.findPlaybackToggle(), null);
+	button.getAttribute = () => null;
+	assert.equal(keys.findPlaybackToggle(), button);
+	assert.equal(dom.findControls(document).playing, true);
+});

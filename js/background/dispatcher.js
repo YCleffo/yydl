@@ -130,6 +130,8 @@
 				batchId: batch.batchId,
 				accepted: batch.accepted,
 				failed: errors.length + batch.rejected,
+				...(batch.duplicates && { duplicates: batch.duplicates }),
+				...(!batch.accepted && batch.duplicates && { error: "Эти треки уже загружаются. Дождитесь окончания и повторите для другой папки." }),
 				errors,
 			});
 			return true;

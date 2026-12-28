@@ -364,6 +364,35 @@
 		return Array.from(map.values());
 	}
 
+	function hasUsableMedia(formats, adaptive, preferred) {
+		const matches = rep => !preferred || rep.audioTrackId === preferred;
+		if (formats.some(format => {
+			const rep = describeFormat(format, "single");
+			return rep?.url && rep.hasVideo && rep.hasAudio && matches(rep);
+		})) return true;
+		const reps = adaptive.map(format => describeFormat(format, "adaptive"));
+		return reps.some(rep => rep?.url && rep.kind === "video" && rep.container === "mp4") &&
+			reps.some(rep => rep?.url && rep.kind === "audio" && rep.container === "m4a" && matches(rep));
+	}
+
+	async function resolveProfiles(profiles, fetchProfile, { requestedAudioTrack, consume, preferred } = {}) {
+		const responses = [];
+		let formats = [], adaptive = [];
+		for (let start = 0; start < Math.min(4, profiles.length); start += 2) {
+			const pair = await Promise.all(profiles.slice(start, start + 2).map(fetchProfile));
+			for (const data of pair) {
+				if (!data) continue;
+				responses.push(data);
+				formats = mergeRawFormats(formats, data.streamingData?.formats);
+				adaptive = mergeRawFormats(adaptive, data.streamingData?.adaptiveFormats);
+				consume?.(data);
+			}
+			const audio = preferred ? preferred() : preferredAudioTrack([...formats, ...adaptive], requestedAudioTrack);
+			if (hasUsableMedia(formats, adaptive, audio)) break;
+		}
+		return { responses, formats, adaptive };
+	}
+
 	function selectEntityAudio(entity, audioTrackId) {
 		if (!entity || !audioTrackId) return entity;
 		// An unlabeled combined stream may contain the dub, so never use it as a fallback.
@@ -387,7 +416,7 @@
 		parseVideoId,
 		isTrustedMediaUrl,
 		isTrustedThumbnailUrl,
-		describeFormat,
+		describeFormat, hasUsableMedia, resolveProfiles,
 		buildThumbnailCandidates,
 		mergeRawFormats,
 		readPlayerAudioTrack,

@@ -53,6 +53,8 @@ if (isTrustedOrigin()) {
             ipcRenderer.invoke("appya:download:collection", payload),
 
         getDownloadState: () => ipcRenderer.invoke("appya:download:state"),
+        retryDownload: (jobId) => ipcRenderer.invoke("appya:download:retry", jobId),
+        openDownloadFolder: (jobId) => ipcRenderer.invoke("appya:download:folder", jobId),
         cancelDownload: (jobId) =>
             ipcRenderer.invoke("appya:download:cancel", jobId),
 

@@ -236,40 +236,12 @@
 			}
 		};
 
-		const responses = [];
-		const hasUsableMedia = () => {
-			const rawFormats = responses.flatMap((data) => data?.streamingData?.formats || []);
-			const rawAdaptive = responses.flatMap((data) => data?.streamingData?.adaptiveFormats || []);
-			const preferred = ytMedia.preferredAudioTrack([...rawFormats, ...rawAdaptive], requestedAudioTrack);
-			const matchesAudio = (rep) => !preferred || rep.audioTrackId === preferred;
-			const formats = rawFormats
-				.map((format) => ytMedia.describeFormat(format, "single"));
-			const adaptive = rawAdaptive
-				.map((format) => ytMedia.describeFormat(format, "adaptive"));
-			return formats.some((rep) => rep?.url && rep.hasVideo && rep.hasAudio && matchesAudio(rep)) ||
-				(adaptive.some((rep) => rep?.url && rep.kind === "video" && rep.container === "mp4") &&
-				adaptive.some((rep) => rep?.url && rep.kind === "audio" && rep.container === "m4a" && matchesAudio(rep)));
-		};
-		for (let start = 0; start < Math.min(4, profiles.length); start += 2) {
-			responses.push(...await Promise.all(profiles.slice(start, start + 2).map(fetchProfile)));
-			if (hasUsableMedia()) break;
-		}
-		const validResponses = responses.filter(Boolean);
-		if (!validResponses.length) return null;
-
-		let rawFormats = [];
-		let rawAdaptive = [];
+		const { responses, formats: rawFormats, adaptive: rawAdaptive } =
+			await ytMedia.resolveProfiles(profiles, fetchProfile, { requestedAudioTrack });
+		if (!responses.length) return null;
 		let details = {};
 		let microformat = null;
-		for (const data of validResponses) {
-			rawFormats = ytMedia.mergeRawFormats(
-				rawFormats,
-				data?.streamingData?.formats,
-			);
-			rawAdaptive = ytMedia.mergeRawFormats(
-				rawAdaptive,
-				data?.streamingData?.adaptiveFormats,
-			);
+		for (const data of responses) {
 			if (data.videoDetails)
 				details = { ...details, ...data.videoDetails };
 			if (data.microformat && !microformat)

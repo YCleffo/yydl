@@ -20,6 +20,18 @@
 			mime: stream.mime,
 			container: stream.container,
 		});
+		if (data.albumTitle) {
+			const item = entity.items[0];
+			const meta = request.metadata || {};
+			if (!track.publisher_metadata?.artist && !track.user?.username && meta.artist) {
+				item.metadata.artist = entity.author = meta.artist;
+			}
+			if (!track.title && meta.title) item.metadata.title = entity.title = meta.title;
+			item.metadata.genre ||= meta.genre;
+			item.metadata.year ||= meta.year;
+			item.coverUrl ||= request.coverUrl;
+			item.requireCover = Boolean(item.coverUrl);
+		}
 		const plan = core.downloadPlanner.plan({ entity, item: entity.items[0] });
 		if (!plan) throw new Error("Не удалось составить план загрузки трека");
 		// The collection already chose the folder and track number before resolving the URL.

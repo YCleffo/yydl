@@ -69,6 +69,7 @@
         "js/core/icons.js",
         "js/core/runtime.js",
         "js/core/ui.js",
+        "js/core/audio-format.js",
         "js/core/download-runner.js",
         "js/extension/download-output.js",
         "js/core/media-session.js",
@@ -77,6 +78,7 @@
         "js/core/audio-tagger.js",
         "js/sites/yandex/download-common.js",
         "js/sites/yandex/media.js",
+        "js/sites/yandex/player-dom.js",
         "js/sites/yandex/keyboard.js",
         "js/sites/yandex/content.js",
         "js/extension/download-client.js"
@@ -116,6 +118,7 @@
         "js/core/icons.js",
         "js/core/runtime.js",
         "js/core/ui.js",
+        "js/core/audio-format.js",
         "js/core/download-runner.js",
         "js/extension/download-output.js",
         "js/core/media-session.js",
@@ -140,6 +143,7 @@
         "https://www.instagram.com/*"
       ],
       "js": [
+        "js/sites/instagram/video-target.js",
         "js/sites/instagram/main.js"
       ],
       "run_at": "document_start",
@@ -165,6 +169,7 @@
         "js/core/icons.js",
         "js/core/runtime.js",
         "js/core/ui.js",
+        "js/core/audio-format.js",
         "js/core/download-runner.js",
         "js/extension/download-output.js",
         "js/core/media-session.js",
@@ -173,6 +178,7 @@
         "js/core/muxer-registry.js",
         "js/core/page-bridge.js",
         "js/sites/instagram/media.js",
+        "js/sites/instagram/video-target.js",
         "js/sites/instagram/content.js",
         "js/extension/download-client.js"
       ],
@@ -211,6 +217,7 @@
         "js/core/icons.js",
         "js/core/runtime.js",
         "js/core/ui.js",
+        "js/core/audio-format.js",
         "js/core/download-runner.js",
         "js/extension/download-output.js",
         "js/core/media-session.js",
