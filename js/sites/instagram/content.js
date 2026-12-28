@@ -4,8 +4,14 @@
 	const sites = (globalThis.appYaSites = globalThis.appYaSites || {});
 	if (!mediaApi) return;
 
-	const DOWNLOAD_SVG =
-		'<svg class="instagram-download-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v10.17l3.59-3.58L18 11l-6 6-6-6 1.41-1.41L11 13.17V3zm-5 16h12v2H6v-2z"/></svg>';
+	function renderDownloadIcon(button, label) {
+		button.innerHTML = '<svg class="instagram-download-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v10.17l3.59-3.58L18 11l-6 6-6-6 1.41-1.41L11 13.17V3zm-5 16h12v2H6v-2z"/></svg>';
+		if (label !== undefined) {
+			const span = document.createElement("span");
+			span.textContent = label;
+			button.appendChild(span);
+		}
+	}
 	const cardStates = new WeakMap();
 	const reelStates = new WeakMap();
 	const trackedCards = new Set();
@@ -1102,7 +1108,7 @@
 			if (!button) {
 				button = core.createActionButton({
 					className: "instagram-toolbar-button",
-					html: DOWNLOAD_SVG,
+					renderIcon: renderDownloadIcon,
 					onClick: async () => {
 						try {
 							const fresh = await this.resolveArticle(
@@ -1178,7 +1184,7 @@
 				if (!button) {
 					button = core.createActionButton({
 						className: "instagram-ui instagram-item-button",
-						html: DOWNLOAD_SVG,
+						renderIcon: renderDownloadIcon,
 						onClick: async () => {
 							try {
 								const fresh = await this.resolveArticle(
@@ -1608,9 +1614,11 @@
 				const muted = Boolean(video.muted) || level === 0;
 				volumeBtn.setAttribute("aria-label", muted ? "Включить звук" : "Выключить звук");
 				volumeBtn.setAttribute("aria-pressed", String(muted));
-				volumeBtn.innerHTML = muted
-					? '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13 1 4 4m0-4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
-					: '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm12-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+				if (muted) {
+					volumeBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13 1 4 4m0-4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+				} else {
+					volumeBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm12-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+				}
 				volumeSlider.value = String(muted ? 0 : level);
 				volumeSlider.style?.setProperty?.("--volume-pct", (muted ? 0 : level * 100) + "%");
 			};
@@ -1796,9 +1804,11 @@
 					" / " +
 					this.formatVideoTime(dur);
 				const isPaused = Boolean(video.paused);
-				playBtn.innerHTML = isPaused
-					? '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><polygon points="6,4 20,12 6,20" fill="currentColor"/></svg>'
-					: '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><rect x="6" y="4" width="4" height="16" fill="currentColor"/><rect x="14" y="4" width="4" height="16" fill="currentColor"/></svg>';
+				if (isPaused) {
+					playBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><polygon points="6,4 20,12 6,20" fill="currentColor"/></svg>';
+				} else {
+					playBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><rect x="6" y="4" width="4" height="16" fill="currentColor"/><rect x="14" y="4" width="4" height="16" fill="currentColor"/></svg>';
+				}
 				playBtn.setAttribute(
 					"aria-label",
 					isPaused ? "Воспроизведение" : "Пауза",
@@ -1806,9 +1816,11 @@
 				updateVolumeUi();
 
 				const isFs = isCurrentlyFullscreen();
-				fsBtn.innerHTML = isFs
-					? '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z" fill="currentColor"/></svg>'
-					: '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" fill="currentColor"/></svg>';
+				if (isFs) {
+					fsBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z" fill="currentColor"/></svg>';
+				} else {
+					fsBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" fill="currentColor"/></svg>';
+				}
 			};
 
 			controls._updateUi = updateUi;
@@ -2211,7 +2223,7 @@
 			if (!button) {
 				button = core.createActionButton({
 					className: "instagram-ui instagram-story-button instagram-story-toolbar-button",
-					html: DOWNLOAD_SVG,
+					renderIcon: renderDownloadIcon,
 					ariaLabel: "Скачать историю",
 					title: "Скачать историю",
 					onClick: async () => {
@@ -2260,7 +2272,7 @@
 			const button = core.createActionButton({
 				className:
 					"instagram-ui instagram-story-button instagram-story-fallback-button",
-				html: DOWNLOAD_SVG,
+				renderIcon: renderDownloadIcon,
 				ariaLabel: "Скачать историю",
 				title: "Скачать историю",
 				onClick: async () => {
@@ -2687,7 +2699,7 @@
 				download.type = "button";
 				download.className =
 					"instagram-reel-action instagram-reel-download";
-				download.innerHTML = `${DOWNLOAD_SVG}<span></span>`;
+				renderDownloadIcon(download, "");
 				download.addEventListener("click", async (event) => {
 					event.preventDefault();
 					event.stopPropagation();
@@ -2859,7 +2871,7 @@
 				audioButton.type = "button";
 				audioButton.className = "instagram-reel-action instagram-reel-audio";
 				audioButton.dataset.kind = "audio";
-				audioButton.innerHTML = `${DOWNLOAD_SVG}<span>Аудио</span>`;
+				renderDownloadIcon(audioButton, "Аудио");
 				audioButton.title = "Скачать аудиодорожку (M4A)";
 				audioButton.addEventListener("click", async (event) => {
 					event.preventDefault(); event.stopPropagation();
@@ -2893,7 +2905,7 @@
 			if (!heading?.parentElement) return null;
 			button = core.createActionButton({
 				className: "instagram-ui instagram-audio-download",
-				html: DOWNLOAD_SVG + "<span>Скачать аудио</span>",
+				renderIcon: (button) => renderDownloadIcon(button, "Скачать аудио"),
 				onClick: async () => {
 					try {
 						await this.downloadCurrent("audio");
@@ -3216,7 +3228,7 @@
 					const button = document.createElement("button");
 					button.type = "button";
 					button.className = "instagram-ui instagram-item-button";
-					button.innerHTML = DOWNLOAD_SVG;
+					renderDownloadIcon(button);
 					button.dataset.itemId = binding.itemId;
 					button.title =
 						binding.kind === "video"

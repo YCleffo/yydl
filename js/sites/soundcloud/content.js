@@ -1,8 +1,16 @@
 (() => {
+	function renderDownloadLabel(button, text) {
+		core.icons.render(button, "download");
+		const label = document.createElement("span");
+		label.className = "yyidl-sc-label";
+		label.textContent = text;
+		button.appendChild(label);
+	}
+
 	const core = (globalThis.appYaCore = globalThis.appYaCore || {});
 	const sites = (globalThis.appYaSites = globalThis.appYaSites || {});
 	const main = globalThis.appYaSoundcloudMain;
-	const LOG_PREFIX = "[YYIdl/SoundCloud:Content]";
+	const LOG_PREFIX = "[yydl/SoundCloud:Content]";
 	console.info(`${LOG_PREFIX} SoundCloud content script loaded on`, globalThis.location?.href);
 
 	core.assertCapabilities(
@@ -373,9 +381,7 @@
 				playerBtn.dataset.yyidlOwned = "true";
 				playerBtn.title = "Скачать текущий трек (AppYa)";
 				playerBtn.setAttribute("aria-label", "Скачать текущий трек");
-				playerBtn.innerHTML = `<div>${
-					core.icons?.get("download") || ""
-				}</div>`;
+				core.icons.render(playerBtn.appendChild(document.createElement("div")), "download");
 				playerBtn.addEventListener("click", async (e) => {
 					e.preventDefault();
 					e.stopPropagation();
@@ -421,9 +427,7 @@
 						"yyidl-sc-collection-button sc-button sc-button-medium yyidl-owned";
 					collBtn.dataset.yyidlOwned = "true";
 					collBtn.title = "Скачать альбом/плейлист целиком";
-					collBtn.innerHTML = `${
-						core.icons?.get("download") || ""
-					}<span class="yyidl-sc-label">Скачать все</span>`;
+					renderDownloadLabel(collBtn, "Скачать все");
 					collBtn.addEventListener("click", async (e) => {
 						e.preventDefault();
 						e.stopPropagation();
@@ -452,9 +456,7 @@
 						"yyidl-sc-btn yyidl-sc-hero-button sc-button sc-button-medium yyidl-owned";
 					heroBtn.dataset.yyidlOwned = "true";
 					heroBtn.title = "Скачать трек";
-					heroBtn.innerHTML = `${
-						core.icons?.get("download") || ""
-					}<span class="yyidl-sc-label">Скачать</span>`;
+					renderDownloadLabel(heroBtn, "Скачать");
 					heroBtn.addEventListener("click", async (e) => {
 						e.preventDefault();
 						e.stopPropagation();
@@ -485,7 +487,7 @@
 						"yyidl-sc-track-button sc-button sc-button-small yyidl-owned";
 					rowBtn.dataset.yyidlOwned = "true";
 					rowBtn.title = "Скачать этот трек";
-					rowBtn.innerHTML = core.icons?.get("download") || "";
+					core.icons.render(rowBtn, "download");
 					rowBtn.addEventListener("click", async (e) => {
 						e.preventDefault();
 						e.stopPropagation();
@@ -541,9 +543,7 @@
 						tileBtn.dataset.yyidlOwned = "true";
 						tileBtn.title = "Скачать (AppYa)";
 						tileBtn.setAttribute("aria-label", "Скачать");
-						tileBtn.innerHTML = `<div>${
-							core.icons?.get("download") || ""
-						}</div>`;
+						core.icons.render(tileBtn.appendChild(document.createElement("div")), "download");
 						tileBtn.addEventListener("click", async (e) => {
 							e.preventDefault();
 							e.stopPropagation();
@@ -587,9 +587,7 @@
 						"yyidl-sc-btn yyidl-sc-card-button sc-button sc-button-small sc-button-responsive yyidl-owned";
 					cardBtn.dataset.yyidlOwned = "true";
 					cardBtn.title = "Скачать";
-					cardBtn.innerHTML = `${
-						core.icons?.get("download") || ""
-					}<span class="yyidl-sc-label">Скачать</span>`;
+					renderDownloadLabel(cardBtn, "Скачать");
 					cardBtn.addEventListener("click", async (e) => {
 						e.preventDefault();
 						e.stopPropagation();

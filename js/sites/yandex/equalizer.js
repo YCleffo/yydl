@@ -3,18 +3,6 @@
 	if (globalThis.__APPYA_YANDEX_EQUALIZER_INITIALIZED__) return;
 	globalThis.__APPYA_YANDEX_EQUALIZER_INITIALIZED__ = true;
 	const appYa = (globalThis.appYa ||= {});
-	const escapeHtml = (value) =>
-		String(value).replace(
-			/[&<>"']/g,
-			(char) =>
-				({
-					"&": "&amp;",
-					"<": "&lt;",
-					">": "&gt;",
-					'"': "&quot;",
-					"'": "&#39;",
-				})[char],
-		);
 	function findNativeSoundSettingsButton() {
 		return globalThis.appYaYandexDom?.findNativeSoundSettingsButton() || null;
 	}
@@ -943,19 +931,77 @@
 			this.applyPreset("system-flat");
 		},
 
-		createStudioMarkup() {
-			const bandsHtml = EQ_BAND_FREQUENCIES_HZ.map((freq, idx) => {
-				const val = this.bands[idx] !== undefined ? this.bands[idx] : 0;
-				const label = EQ_BAND_LABELS[idx];
-				return `<div class="yandex-studio-band" data-band-index="${idx}" title="ПКМ — сбросить ${label} в 0 дБ"><div class="yandex-studio-band-val" title="${formatDb(val, true)}">${formatDb(val, true)}</div><button type="button" class="yandex-studio-step-btn yandex-studio-step-up" aria-label="${label} увеличить" title="${label} +">+</button><div class="yandex-studio-slider-wrap"><div class="yandex-studio-serif"></div><input type="range" class="yandex-studio-slider" min="${EQ_BAND_MIN_DB}" max="${EQ_BAND_MAX_DB}" step="0.1" value="${val}" aria-label="${label}"></div><button type="button" class="yandex-studio-step-btn yandex-studio-step-down" aria-label="${label} уменьшить" title="${label} -">-</button><span class="yandex-studio-band-label">${label}</span></div>`;
-			}).join("");
-
-			return `<div class="yandex-studio-eq-root ${!this.enabled ? "yandex-eq-disabled" : ""}">
-				<div class="yandex-studio-preamp-row"><div class="yandex-studio-preamp-head"><span class="yandex-studio-preamp-title">Предусиление (Preamp)</span><span class="yandex-studio-preamp-val">${formatDb(this.preampDb, true)}</span></div><div class="yandex-studio-preamp-slider-row"><span class="yandex-studio-limit">-25 дБ</span><button type="button" class="yandex-studio-step-btn yandex-preamp-step-down">-</button><div class="yandex-studio-preamp-slider-wrap"><input type="range" class="yandex-studio-preamp-slider" min="${EQ_PREAMP_MIN_DB}" max="${EQ_PREAMP_MAX_DB}" step="0.1" value="${this.preampDb}" aria-label="Предусиление"></div><button type="button" class="yandex-preamp-step-btn yandex-studio-step-btn yandex-preamp-step-up">+</button><span class="yandex-studio-limit">+20 дБ</span></div><div class="yandex-studio-protection-status">${this.getProtectionLabel()}</div></div>
-				<div class="yandex-studio-bands-scroll"><div class="yandex-studio-bands-track">${bandsHtml}</div></div>
-				<div class="yandex-studio-presets-row"><div class="yandex-studio-preset-dropdown-wrap"><button type="button" class="yandex-studio-preset-trigger" aria-expanded="false"><span class="yandex-studio-preset-text">${this.getPresetName()}</span><svg class="yandex-eq-chevron" viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><path d="M4.2 6.3a.75.75 0 0 1 1.06 0L8 9.04l2.74-2.74a.75.75 0 1 1 1.06 1.06l-3.27 3.27a.75.75 0 0 1-1.06 0L4.2 7.36a.75.75 0 0 1 0-1.06z"/></svg></button><div class="yandex-studio-presets-menu" hidden></div></div><button type="button" class="yandex-studio-btn-add-preset" title="Сохранить текущие настройки как пресет">+</button></div>
-				<div class="yandex-studio-dynamics-panel"><div class="yandex-studio-dynamics-toggles"><label class="yandex-studio-check-label"><input type="checkbox" class="yandex-opt-bands" ${this.bandsEnabled ? "checked" : ""}><span>Полосы</span></label><label class="yandex-studio-check-label"><input type="checkbox" class="yandex-opt-dynamics" ${this.dynamicsEnabled ? "checked" : ""}><span title="Сдерживает пики после эквалайзера. Не выравнивает громкость разных треков.">Защита от перегруза</span></label></div><div class="yandex-studio-audio-help">Предусиление меняет громкость. Защита приглушает пики, когда сигнал слишком громкий.</div></div>
-			</div>`;
+		createStudio(doc = document) {
+			const root = doc.createElement("div");
+			root.className = "yandex-studio-eq-root";
+			root.innerHTML = `
+				<div class="yandex-studio-preamp-row">
+					<div class="yandex-studio-preamp-head">
+						<span class="yandex-studio-preamp-title">Предусиление (Preamp)</span>
+						<span class="yandex-studio-preamp-val"></span>
+					</div>
+					<div class="yandex-studio-preamp-slider-row">
+						<span class="yandex-studio-limit">-25 дБ</span>
+						<button type="button" class="yandex-studio-step-btn yandex-preamp-step-down">-</button>
+						<div class="yandex-studio-preamp-slider-wrap">
+							<input type="range" class="yandex-studio-preamp-slider" step="0.1" aria-label="Предусиление">
+						</div>
+						<button type="button" class="yandex-preamp-step-btn yandex-studio-step-btn yandex-preamp-step-up">+</button>
+						<span class="yandex-studio-limit">+20 дБ</span>
+					</div>
+					<div class="yandex-studio-protection-status"></div>
+				</div>
+				<div class="yandex-studio-bands-scroll"><div class="yandex-studio-bands-track"></div></div>
+				<div class="yandex-studio-presets-row">
+					<div class="yandex-studio-preset-dropdown-wrap">
+						<button type="button" class="yandex-studio-preset-trigger" aria-expanded="false">
+							<span class="yandex-studio-preset-text"></span>
+							<svg class="yandex-eq-chevron" viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><path d="M4.2 6.3a.75.75 0 0 1 1.06 0L8 9.04l2.74-2.74a.75.75 0 1 1 1.06 1.06l-3.27 3.27a.75.75 0 0 1-1.06 0L4.2 7.36a.75.75 0 0 1 0-1.06z"/></svg>
+						</button>
+						<div class="yandex-studio-presets-menu" hidden></div>
+					</div>
+					<button type="button" class="yandex-studio-btn-add-preset" title="Сохранить текущие настройки как пресет">+</button>
+				</div>
+				<div class="yandex-studio-dynamics-panel">
+					<div class="yandex-studio-dynamics-toggles">
+						<label class="yandex-studio-check-label"><input type="checkbox" class="yandex-opt-bands"><span>Полосы</span></label>
+						<label class="yandex-studio-check-label"><input type="checkbox" class="yandex-opt-dynamics"><span title="Сдерживает пики после эквалайзера. Не выравнивает громкость разных треков.">Защита от перегруза</span></label>
+					</div>
+					<div class="yandex-studio-audio-help">Предусиление меняет громкость. Защита приглушает пики, когда сигнал слишком громкий.</div>
+				</div>`;
+			const preamp = root.querySelector(".yandex-studio-preamp-slider");
+			preamp.min = EQ_PREAMP_MIN_DB;
+			preamp.max = EQ_PREAMP_MAX_DB;
+			const track = root.querySelector(".yandex-studio-bands-track");
+			EQ_BAND_LABELS.forEach((label, index) => {
+				const band = doc.createElement("div");
+				band.className = "yandex-studio-band";
+				band.dataset.bandIndex = index;
+				band.title = `ПКМ — сбросить ${label} в 0 дБ`;
+				band.innerHTML = `
+					<div class="yandex-studio-band-val"></div>
+					<button type="button" class="yandex-studio-step-btn yandex-studio-step-up">+</button>
+					<div class="yandex-studio-slider-wrap">
+						<div class="yandex-studio-serif"></div>
+						<input type="range" class="yandex-studio-slider" step="0.1">
+					</div>
+					<button type="button" class="yandex-studio-step-btn yandex-studio-step-down">-</button>
+					<span class="yandex-studio-band-label"></span>`;
+				const slider = band.querySelector("input");
+				slider.min = EQ_BAND_MIN_DB;
+				slider.max = EQ_BAND_MAX_DB;
+				slider.setAttribute("aria-label", label);
+				const up = band.querySelector(".yandex-studio-step-up");
+				const down = band.querySelector(".yandex-studio-step-down");
+				up.title = label + " +";
+				down.title = label + " -";
+				up.setAttribute("aria-label", label + " увеличить");
+				down.setAttribute("aria-label", label + " уменьшить");
+				band.querySelector(".yandex-studio-band-label").textContent = label;
+				track.appendChild(band);
+			});
+			this.syncStudio(root);
+			return root;
 		},
 
 		bindStudioEvents(container) {
@@ -1155,20 +1201,29 @@
 		},
 
 		renderPresetMenuItems(menuEl) {
-			menuEl.innerHTML = this.presets
-				.map((p) => {
-					const isCur = p.id === this.presetId;
-					const del = !p.system
-						? `<button type="button" class="yandex-preset-del" data-del-id="${p.id}" title="Удалить">×</button>`
-						: "";
-					const chk = isCur
-						? '<svg class="yandex-eq-preset-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8.5l3.5 3.5 6.5-7"/></svg>'
-						: "";
-					return `<div class="yandex-eq-preset-item ${isCur ? "yandex-eq-preset-active" : ""}" data-preset-id="${p.id}"><span>${escapeHtml(p.name)}</span><div class="yandex-preset-item-actions">${del}${chk}</div></div>`;
-				})
-				.join("");
-
-			menuEl.querySelectorAll(".yandex-eq-preset-item").forEach((item) => {
+			const doc = menuEl.ownerDocument || document;
+			menuEl.textContent = "";
+			for (const preset of this.presets) {
+				const item = doc.createElement("div");
+				item.className = "yandex-eq-preset-item";
+				item.dataset.presetId = preset.id;
+				item.innerHTML = '<span></span><div class="yandex-preset-item-actions"></div>';
+				item.querySelector("span").textContent = preset.name;
+				const actions = item.querySelector(".yandex-preset-item-actions");
+				if (preset.id === this.presetId) {
+					item.classList.add("yandex-eq-preset-active");
+					actions.innerHTML = '<svg class="yandex-eq-preset-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8.5l3.5 3.5 6.5-7"/></svg>';
+				}
+				if (!preset.system) {
+					const del = doc.createElement("button");
+					del.type = "button";
+					del.className = "yandex-preset-del";
+					del.dataset.delId = preset.id;
+					del.title = "Удалить";
+					del.textContent = "×";
+					actions.insertBefore(del, actions.firstChild);
+				}
+				menuEl.appendChild(item);
 				item.addEventListener("click", (e) => {
 					const delBtn = e.target.closest(".yandex-preset-del");
 					if (delBtn) {
@@ -1186,51 +1241,55 @@
 							?.setAttribute("aria-expanded", "false");
 					}
 				});
-			});
+			}
+		},
+
+		syncStudio(root) {
+			root.classList.toggle("yandex-eq-disabled", !this.enabled);
+			const pv = root.querySelector(".yandex-studio-preamp-val");
+			const ps = root.querySelector(
+				".yandex-studio-preamp-slider",
+			);
+			if (pv) pv.textContent = formatDb(this.preampDb, true);
+			if (ps) ps.value = this.preampDb;
+			const status = root.querySelector(".yandex-studio-protection-status");
+			if (status) status.textContent = this.getProtectionLabel();
+			root.querySelectorAll(".yandex-studio-band").forEach(
+				(bandEl) => {
+					const idx = Number(bandEl.dataset.bandIndex);
+					const val =
+						this.bands[idx] !== undefined
+							? this.bands[idx]
+							: 0;
+					const sl = bandEl.querySelector(
+						".yandex-studio-slider",
+					);
+					const vl = bandEl.querySelector(
+						".yandex-studio-band-val",
+					);
+					if (sl) sl.value = val;
+					if (vl) {
+						vl.textContent = formatDb(val, true);
+						vl.title = formatDb(val, true);
+					}
+				},
+			);
+			const pt = root.querySelector(".yandex-studio-preset-text");
+			if (pt) pt.textContent = this.getPresetName();
+			root.querySelector(".yandex-opt-bands").checked = this.bandsEnabled;
+			root.querySelector(".yandex-opt-dynamics").checked = this.dynamicsEnabled;
+		},
+
+		syncToggle(toggle) {
+			toggle.classList.toggle("yandex-eq-switch-active", this.enabled);
+			toggle.setAttribute("aria-checked", String(this.enabled));
+			toggle.setAttribute("aria-label", `${this.enabled ? "Выключить" : "Включить"} эквалайзер`);
 		},
 
 		updateUiViews() {
 			if (typeof document === "undefined") return;
-			document.querySelectorAll(".yandex-eq-switch").forEach((toggle) => {
-				toggle.classList.toggle("yandex-eq-switch-active", this.enabled);
-				toggle.setAttribute("aria-checked", String(this.enabled));
-				toggle.setAttribute("aria-label", `${this.enabled ? "Выключить" : "Включить"} эквалайзер`);
-			});
-			document
-				.querySelectorAll(".yandex-studio-eq-root")
-				.forEach((root) => {
-					root.classList.toggle("yandex-eq-disabled", !this.enabled);
-					const pv = root.querySelector(".yandex-studio-preamp-val");
-					const ps = root.querySelector(
-						".yandex-studio-preamp-slider",
-					);
-					if (pv) pv.textContent = formatDb(this.preampDb, true);
-					if (ps) ps.value = this.preampDb;
-					const status = root.querySelector(".yandex-studio-protection-status");
-					if (status) status.textContent = this.getProtectionLabel();
-					root.querySelectorAll(".yandex-studio-band").forEach(
-						(bandEl) => {
-							const idx = Number(bandEl.dataset.bandIndex);
-							const val =
-								this.bands[idx] !== undefined
-									? this.bands[idx]
-									: 0;
-							const sl = bandEl.querySelector(
-								".yandex-studio-slider",
-							);
-							const vl = bandEl.querySelector(
-								".yandex-studio-band-val",
-							);
-							if (sl) sl.value = val;
-							if (vl) {
-								vl.textContent = formatDb(val, true);
-								vl.title = formatDb(val, true);
-							}
-						},
-					);
-					const pt = root.querySelector(".yandex-studio-preset-text");
-					if (pt) pt.textContent = this.getPresetName();
-				});
+			document.querySelectorAll(".yandex-eq-switch").forEach((toggle) => this.syncToggle(toggle));
+			document.querySelectorAll(".yandex-studio-eq-root").forEach((root) => this.syncStudio(root));
 			document
 				.querySelectorAll(".yandex-native-eq-replacement")
 				.forEach((w) => {
@@ -1404,7 +1463,7 @@
 				if (eqContainer?.parentNode)
 					eqContainer.parentNode.insertBefore(wrapper, eqContainer);
 				else if (eqParent) eqParent.appendChild(wrapper);
-				wrapper.innerHTML = this.createStudioMarkup();
+				wrapper.appendChild(this.createStudio(doc));
 				this.bindStudioEvents(wrapper);
 			}
 			if (wrapper) this.hideNativeElements(modalEl);
@@ -1490,7 +1549,9 @@
 		dialog.setAttribute("role", "dialog");
 		dialog.setAttribute("aria-modal", "true");
 		dialog.setAttribute("aria-label", "Эквалайзер AppYa");
-		dialog.innerHTML = `<div class="appya-vibe-settings-header"><h2>Настройки звука</h2><button type="button" class="appya-vibe-settings-close" aria-label="Закрыть настройки звука">×</button></div><div class="appya-vibe-settings-toggle"><h3>Эквалайзер</h3><button type="button" class="yandex-studio-reset-btn">Сброс</button><button type="button" class="yandex-eq-switch ${this.enabled ? "yandex-eq-switch-active" : ""}" role="switch" aria-label="${this.enabled ? "Выключить" : "Включить"} эквалайзер" aria-checked="${this.enabled}"><span class="yandex-eq-switch-track"><span class="yandex-eq-switch-thumb"></span></span></button></div>${this.createStudioMarkup()}`;
+		dialog.innerHTML = `<div class="appya-vibe-settings-header"><h2>Настройки звука</h2><button type="button" class="appya-vibe-settings-close" aria-label="Закрыть настройки звука">×</button></div><div class="appya-vibe-settings-toggle"><h3>Эквалайзер</h3><button type="button" class="yandex-studio-reset-btn">Сброс</button><button type="button" class="yandex-eq-switch" role="switch"><span class="yandex-eq-switch-track"><span class="yandex-eq-switch-thumb"></span></span></button></div>`;
+		this.syncToggle(dialog.querySelector(".yandex-eq-switch"));
+		dialog.appendChild(this.createStudio());
 		overlay.appendChild(dialog);
 		document.body.appendChild(overlay);
 		this.bindStudioEvents(dialog);

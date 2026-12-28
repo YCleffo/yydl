@@ -281,50 +281,8 @@ describe("YouTube adapter", () => {
 	});
 
 	test("injects one video and thumbnail action and updates them across SPA video changes", async () => {
-		class Button {
-			constructor() {
-				this.dataset = {};
-				this.attributes = {};
-				this.listeners = {};
-				this.className = "";
-				this.disabled = false;
-				this.parentNode = null;
-			}
-			setAttribute(key, value) {
-				this.attributes[key] = String(value);
-				if (key.startsWith("data-"))
-					this.dataset[
-						key
-							.slice(5)
-							.replace(/-([a-z])/g, (_, c) => c.toUpperCase())
-					] = String(value);
-			}
-			addEventListener(name, fn) {
-				this.listeners[name] = fn;
-			}
-			remove() {
-				if (this.parentNode)
-					this.parentNode.children = this.parentNode.children.filter(
-						(x) => x !== this,
-					);
-			}
-			async click() {
-				await this.listeners.click({
-					preventDefault() {},
-					stopPropagation() {},
-				});
-			}
-		}
-		const actionRoot = {
-			children: [],
-			appendChild(button) {
-				if (button.parentNode)
-					button.parentNode.children =
-						button.parentNode.children.filter((x) => x !== button);
-				this.children.push(button);
-				button.parentNode = this;
-			},
-		};
+		const { MockElement } = require("./fixtures/yandex-player.js");
+		const actionRoot = new MockElement("div");
 		globalThis.document = {
 			querySelector: () => actionRoot,
 			querySelectorAll: (selector) =>
@@ -333,7 +291,7 @@ describe("YouTube adapter", () => {
 						selector.includes('^="youtube-"') ||
 						selector.includes(button.dataset.appyaDownload),
 				),
-			createElement: () => new Button(),
+			createElement: (tag) => new MockElement(tag),
 		};
 		const tasks = [];
 		const resolves = [];

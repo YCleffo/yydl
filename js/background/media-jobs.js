@@ -619,11 +619,10 @@
 		tracker.interruptTab(tabId).catch(() => {});
 	});
 
-	if (
-		typeof chrome !== "undefined" &&
-		chrome.downloads?.onDeterminingFilename?.addListener
-	) {
-		chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+	// Firefox uses the filename passed to downloads.download directly.
+	const filenameEvent = globalThis.chrome?.downloads?.onDeterminingFilename;
+	if (filenameEvent?.addListener) {
+		filenameEvent.addListener((item, suggest) => {
 			if (item.filename && /\.txt$/i.test(item.filename)) {
 				tracker
 					.load()

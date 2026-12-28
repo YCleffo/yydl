@@ -7,7 +7,7 @@
 		ariaLabel,
 		title,
 		icons,
-		html,
+		renderIcon,
 		onClick,
 		dataset = {},
 		type = "button",
@@ -20,11 +20,8 @@
 		button.setAttribute("aria-label", ariaLabel || "Скачать");
 		button.setAttribute("title", title || ariaLabel || "Скачать");
 		button.setAttribute("aria-busy", "false");
-		button.innerHTML =
-			html ||
-			icons?.get("download") ||
-			globalThis.appYa?.icons?.get("download") ||
-			"";
+		if (renderIcon) renderIcon(button);
+		else (icons || core.icons)?.render?.(button, "download");
 		for (const [key, value] of Object.entries(dataset))
 			if (value != null) button.dataset[key] = value;
 		if (onClick)
@@ -99,31 +96,25 @@
 		].includes(phase);
 		button.setAttribute("aria-busy", String(button.disabled));
 
+		const iconSupplier = options.icons || globalThis.appYa?.icons;
 		if (label) {
 			let labelNode =
 				button.querySelector?.(`.${labelClassName}`) || null;
-			let iconNode =
+			const iconNode =
 				button.querySelector?.(".yyidl-download-icon") ||
 				button.querySelector?.(".appYa-download-icon") ||
 				button.querySelector?.(".appya-download-icon") ||
 				null;
-			const iconSupplier = options.icons || globalThis.appYa?.icons;
 			if (!labelNode || !iconNode) {
-				const icon = iconSupplier?.get?.(iconName) || "";
-				button.innerHTML = `${icon}<span class="${labelClassName}"></span>`;
-				labelNode = button.querySelector?.(`.${labelClassName}`);
-				button.dataset.appyaIcon = iconName;
+				iconSupplier?.render?.(button, iconName);
+				labelNode = document.createElement("span");
+				labelNode.className = labelClassName;
+				button.appendChild(labelNode);
 			} else if (button.dataset.appyaIcon !== iconName) {
-				const nextIcon = iconSupplier?.create?.(iconName) || null;
-				if (nextIcon && typeof iconNode.replaceWith === "function") {
-					iconNode.replaceWith(nextIcon);
-				} else {
-					const icon = iconSupplier?.get?.(iconName) || "";
-					button.innerHTML = `${icon}<span class="${labelClassName}"></span>`;
-					labelNode = button.querySelector?.(`.${labelClassName}`);
-				}
-				button.dataset.appyaIcon = iconName;
+				const nextIcon = iconSupplier?.create?.(iconName);
+				if (nextIcon) iconNode.replaceWith(nextIcon);
 			}
+			button.dataset.appyaIcon = iconName;
 			if (
 				button.dataset.appyaLabel !== String(label) ||
 				labelNode?.textContent !== String(label)
@@ -140,10 +131,8 @@
 			}
 			button.setAttribute("aria-label", label);
 		} else {
-			const icon =
-				(options.icons || globalThis.appYa?.icons)?.get?.(iconName) ||
-				"";
-			button.innerHTML = icon;
+			iconSupplier?.render?.(button, iconName);
+			button.dataset.appyaIcon = iconName;
 			if (phase === "error")
 				button.setAttribute(
 					"aria-label",
@@ -408,9 +397,8 @@
 		if (role) item.setAttribute("role", role);
 		if (tabIndex != null) item.setAttribute("tabindex", String(tabIndex));
 		if (className) item.className = className;
-		if (icon || label) {
-			item.innerHTML = `${icon || ""}${label || ""}`;
-		}
+		if (icon) core.icons?.render(item, icon);
+		if (label) item.append(String(label));
 		return item;
 	};
 })();

@@ -392,7 +392,7 @@
 				closeBtn.setAttribute("aria-label", "Закрыть рекомендации");
 				closeBtn.title = "Закрыть";
 				closeBtn.className = "yandex-vibe-grid-close";
-				closeBtn.innerHTML = appYa.icons.get("close");
+				appYa.icons.render(closeBtn, "close");
 				grid.insertBefore(closeBtn, grid.firstChild);
 				closeBtn.addEventListener("click", (e) => {
 					e.preventDefault?.();
@@ -409,10 +409,11 @@
 
 			const overlay = document.createElement("div");
 			overlay.className = "yandex-radio-modal-overlay";
-			const closeSvg = appYa.icons ? appYa.icons.get("close") : "";
-			overlay.innerHTML = `<div class="yandex-radio-modal-card"><div class="yandex-radio-modal-header"><div class="yandex-radio-modal-title">Моя волна: станции и настроение</div><button type="button" class="yandex-radio-modal-close" aria-label="Закрыть">${closeSvg}</button></div><div class="yandex-radio-modal-grid"></div></div>`;
+			overlay.innerHTML = `<div class="yandex-radio-modal-card"><div class="yandex-radio-modal-header"><div class="yandex-radio-modal-title">Моя волна: станции и настроение</div><button type="button" class="yandex-radio-modal-close" aria-label="Закрыть"></button></div><div class="yandex-radio-modal-grid"></div></div>`;
 			const card = overlay.firstElementChild;
-			card.querySelector(".yandex-radio-modal-close").addEventListener(
+			const closeButton = card.querySelector(".yandex-radio-modal-close");
+			appYa.icons.render(closeButton, "close");
+			closeButton.addEventListener(
 				"click",
 				() => closeVibeRadioModal(),
 			);
@@ -532,8 +533,9 @@
 			};
 
 			if (addedCount === 0) {
-				const spinnerSvg = appYa.icons ? appYa.icons.get("spinner") : "";
-				grid.innerHTML = `<div class="yandex-radio-modal-empty">${spinnerSvg}Загрузка станций...</div>`;
+				grid.innerHTML = '<div class="yandex-radio-modal-empty">Загрузка станций...</div>';
+				const empty = grid.firstElementChild;
+				empty.insertBefore(appYa.icons.create("spinner"), empty.firstChild);
 
 				let attempts = 0;
 				pollTimer = setInterval(() => {
@@ -595,16 +597,17 @@
 		const collapsedSidebarSelector = '[class*="Navbar_root_collapsed__"]';
 		let dismissSidebarTooltip = null;
 
-		const createSidebarItem = (className, label, icon, activate) => {
+		const createSidebarItem = (className, label, renderIcon, activate) => {
 			const item = document.createElement("li");
 			item.className = "appya-sidebar-item " + className;
 			item.setAttribute("aria-current", "false");
-			item.innerHTML = '<button type="button" class="appya-sidebar-button" aria-label="' + label + '">' +
-				'<span class="appya-sidebar-icon" aria-hidden="true">' + icon + '</span>' +
-				'<span class="appya-sidebar-label">' + label + '</span></button>';
+			item.innerHTML = '<button type="button" class="appya-sidebar-button"><span class="appya-sidebar-icon" aria-hidden="true"></span><span class="appya-sidebar-label"></span></button>';
 
 			const button = item.querySelector("button");
+			button.setAttribute("aria-label", label);
+			item.querySelector(".appya-sidebar-label").textContent = label;
 			const iconAnchor = item.querySelector(".appya-sidebar-icon");
+			renderIcon(iconAnchor);
 			let hideTooltip = null;
 			const show = () => {
 				const navbar = item.closest(collapsedSidebarSelector);
@@ -678,10 +681,11 @@
 			return item;
 		};
 
-		const sidebarRecommendationsIcon =
-			'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">' +
-			'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>' +
-			'<rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
+		const renderRecommendationsIcon = (anchor) => {
+			anchor.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">' +
+				'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>' +
+				'<rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
+		};
 
 		function syncNavbarVibeRecsItem() {
 			if (typeof document === "undefined") return;
@@ -722,7 +726,7 @@
 			}
 
 			if (!recsNavItem && vibeNavItem) {
-				recsNavItem = createSidebarItem("yandex-nav-vibe-recs", "Рекомендации", sidebarRecommendationsIcon, () => {
+				recsNavItem = createSidebarItem("yandex-nav-vibe-recs", "Рекомендации", renderRecommendationsIcon, () => {
 					const onVibe =
 						Boolean(
 							document.querySelector('[class*="VibePage_root__"]'),
@@ -1271,15 +1275,16 @@
 				});
 			}
 			item.classList.add("yandex-menu-item");
-			const downloadSvg = appYa.icons ? appYa.icons.get("download") : "";
+			let content = item;
 			if (referenceItem?.firstElementChild?.tagName === "SPAN") {
 				const span = document.createElement("span");
 				referenceItem.firstElementChild.classList.forEach((cls) =>
 					span.classList.add(cls),
 				);
-				span.innerHTML = `${downloadSvg}${label}`;
-				item.appendChild(span);
-			} else item.innerHTML = `${downloadSvg}${label}`;
+				content = item.appendChild(span);
+			}
+			appYa.icons.render(content, "download");
+			content.append(label);
 
 			item.addEventListener("click", async (e) => {
 				e.preventDefault();

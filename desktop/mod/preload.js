@@ -24,6 +24,16 @@ if (isTrustedOrigin()) {
         updateSettings: (partial) =>
             ipcRenderer.invoke("appya:settings:update", partial),
 
+        onSettingsNavigation: (callback) => {
+            if (typeof callback !== "function") return () => {};
+            const listener = (_event, direction) => callback(direction);
+            ipcRenderer.on("appya:settings:step", listener);
+            ipcRenderer.send("appya:settings:navigation", true);
+            return () => {
+                ipcRenderer.removeListener("appya:settings:step", listener);
+                ipcRenderer.send("appya:settings:navigation", false);
+            };
+        },
         getWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:screens"),
         identifyWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:identify"),
         onWallpaperScreensChanged: (callback) => {

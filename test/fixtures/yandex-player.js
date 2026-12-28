@@ -179,7 +179,19 @@ class MockElement {
 		if (name.startsWith("data-")) delete this.dataset[dataKey(name)];
 	}
 
+	append(...nodes) {
+		for (const node of nodes) {
+			if (typeof node === "string") {
+				const text = new MockElement("span");
+				text.nodeType = 3;
+				text.textContent = node;
+				this.appendChild(text);
+			} else this.appendChild(node);
+		}
+	}
+
 	appendChild(child) {
+		if (this._textContent === "") delete this._textContent;
 		if (child.parentNode) child.parentNode.removeChild(child);
 		child.parentNode = this;
 		this.childNodes.push(child);

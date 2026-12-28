@@ -47,6 +47,7 @@ function normalizeUpdate(data) {
     update.source = typeof data.source === "string" ? data.source.trim().slice(0, 180) : "";
     update.liked = data.liked === true;
     update.listeners = Number.isSafeInteger(data.listeners) && data.listeners > 0 ? data.listeners : 0;
+    if (data.hasLyrics === true) update.hasLyrics = true;
     const lyrics = data.lyrics;
     if (Array.isArray(lyrics?.lines)) {
         update.lines = lyrics.lines.slice(0, 1000)
@@ -86,7 +87,6 @@ function presentFrames(contents, exe, origin, onError) {
     let closed = false;
     let busy = false;
     let first = true;
-    let paused = false;
     let pending = null;
     let details = "";
     let timeout;
@@ -126,7 +126,7 @@ function presentFrames(contents, exe, origin, onError) {
     }
 
     function paint(_event, dirty, image) {
-        if (closed || paused || image.isEmpty()) return;
+        if (closed || image.isEmpty()) return;
         if (busy) pending = image;
         else send(image, dirty);
     }
@@ -154,26 +154,12 @@ function presentFrames(contents, exe, origin, onError) {
         }
     });
     contents.on("paint", paint);
-    return {
-        close,
-        setPaused(value) {
-            paused = value;
-            if (paused) {
-                contents.stopPainting();
-                pending = null;
-                if (first) clearTimeout(timeout);
-                first = true;
-            } else {
-                if (first) {
-                    clearTimeout(timeout);
-                    timeout = setTimeout(() => fail(new Error("No wallpaper frame")), 8000);
-                }
-                // The fallback copies pixels through a pipe. Bound the transfer rate separately.
-                contents.setFrameRate(12);
-                contents.startPainting();
-            }
-        },
-    };
+    // The renderer freezes its timeline. Keep the pipe available for the one
+    // static repaint when a new cover changes the color under the taskbar.
+    timeout = setTimeout(() => fail(new Error("No wallpaper frame")), 8000);
+    contents.setFrameRate(12);
+    contents.startPainting();
+    return { close };
 }
 
 function getDisplays(screen, settings) {
@@ -182,7 +168,10 @@ function getDisplays(screen, settings) {
     return displays.map((display, index) => {
         const saved = settings.wallpaperScreens?.find((item) => item.id === display.id);
         const options = saved || screenOptions({ id: display.id, view: ["player", "clock"][index] });
-        return { display, options, number: index + 1 };
+        const { bounds, workArea } = display;
+        const bottomInset = workArea && bounds.height > 0
+            ? Math.max(0, bounds.y + bounds.height - workArea.y - workArea.height) / bounds.height : 0;
+        return { display, options: { ...options, bottomInset }, number: index + 1 };
     });
 }
 
@@ -305,9 +294,9 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
         if (!view.ready || view.resumeRequest) return;
         const contents = view.win.webContents;
         const { options, paused } = view;
-        view.presenter?.setPaused(paused);
         contents.send("appya:wallpaper:options", { ...options, paused });
         if (!paused) {
+            view.lastCover = track.cover;
             contents.send("appya:wallpaper:draw", track);
             if (view.offscreen) contents.invalidate();
         }
@@ -436,8 +425,20 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
         updateSpectrum();
     }
 
+    function updateBackdrop(view, cover) {
+        if (!view.ready || !view.paused || !cover || view.lastCover === cover) return;
+        view.lastCover = cover;
+        view.win.webContents.send("appya:wallpaper:backdrop", cover);
+    }
+
     function update(sender, data) {
         if (settings.wallpaper !== true || (owner && owner !== sender)) return;
+        if (data?.backdropOnly === true) {
+            if (owner !== sender || !track) return;
+            const cover = coverUrl(data.cover, 1000);
+            for (const view of views.values()) updateBackdrop(view, cover);
+            return;
+        }
         const next = normalizeUpdate(data);
         if (!next) {
             if (data?.levels === undefined) stop();
@@ -461,7 +462,12 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
                 }
                 continue;
             }
-            if (!ready || paused) continue;
+            if (!ready) continue;
+            if (paused) {
+                if (next.title) updateBackdrop(view, next.cover);
+                continue;
+            }
+            if (next.title) view.lastCover = next.cover;
             if (next.levels && !needsSpectrum(options)) continue;
             if (options.view === "clock" && !next.title && !next.levels && !next.queue && !playbackChanged) continue;
             win.webContents.send("appya:wallpaper:draw", next);

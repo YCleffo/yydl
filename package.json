@@ -3,6 +3,7 @@
   "scripts": {
     "build": "npm run build:all",
     "build:release": "node scripts/build-progressive.js && node scripts/generate-loaders.js && node scripts/build-release.js",
+    "lint:firefox": "npm exec --yes --package=web-ext@10.10.0 -- web-ext lint --source-dir dist/firefox --warnings-as-errors",
     "build:desktop": "desktop\\tools\\build-desktop.cmd --no-pause",
     "build:all": "npm run build:release && npm run build:desktop",
     "test": "node --test --test-concurrency=1 test/*.test.js",

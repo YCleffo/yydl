@@ -2,7 +2,7 @@
 	if (globalThis.__yyidl_sc_capture_installed) return;
 	globalThis.__yyidl_sc_capture_installed = true;
 
-	const LOG_PREFIX = "[YYIdl/SoundCloud:Capture]";
+	const LOG_PREFIX = "[yydl/SoundCloud:Capture]";
 	console.info(`${LOG_PREFIX} Page capture initialized`);
 
 	let capturedClientId = null;

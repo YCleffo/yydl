@@ -1254,7 +1254,7 @@
 					exclude: ["disabled", "selected", "active", "focused"],
 				});
 				button.setAttribute("data-appya-source", "youtube");
-				if (kind === "thumbnail") button.innerHTML = "▾";
+				if (kind === "thumbnail") button.textContent = "▾";
 				else
 					this.setButtonState(button, {
 						phase: "resolving",
@@ -1315,7 +1315,6 @@
 			const quality = kind === "quality";
 			const host = document.createElement("div");
 			host.className = "ytSpecButtonViewModelHost ytwReelActionBarViewModelHostDesktopActionButton youtube-shorts-" + kind + "-host";
-			const labelClass = "ytSpecButtonShapeWithLabelLabel youtube-shorts-label-container";
 			const classes = "ytSpecButtonShapeNextHost ytSpecButtonShapeNextTonal ytSpecButtonShapeNextMono ytSpecButtonShapeNextSizeL ytSpecButtonShapeNextIconButton";
 			const reference = Array.from(actionRoot.children || []).filter((child) =>
 				!String(child.className || "").includes("youtube-shorts-"),
@@ -1324,20 +1323,25 @@
 			const modifiers = String(reference?.className || "").split(/\s+/).filter((cls) =>
 				/^ytSpecButtonShapeNext(?:EnableBackdropFilterExperiment|MainstageIconSize|MainstagePadding)$/.test(cls),
 			).join(" ");
-			const icon = quality
-				? '<path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm3 4v6m4-6v6m-4-3h4m3-3v6h1a3 3 0 1 0 0-6h-1"/>'
-				: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>';
 			host.innerHTML = `
 				<label class="ytSpecButtonShapeWithLabelHost">
-					<button class="${classes} ${modifiers} ${quality ? "youtube-shorts-quality-button" : "youtube-shorts-button"}" type="button" aria-label="${title}" title="${title}" aria-disabled="false" data-appya-download="youtube-shorts${quality ? "-quality" : ""}" data-appya-source="youtube">
+					<button type="button" aria-disabled="false" data-appya-source="youtube">
 						<div aria-hidden="true" class="ytSpecButtonShapeNextIcon ytSpecButtonShapeNextElevatedContent youtube-shorts-icon-container">
-							<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">${icon}</svg>
+							<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path/></svg>
 						</div>
 					</button>
-					<div class="${labelClass}"><span class="ytAttributedStringHost ytAttributedStringTextAlignmentCenter youtube-shorts-label" role="text">${text}</span></div>
+					<div class="ytSpecButtonShapeWithLabelLabel youtube-shorts-label-container"><span class="ytAttributedStringHost ytAttributedStringTextAlignmentCenter youtube-shorts-label" role="text"></span></div>
 				</label>`;
 			const button = host.querySelector("button");
-			button?.addEventListener("click", onClick);
+			button.className = [classes, modifiers, quality ? "youtube-shorts-quality-button" : "youtube-shorts-button"].filter(Boolean).join(" ");
+			button.setAttribute("aria-label", title);
+			button.title = title;
+			button.dataset.appyaDownload = quality ? "youtube-shorts-quality" : "youtube-shorts";
+			button.querySelector("path").setAttribute("d", quality
+				? "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm3 4v6m4-6v6m-4-3h4m3-3v6h1a3 3 0 1 0 0-6h-1"
+				: "M12 3v12m-5-5 5 5 5-5M4 20h16");
+			host.querySelector(".youtube-shorts-label").textContent = text;
+			button.addEventListener("click", onClick);
 			return { host, button };
 		},
 		syncShortsButton(actionRoot, videoId) {

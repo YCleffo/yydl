@@ -46,6 +46,11 @@ test("release ZIPs contain only runtime assets and notices, with a root manifest
 		const entries = unzipSync(pkg.archive);
 		assert.deepEqual(Object.keys(entries).sort(), [...pkg.files.keys()].sort());
 		const manifest = JSON.parse(Buffer.from(entries["manifest.json"]).toString());
+		assert.equal(manifest.name, "yydl");
+		assert.equal((manifest.action || manifest.browser_action).default_title, "yydl");
+		assert.equal(pkg.archiveName, `yydl-${manifest.version}-${pkg.browser}.zip`);
+		assert.match(pkg.files.get("html/options.html").toString(), /<title>Настройки — yydl<\/title>/);
+		assert.match(pkg.files.get("html/popup.html").toString(), /<title>yydl<\/title>/);
 		validatePackage(pkg.files, manifest);
 		assert.equal(manifest.manifest_version, pkg.browser === "chrome" ? 3 : 2);
 		assert.ok(pkg.archive.length < 800 * 1024);
@@ -100,6 +105,62 @@ test("bundled content scripts start for all four services without changing globa
 			assert.equal(Buffer.from(tagged).subarray(0, 3).toString(), "ID3");
 		}
 	}
+});
+
+test("Firefox ZIP has a stable Gecko ID, data declaration and correctly sized icon", () => {
+	const pkg = result.packages.find((p) => p.browser === "firefox");
+	const files = unzipSync(pkg.archive);
+	const manifest = JSON.parse(Buffer.from(files["manifest.json"]));
+	const gecko = manifest.browser_specific_settings.gecko;
+	assert.equal(gecko.id, "{747ce4e7-4ece-4658-8d1f-cf3d6ccd4013}");
+	assert.deepEqual(gecko.data_collection_permissions.required, ["browsingActivity", "websiteContent"]);
+	assert.equal(manifest.incognito, "not_allowed");
+	assert.ok(Object.keys(manifest.icons).length);
+	for (const [size, file] of Object.entries(manifest.icons)) {
+		const png = Buffer.from(files[file]);
+		assert.equal(png.readUInt32BE(16), Number(size));
+		assert.equal(png.readUInt32BE(20), Number(size));
+	}
+});
+
+test("Firefox MV2 uses browserAction, a source tab and the requested download filename", async () => {
+	const pkg = result.packages.find((p) => p.browser === "firefox");
+	const { context } = makeContext(JSON.parse(pkg.files.get("manifest.json")));
+	const { chrome } = context;
+	delete chrome.action;
+	delete chrome.downloads.onDeterminingFilename;
+	const badges = [];
+	const colors = [];
+	chrome.browserAction = {
+		setBadgeText: ({ text }) => badges.push(text),
+		setBadgeBackgroundColor: ({ color }) => colors.push(color),
+	};
+	run(pkg, context, ["assets/background.js"]);
+	const manager = context.downloadManager;
+	manager.updateBadge.call({ queue: [{}], activeCount: 2 });
+	manager.updateBadge.call({ queue: [], activeCount: 0 });
+	assert.deepEqual(badges.slice(-2), ["3", ""]);
+	assert.match(colors.at(-1), /^#[0-9a-f]{6}$/i);
+	const task = {
+		source: "youtube", entityId: "abcdefghijk", kind: "video", formatId: "18",
+		filename: "Video.mp4", url: "https://r.googlevideo.com/videoplayback",
+		pageUrl: "https://www.youtube.com/watch?v=abcdefghijk",
+	};
+	assert.ok(context.appYaCore.createMediaTaskId(task));
+	const source = context.appYaCore.sources.get(task.source);
+	assert.equal(source.survivesTabClose, false);
+	const messages = [];
+	chrome.tabs.sendMessage = (id, message, respond) => {
+		messages.push([id, message.action]);
+		respond({ success: true });
+	};
+	assert.equal((await manager.dispatchProcessed(task, 17)).success, true);
+	assert.deepEqual(messages, [[17, "appya.download-via-tab"]]);
+	let options;
+	chrome.downloads.download = (request, done) => { options = request; done(31); };
+	context.mediaJobTracker.start = (_task, id) => id;
+	assert.equal((await manager.startBrowserDownload(task, 17)).downloadId, 31);
+	assert.equal(options.filename, task.filename);
 });
 
 test("bundled background and processing document register all sources and runtime handlers", () => {

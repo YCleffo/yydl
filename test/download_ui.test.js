@@ -37,6 +37,24 @@ describe("Universal Native Download UI Tests", () => {
 	let appYa;
 	let dispatchedEvents;
 
+	test("labels and saved preset names stay text in menus, buttons and the studio", () => {
+		const label = 'A & B <strong>mix</strong> "live"';
+		const item = appYa.createDownloadMenuItem({ label, type: "track" });
+		const button = appYaCore.createActionButton();
+		appYaCore.setDownloadButtonState(button, "downloading", { label });
+		appYa.equalizer.saveCustomPreset(label);
+		const studio = appYa.equalizer.createStudio();
+		const menu = studio.querySelector(".yandex-studio-presets-menu");
+		appYa.equalizer.renderPresetMenuItems(menu);
+		for (const node of [item, button, studio.querySelector(".yandex-studio-preset-text"),
+			menu.querySelector(".yandex-eq-preset-active").querySelector("span")]) {
+			assert.equal(node.textContent, label);
+			assert.equal(node.querySelector("strong"), null);
+		}
+		assert.ok(button.querySelector(".yyidl-download-spinner"));
+		assert.equal(menu.querySelector(".yandex-preset-del").dataset.delId, appYa.equalizer.presetId);
+	});
+
 	beforeEach(() => {
 		dispatchedEvents = [];
 		const windowListeners = new Map();
@@ -580,7 +598,9 @@ describe("Universal Native Download UI Tests", () => {
 
 		// Runtime SVG checks
 		for (const name of ["download", "spinner", "success", "error"]) {
-			const svg = appYa.icons.get(name);
+			const container = document.createElement("div");
+			appYa.icons.render(container, name);
+			const svg = container.innerHTML;
 			assert.ok(
 				!svg.includes('style="width:'),
 				`appYa.icons.${name} must NOT contain style="width:`,

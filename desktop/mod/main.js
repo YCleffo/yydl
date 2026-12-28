@@ -227,6 +227,31 @@ function initAppYa() {
     });
 
     if (process.platform === "win32") {
+        const navigationHandlers = new WeakMap();
+        ipcMain.on("appya:settings:navigation", (event, active) => {
+            if (!isTrustedSender(event)) return;
+            const contents = event.sender;
+            navigationHandlers.get(contents)?.();
+            if (active !== true) return;
+            const win = BrowserWindow.fromWebContents(contents);
+            if (!win || win.webContents !== contents) return;
+            function command(e, name) {
+                if (name !== "browser-backward" && name !== "browser-forward") return;
+                if (contents.isDestroyed() || !isTrustedDesktopUrl(contents.getURL())) return;
+                e.preventDefault();
+                contents.send("appya:settings:step", name === "browser-backward" ? -1 : 1);
+            }
+            function clear() {
+                win.removeListener("app-command", command);
+                contents.removeListener("destroyed", clear);
+                contents.removeListener("did-navigate", clear);
+                navigationHandlers.delete(contents);
+            }
+            navigationHandlers.set(contents, clear);
+            win.prependListener("app-command", command);
+            contents.once("destroyed", clear);
+            contents.once("did-navigate", clear);
+        });
         ipcMain.on("appya:taskbar:state", (event, state) => {
             if (isTrustedSender(event)) updateTaskbar(electron, event.sender, state);
         });

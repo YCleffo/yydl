@@ -2,6 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { MockElement } = require("./fixtures/yandex-player.js");
+const studioDocument = { createElement: (tag) => new MockElement(tag) };
 
 // Mock browser DOM and Web Audio API environment
 class MockAudioNode {
@@ -108,7 +110,7 @@ test("Equalizer Engine & UI Tests", async (t) => {
 				true,
 				"Anti-clipping dynamics must be enabled",
 			);
-			assert.doesNotMatch(eq.createStudioMarkup(), /yandex-opt-normalize/);
+			assert.doesNotMatch(eq.createStudio(studioDocument).innerHTML, /yandex-opt-normalize/);
 		},
 	);
 
@@ -232,7 +234,7 @@ test("Equalizer Engine & UI Tests", async (t) => {
 		"Studio markup omits redundant header and status meters",
 		() => {
 			const eq = global.appYa.equalizer;
-			const markup = eq.createStudioMarkup();
+			const markup = eq.createStudio(studioDocument).innerHTML;
 			assert.ok(
 				!markup.includes("yandex-studio-header"),
 				"Must not include duplicate studio header",
@@ -456,26 +458,8 @@ test("Equalizer Engine & UI Tests", async (t) => {
 			};
 
 			global.document = {
-				createElement(tag) {
-					return {
-						tagName: tag.toUpperCase(),
-						className: "",
-						style: {},
-						classList: {
-							toggle(cls, force) {
-								this[cls] = force;
-							},
-						},
-						setAttribute() {},
-						addEventListener() {},
-						querySelector() {
-							return null;
-						},
-						querySelectorAll() {
-							return [];
-						},
-					};
-				},
+				...studioDocument,
+				addEventListener() {},
 				querySelectorAll(sel) {
 					if (sel.includes("QualitySettingsModal")) return [modal];
 					if (sel.includes("yandex-native-eq-replacement")) {

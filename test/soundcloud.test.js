@@ -722,11 +722,9 @@ describe("SoundCloud Integration Tests", () => {
 	test("SoundCloud Core Integration: offscreen script, icons loading, and download execution", async () => {
 		const ctx = createTestContext();
 
-		// 1. Verify icons.get("loading") returns spinner SVG
-		assert.ok(
-			ctx.appYaCore.icons.get("loading").includes("yyidl-download-spinner"),
-			"icons.get('loading') must return the spinner SVG",
-		);
+		const container = {};
+		ctx.appYaCore.icons.render(container, "loading");
+		assert.match(container.innerHTML, /yyidl-download-spinner/);
 
 		// 2. Verify media-offscreen.html includes soundcloud/media.js
 		const offscreenHtml = fs.readFileSync(
@@ -926,11 +924,9 @@ describe("SoundCloud Integration Tests", () => {
 	});
 
 	test("SoundCloud player shows progress, waits for browser completion, and keeps state scoped to its track", () => {
-		const attrs = new Map();
-		const classes = new Set(["yyidl-sc-player-button"]);
-		const button = { dataset: {}, classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) },
-			querySelector: () => null, setAttribute: (k, v) => attrs.set(k, v) };
-		const ctx = createTestContext({ document: { querySelector: (sel) => sel === ".yyidl-sc-player-button" ? button : null, querySelectorAll: () => [] } });
+		const { MockElement } = require("./fixtures/yandex-player.js");
+		const button = new MockElement("button", { className: "yyidl-sc-player-button" });
+		const ctx = createTestContext({ document: { createElement: (tag) => new MockElement(tag), querySelector: (sel) => sel === ".yyidl-sc-player-button" ? button : null, querySelectorAll: () => [] } });
 		vm.runInContext(fs.readFileSync(path.join(root, "js/sites/soundcloud/content.js"), "utf8"), ctx);
 		const adapter = ctx.appYaSites.soundcloud;
 		let playing = "https://soundcloud.com/artist/track-a";
@@ -941,6 +937,7 @@ describe("SoundCloud Integration Tests", () => {
 		emit({});
 		assert.equal(button.dataset.appyaProgress, "47");
 		assert.equal(button.dataset.appyaLabel, "47%");
+		assert.equal(button.querySelector(".yyidl-sc-progress").textContent, "47%");
 		assert.equal(button.disabled, true);
 		emit({ state: "processing", phase: "processing", percent: null });
 		assert.equal(button.dataset.appyaLabel, "MP3");

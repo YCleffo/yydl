@@ -21,7 +21,7 @@
     const yandexDownload = globalThis.appYaYandexDownload;
     const icons = globalThis.appYa.icons;
     const ICONS = {
-        gear: `<svg class="appYa-gear-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+        gear: (anchor) => { anchor.innerHTML = `<svg class="appYa-gear-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`; },
         music: `<svg class="appYa-toast-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
         warning: `<svg class="appYa-toast-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
         close: `<svg class="appYa-close-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
@@ -391,80 +391,117 @@
         panel.className = "appYa-wallpaper-panel";
         panel.hidden = true;
         panel.innerHTML = `
-			<div class="appYa-wallpaper-row">
-				<label class="appYa-switch-label">
-					<input type="checkbox" class="appYa-checkbox" id="appya-wallpaper-check"  />
-					<span class="appYa-switch-slider"></span>
-					<span>Музыка на рабочем столе</span>
-				</label>
-				<button type="button" class="appYa-btn appYa-btn-primary" id="appya-wallpaper-identify">Показать номера</button>
-			</div>
+            <div class="appYa-wallpaper-row">
+                <label class="appYa-switch-label">
+                    <input type="checkbox" class="appYa-checkbox" id="appya-wallpaper-check">
+                    <span class="appYa-switch-slider"></span>Живые обои
+                </label>
+                <button type="button" class="appYa-btn" id="appya-wallpaper-identify">Показать номера</button>
+            </div>
             <div id="appya-wallpaper-screen" role="group" aria-label="Экран"></div>
-			<label class="appYa-wallpaper-field">На рабочем столе
-				<select class="appYa-select" name="view">
-					<option value="player">Плеер</option>
-					<option value="clock">Часы и очередь</option>
-					<option value="off">Выключено</option>
-				</select>
-			</label>
-			<div class="appYa-wallpaper-row" id="appya-wallpaper-motion">
-				<label class="appYa-wallpaper-field">Анимация
-					<select class="appYa-select" name="animation">
-						<option value="wave">Волна</option>
-						<option value="pulse">Пульс</option>
-						<option value="drift">Плавный фон</option>
-						<option value="static">Статика</option>
-					</select>
-				</label>
-				<label class="appYa-wallpaper-field" id="appya-wallpaper-fps">Частота кадров
-					<select class="appYa-select" name="fps">
-						<option value="15">15 FPS</option>
-						<option value="30">30 FPS</option>
-						<option value="60">60 FPS</option>
-					</select>
-				</label>
-			</div>
-            <div class="appYa-wallpaper-grid" id="appya-wallpaper-clock">
-                ${switches([["date", "Дата"], ["seconds", "Секунды"], ["source", "Источник над часами"],
-                    ["queue", "Очередь треков"], ["portrait", "Фото исполнителя"]])}
-            </div>
-            <div class="appYa-wallpaper-grid" id="appya-wallpaper-player">
-                ${switches([["lyrics", "Текст песни"], ["progress", "Прогресс трека"], ["listeners", "Число слушателей"]])}
-            </div>
-            <div class="appYa-wallpaper-grid" id="appya-wallpaper-background">
-                <label class="appYa-wallpaper-field">Стиль фона
-                    <select class="appYa-select" name="background">
-                        <option value="liquid">Жидкий свет</option>
-                        <option value="aurora">Северное сияние</option>
-                        <option value="prism">Призма</option>
-                        <option value="bokeh">Боке</option>
-                        <option value="classic">Размытая обложка</option>
+            <div class="appYa-wallpaper-layout">
+                <label class="appYa-wallpaper-field">Режим экрана
+                    <select class="appYa-select" name="view">
+                        <option value="player">Плеер</option>
+                        <option value="clock">Часы и очередь</option>
+                        <option value="off">Выключено</option>
                     </select>
                 </label>
-                ${switches([["likes", "Сердечки в очереди"]])}
-                <label class="appYa-wallpaper-field">
-                    <span>Размытие фона <output></output></span>
-                    <input type="range" min="0" max="15" name="blur">
-                </label>
-				<label class="appYa-wallpaper-field" id="appya-wallpaper-shade">
-					<span>Затемнение фото <output></output></span>
-					<input type="range" min="0" max="100" step="1" name="shade">
-				</label>
+                <div class="appYa-wallpaper-hint" role="status"></div>
             </div>
-            <div class="appYa-wallpaper-hint" role="status"></div>
-			<label class="appYa-switch-label">
-				<input type="checkbox" class="appYa-checkbox" id="appya-wallpaper-pause">
-				<span class="appYa-switch-slider"></span>Приостанавливать анимацию, когда экран закрыт окном
-			</label>
-		`;
-        card.appendChild(panel);
+            <section id="appya-wallpaper-clock" class="appYa-settings-group">
+                <h3>Часы и очередь</h3>
+                <div class="appYa-clock-layout">
+                    <div class="appYa-clock-options">
+                        <label class="appYa-wallpaper-field">Положение часов
+                            <select class="appYa-select" name="clockPosition">
+                                <option value="center">Над очередью</option>
+                                <option value="below">Под очередью</option>
+                                <option value="bottom-right">Справа внизу</option>
+                                <option value="bottom-left">Слева внизу</option>
+                                <option value="top-right">Справа вверху</option>
+                                <option value="top-left">Слева вверху</option>
+                            </select>
+                        </label>
+                        <label class="appYa-wallpaper-field">
+                            <span>Толщина цифр <output></output></span>
+                            <input type="range" min="200" max="700" step="100" name="clockWeight">
+                        </label>
+                    </div>
+                    <div class="appYa-clock-preview" aria-hidden="true">
+                        <div class="appYa-preview-list"><i></i><i></i><i></i><i></i></div>
+                        <div class="appYa-preview-face">
+                            <span data-preview="source">Моя волна</span>
+                            <b data-preview="time"></b>
+                            <span data-preview="date"></span>
+                        </div>
+                    </div>
+                </div>
+                <div class="appYa-wallpaper-grid">
+                    ${switches([["time", "Время"], ["seconds", "Секунды"], ["source", "Источник"], ["date", "Дата"],
+                        ["queue", "Очередь треков"], ["likes", "Сердечки в очереди"], ["portrait", "Фото исполнителя"]])}
+                </div>
+            </section>
+            <section class="appYa-settings-group" id="appya-wallpaper-player">
+                <h3>Плеер</h3>
+                <div class="appYa-wallpaper-grid">
+                    ${switches([["lyrics", "Текст песни"], ["countdown", "Отсчёт до первой строки"],
+                        ["progress", "Прогресс трека"], ["listeners", "Число слушателей"]])}
+                </div>
+            </section>
+            <section class="appYa-settings-group" id="appya-wallpaper-background">
+                <h3>Фон и движение</h3>
+                <div class="appYa-wallpaper-grid">
+                    <label class="appYa-wallpaper-field">Стиль фона
+                        <select class="appYa-select" name="background">
+                            <option value="liquid">Жидкий свет</option>
+                            <option value="aurora">Северное сияние</option>
+                            <option value="prism">Призма</option>
+                            <option value="bokeh">Боке</option>
+                            <option value="classic">Размытая обложка</option>
+                        </select>
+                    </label>
+                    <label class="appYa-wallpaper-field">Анимация
+                        <select class="appYa-select" name="animation">
+                            <option value="wave">Волна</option>
+                            <option value="pulse">Пульс</option>
+                            <option value="drift">Плавный фон</option>
+                            <option value="static">Статика</option>
+                        </select>
+                    </label>
+                    <label class="appYa-wallpaper-field" id="appya-wallpaper-fps">Частота кадров
+                        <select class="appYa-select" name="fps">
+                            <option value="15">15 FPS</option>
+                            <option value="30">30 FPS</option>
+                            <option value="60">60 FPS</option>
+                        </select>
+                    </label>
+                    <label class="appYa-wallpaper-field">
+                        <span>Размытие фона <output></output></span>
+                        <input type="range" min="0" max="15" name="blur">
+                    </label>
+                    <label class="appYa-wallpaper-field" id="appya-wallpaper-shade">
+                        <span>Затемнение фото <output></output></span>
+                        <input type="range" min="0" max="100" name="shade">
+                    </label>
+                </div>
+            </section>
+            <label class="appYa-switch-label">
+                <input type="checkbox" class="appYa-checkbox" id="appya-wallpaper-pause">
+                <span class="appYa-switch-slider"></span>Приостанавливать анимацию, когда экран закрыт окном
+            </label>
+        `;
+        const content = card.querySelector(".appYa-settings-content");
+        content.appendChild(panel);
         const find = (selector) => panel.querySelector(selector);
         const screen = find("#appya-wallpaper-screen");
         const pause = find("#appya-wallpaper-pause");
         const enabled = find("#appya-wallpaper-check");
         const hint = find(".appYa-wallpaper-hint");
         function showRange(input) {
-            input.parentElement.querySelector("output").textContent = input.value + (input.name === "shade" ? "%" : " / 15");
+            input.parentElement.querySelector("output").textContent = input.value +
+                (input.name === "shade" ? "%" : input.name === "blur" ? " / 15" : "");
+            if (input.name === "clockWeight") find('[data-preview="time"]').style.fontWeight = input.value;
         }
         const controls = panel.querySelectorAll("[name]");
         let settings = initial;
@@ -491,7 +528,6 @@
             find('[name="view"]').disabled = !selected;
             const values = selected && valuesFor(selected);
             const off = !values || values.view === "off";
-            find("#appya-wallpaper-motion").hidden = off;
             find("#appya-wallpaper-background").hidden = off;
             find("#appya-wallpaper-clock").hidden = values?.view !== "clock";
             find("#appya-wallpaper-player").hidden = values?.view !== "player";
@@ -503,12 +539,29 @@
             }
             find("#appya-wallpaper-fps").hidden = values.animation === "static";
             find("#appya-wallpaper-shade").hidden = values.view !== "clock" || !values.portrait;
-            find('[name="likes"]').parentElement.hidden = values.view !== "clock" || !values.queue;
+            find('[name="countdown"]').disabled = !values.lyrics;
+            find('[name="likes"]').disabled = !values.queue;
+            find('[name="seconds"]').disabled = !values.time;
+            find('[name="clockWeight"]').disabled = !values.time;
+            if (values.view === "clock") {
+                const preview = find(".appYa-clock-preview");
+                preview.dataset.position = values.clockPosition;
+                for (const name of ["source", "time", "date"]) {
+                    find('[data-preview="' + name + '"]').style.visibility = values[name] ? "" : "hidden";
+                }
+                const now = new Date();
+                find('[data-preview="time"]').textContent = now.toLocaleTimeString("ru-RU", {
+                    hour: "2-digit", minute: "2-digit", second: values.seconds ? "2-digit" : undefined,
+                });
+                find('[data-preview="date"]').textContent = now.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+                find(".appYa-preview-list").style.visibility = values.queue ? "" : "hidden";
+            }
         }
 
         function showScreens(items) {
             selected = items.find((item) => item.id === selected?.id) || items[0];
             screens = items;
+            if (pages[cursor].tab === button) pages[cursor].id = selected?.id;
             screen.replaceChildren();
             for (const item of items) {
                 const tab = document.createElement("button");
@@ -516,10 +569,7 @@
                 tab.textContent = `Экран ${item.number}${item.number === 1 ? " · Основной" : ""}`;
                 tab.title = [item.label, `${item.width} × ${item.height}`].filter(Boolean).join(" · ");
                 tab.appendChild(document.createElement("span"));
-                tab.addEventListener("click", () => {
-                    selected = item;
-                    showScreen();
-                });
+                tab.addEventListener("click", () => visit(button, item.id));
                 screen.appendChild(tab);
             }
             showScreen();
@@ -539,29 +589,81 @@
             showScreen();
         }
 
-        function togglePanel(tab) {
+        const back = card.querySelector("#appya-step-back");
+        const forward = card.querySelector("#appya-step-forward");
+        const pages = [{ tab: general, scroll: 0 }];
+        let cursor = 0;
+        function openPage(page) {
+            const { tab } = page;
             panel.hidden = tab !== button;
             list.hidden = tab !== history;
-            for (const section of card.querySelectorAll(".appYa-modal-section")) section.hidden = tab !== general;
-            card.scrollTop = 0;
+            card.querySelector(".appYa-general").hidden = tab !== general;
             for (const item of [general, button, history]) item.setAttribute("aria-pressed", String(item === tab));
+            back.disabled = cursor === 0;
+            forward.disabled = cursor === pages.length - 1;
+            if (tab === button) {
+                selected = screens.find(item => item.id === page.id) || selected || screens[0];
+                page.id = selected?.id;
+                showScreen();
+            } else if (tab === history) {
+                refreshList();
+                restoreDownloads();
+            }
+            content.scrollTop = page.scroll;
+        }
+        function visit(tab, id) {
+            const current = pages[cursor];
+            if (current.tab === tab && current.id === id) return;
+            current.scroll = content.scrollTop;
+            pages.splice(cursor + 1, pages.length, { tab, id, scroll: 0 });
+            if (pages.length > 64) pages.shift();
+            cursor = pages.length - 1;
+            openPage(pages[cursor]);
+        }
+        function step(direction) {
+            if (!pages[cursor + direction]) return;
+            pages[cursor].scroll = content.scrollTop;
+            cursor += direction;
+            openPage(pages[cursor]);
         }
         refreshList = () => { if (!list.hidden) renderDownloads(list); };
-        history.addEventListener("click", () => {
-            togglePanel(history);
-            refreshList();
-            restoreDownloads();
-        });
-        button.addEventListener("click", async () => {
-            try {
-                settings = await bridge.getSettings();
-                showScreens(await bridge.getWallpaperScreens());
-                togglePanel(button);
-            } catch {
-                showToast("Не удалось получить список экранов", true);
+        history.addEventListener("click", () => visit(history));
+        button.addEventListener("click", () => visit(button, selected?.id));
+        general.addEventListener("click", () => visit(general));
+        back.addEventListener("click", () => step(-1));
+        forward.addEventListener("click", () => step(1));
+
+        // Windows can report one side-button click through both Chromium and app-command.
+        let lastNavigation;
+        function navigate(direction, via) {
+            const now = performance.now();
+            if (lastNavigation?.direction === direction && lastNavigation.via !== via &&
+                now - lastNavigation.at < 220) return;
+            lastNavigation = { direction, via, at: now };
+            step(direction);
+        }
+        function onNavigation(event) {
+            let direction;
+            if (event.type === "keydown") {
+                if (event.key === "BrowserBack" || (event.altKey && event.key === "ArrowLeft")) direction = -1;
+                if (event.key === "BrowserForward" || (event.altKey && event.key === "ArrowRight")) direction = 1;
+            } else if (event.button === 3 || event.button === 4) {
+                direction = event.button === 3 ? -1 : 1;
             }
+            if (!direction) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (event.type !== "mousedown" && !event.repeat) navigate(direction, event.type);
+        }
+        const events = ["keydown", "mousedown", "mouseup", "auxclick"];
+        for (const type of events) window.addEventListener?.(type, onNavigation, true);
+        const unsubscribeNavigation = bridge.onSettingsNavigation?.(direction => {
+            if (direction === -1 || direction === 1) navigate(direction, "native");
         });
-        general.addEventListener("click", () => togglePanel(general));
+        let screenRevision = 0;
+        bridge.getWallpaperScreens?.().then(items => {
+            if (!screenRevision) showScreens(items);
+        }).catch(() => showToast("Не удалось получить список экранов", true));
         find("#appya-wallpaper-identify").addEventListener("click", async () => {
             try {
                 await bridge.identifyWallpaperScreens();
@@ -584,13 +686,18 @@
                 save({ wallpaperScreens: [...others, config] });
             });
         }
-        const unsubscribe = bridge.onWallpaperScreensChanged?.(showScreens);
+        const unsubscribe = bridge.onWallpaperScreensChanged?.(items => {
+            screenRevision++;
+            showScreens(items);
+        });
         const unsubscribeSettings = bridge.onSettingsChanged?.((updated) => {
             settings = updated;
             if (!saving) showScreen();
         });
         return () => {
             refreshList = null;
+            for (const type of events) window.removeEventListener?.(type, onNavigation, true);
+            unsubscribeNavigation?.();
             unsubscribe?.();
             unsubscribeSettings?.();
         };
@@ -618,21 +725,32 @@
 
         const card = document.createElement("div");
         card.className = "appYa-modal-card";
+        card.setAttribute("role", "dialog");
+        card.setAttribute("aria-modal", "true");
+        card.setAttribute("aria-label", "Настройки AppYa");
 
         card.innerHTML = `
-			<div class="appYa-modal-header">
-				<div class="appYa-modal-title">
+            <div class="appYa-modal-header">
+                <div class="appYa-modal-title">
+                    <button type="button" class="appYa-step" id="appya-step-back" title="Назад" aria-label="Назад" disabled>
+                        <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
+                    </button>
+                    <button type="button" class="appYa-step" id="appya-step-forward" title="Вперёд" aria-label="Вперёд" disabled>
+                        <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+                    </button>
                     Настройки AppYa
-				</div>
-				<button type="button" class="appYa-modal-close" title="Закрыть" aria-label="Закрыть">${ICONS.close}</button>
-			</div>
+                </div>
+                <button type="button" class="appYa-modal-close" title="Закрыть" aria-label="Закрыть">${ICONS.close}</button>
+            </div>
             <div class="appYa-tabs">
                 <button type="button" id="appya-wallpaper-back" aria-pressed="true">Общие</button>
                 <button type="button" id="appya-downloads-tab" aria-pressed="false">Загрузки</button>
                 <button type="button" id="appya-wallpaper-options" aria-pressed="false">Живые обои</button>
             </div>
 
+            <div class="appYa-settings-content">
             <div id="appya-downloads" hidden></div>
+            <div class="appYa-general">
 
 			<div class="appYa-modal-section">
 				<div class="appYa-modal-label">Авторизация</div>
@@ -690,7 +808,9 @@
 				<div class="appYa-modal-label">Параллельных скачиваний</div>
 				<input type="number" min="1" max="16" class="appYa-input" id="appya-concurrency-input" value="${settings.downloadCount || 4}" />
 			</div>
-		`;
+            </div>
+            </div>
+        `;
 
         card.querySelector("#appya-folder-display").textContent =
             settings.downloadFolder || "Папка «Музыка» (по умолчанию)";
@@ -730,7 +850,7 @@
             .querySelector(".appYa-modal-close")
             .addEventListener("click", () => closeModal());
         overlay.addEventListener("click", (e) => {
-            if (e.target === overlay) closeModal();
+            if (e.target === overlay && e.button === 0) closeModal();
         });
 
         const loginBtn = overlay.querySelector("#appya-login-btn");

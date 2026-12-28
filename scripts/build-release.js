@@ -178,7 +178,7 @@ async function createPackages() {
         const archive = Buffer.from(zipSync(entries));
         packages.push({
             browser, version: manifest.version, files: packaged, archive,
-            archiveName: `YYIdl-${manifest.version}-${browser}.zip`
+            archiveName: `yydl-${manifest.version}-${browser}.zip`
         });
     }
     return { packages, inputBytes: [...inputs].reduce((sum, file) => sum + fs.statSync(path.join(root, file)).size, 0) };
@@ -190,7 +190,7 @@ async function buildRelease() {
     const archives = path.join(dist, "archives");
     fs.mkdirSync(archives, { recursive: true });
     for (const file of fs.readdirSync(archives, { withFileTypes: true })) {
-        if (file.isFile() && /^YYIdl-[\d.]+-(?:chrome|firefox)\.zip$/.test(file.name))
+        if (file.isFile() && /^(?:yydl|YYIdl)-[\d.]+-(?:chrome|firefox)\.zip$/.test(file.name))
             fs.unlinkSync(path.join(archives, file.name));
     }
     const report = { version: result.packages[0].version, packages: [] };

@@ -223,8 +223,9 @@
 		updateBadge() {
 			globalThis.mediaJobTracker?.notifyPopup?.();
 			const total = this.queue.length + this.activeCount;
-			if (typeof chrome !== "undefined" && chrome.action?.setBadgeText) {
-				chrome.action.setBadgeText({
+			const toolbar = globalThis.chrome?.browserAction ?? globalThis.chrome?.action;
+			if (toolbar?.setBadgeText) {
+				toolbar.setBadgeText({
 					text: total > 0 ? total.toString() : "",
 				});
 				if (
@@ -232,7 +233,7 @@
 					typeof badgeManager !== "undefined" &&
 					badgeManager.getRandomColor
 				) {
-					chrome.action.setBadgeBackgroundColor({
+					toolbar.setBadgeBackgroundColor?.({
 						color: badgeManager.getRandomColor(),
 					});
 				}

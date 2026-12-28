@@ -181,12 +181,14 @@ function createMotion(doc) {
             Object.assign(this, options);
             doc.body.dataset.background = this.background || "liquid";
             doc.body.dataset.animation = this.animation;
-            doc.body.classList.toggle("hide-likes", this.likes === false);
             doc.body.classList.toggle("show-seconds", this.seconds === true);
+            doc.body.style.setProperty("--clock-weight", this.clockWeight || 400);
+            const edge = Math.max(6, (this.bottomInset || 0) * 100 + .6);
+            doc.body.style.setProperty("--clock-edge", edge + "vh");
+            doc.body.style.setProperty("--compact-scale", Math.max(.25, Math.min(1, (20.4 - edge) / 14.4)));
             doc.body.style.setProperty("--background-blur", (this.blur ?? 7) + "vmin");
             doc.body.classList.toggle("paused", this.paused);
-            doc.body.style.setProperty("--drift-steps", this.fps * 30);
-            doc.body.style.setProperty("--light-steps", this.fps * 12);
+            doc.body.style.setProperty("--fps", this.fps);
             doc.body.style.setProperty("--portrait-opacity", (100 - this.shade) / 100);
             if (this.paused) {
                 // CSS loops pause via .paused. Hold transitions and Web Animations
@@ -316,11 +318,44 @@ function swipe(old, next, direction, axis, distance) {
     next.animate([{ transform: move(1), opacity: 0 }, { transform: "none", opacity: 1 }], options);
 }
 
+// Downsample once per cover. Drawing into a canvas without reading pixels works
+// with cross-origin artwork, using the same decoded image as the main player.
+function tintLights(doc, image, instant) {
+    const lights = doc.getElementById("lights");
+    const cells = lights.children;
+    for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        if (!image) {
+            cell.replaceChildren();
+            continue;
+        }
+        const patch = doc.createElement("canvas");
+        patch.width = patch.height = 24;
+        const ctx = patch.getContext("2d");
+        if (!ctx) continue;
+        ctx.imageSmoothingQuality = "high";
+        // Blur the tiny patch once instead of filtering six full-size layers per frame.
+        ctx.filter = "blur(3px) brightness(1.55)";
+        const w = image.naturalWidth / 3, h = image.naturalHeight / 2;
+        ctx.drawImage(image, (i % 3) * w, Math.floor(i / 3) * h, w, h, 0, 0, patch.width, patch.height);
+        const old = cell.lastElementChild;
+        cell.replaceChildren(patch);
+        if (!instant) {
+            const timing = { duration: 1200, easing: "ease-in-out" };
+            if (old) {
+                cell.prepend(old);
+                old.animate([{ opacity: 1 }, { opacity: 0 }], timing).onfinish = () => old.remove();
+            }
+            patch.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+        }
+    }
+}
+
 function createCover(doc, motion, onClear, onLayout) {
     const front = doc.getElementById("cover");
     const back = doc.getElementById("colors");
     let cover, deferred;
-    return function setCover(url, direction = 1) {
+    return function setCover(url, direction = 1, backdropOnly = false) {
         if (url === cover) {
             if (deferred && !motion.paused) {
                 const commit = deferred;
@@ -332,11 +367,12 @@ function createCover(doc, motion, onClear, onLayout) {
         deferred = null;
         cover = url;
         const skipTransition = motion.skipTransition;
-        front.classList.toggle("loading", Boolean(url));
+        if (!backdropOnly) front.classList.toggle("loading", Boolean(url));
         if (!url) {
             onClear?.();
             front.replaceChildren();
             back.replaceChildren();
+            tintLights(doc, null, true);
             onLayout?.();
             return;
         }
@@ -352,19 +388,28 @@ function createCover(doc, motion, onClear, onLayout) {
         image.onload = () => {
             if (cover !== url) return;
             if (motion.paused) {
+                if (backdropOnly) {
+                    image.classList.add("visible");
+                    back.replaceChildren(image);
+                    tintLights(doc, image, true);
+                }
+                // Foreground artwork is committed only with the fresh playback snapshot.
                 deferred = image.onload;
                 return;
             }
             front.classList.remove("loading");
-            while (back.children.length > 1) back.firstElementChild.remove();
-            const previous = back.firstElementChild;
-            back.append(image);
-            if (skipTransition || motion.skipTransition) {
-                image.classList.add("visible");
-                previous?.remove();
-            } else {
-                requestAnimationFrame(() => image.classList.add("visible"));
-                if (previous) image.addEventListener("transitionend", () => previous.remove(), { once: true });
+            if (image.parentElement !== back) {
+                while (back.children.length > 1) back.firstElementChild.remove();
+                const previous = back.firstElementChild;
+                back.append(image);
+                tintLights(doc, image, skipTransition || motion.skipTransition);
+                if (skipTransition || motion.skipTransition) {
+                    image.classList.add("visible");
+                    previous?.remove();
+                } else {
+                    requestAnimationFrame(() => image.classList.add("visible"));
+                    if (previous) image.addEventListener("transitionend", () => previous.remove(), { once: true });
+                }
             }
             if (onClear) {
                 const next = image.cloneNode();
@@ -445,9 +490,16 @@ function trackDirection(previous, next) {
     return offset < 0 ? -1 : 1;
 }
 
-function createArtistPhoto(image) {
+function createArtistPhoto(image, motion) {
     let currentCutout;
     let fallback;
+    let reveal;
+    image.onload = () => {
+        reveal?.cancel();
+        if (!image.hidden && !motion.skipTransition) {
+            reveal = image.animate([{ opacity: 0 }, {}], { duration: 480, easing: "ease-out" });
+        }
+    };
     function display(url, cutout) {
         image.classList.toggle("cutout", cutout);
         image.hidden = !url;
@@ -464,6 +516,20 @@ function createArtistPhoto(image) {
         fallback = photo;
         display(cutout || photo, Boolean(cutout));
     };
+}
+
+function setQueueHeart(heart, liked, motion) {
+    const show = Boolean(liked && motion.likes !== false);
+    if (heart.hidden === !show) return;
+    heart.hidden = !show;
+    for (const effect of heart.getAnimations()) effect.cancel();
+    if (motion.skipTransition) return;
+    // Keep the grid cell reserved, even during the exit animation.
+    const small = { opacity: 0, transform: "scale(.52)", visibility: "visible" };
+    const full = { opacity: 1, transform: "scale(1)", visibility: "visible" };
+    heart.animate(show
+        ? [small, { ...full, transform: "scale(1.09)", offset: .62 }, full]
+        : [full, small], { duration: show ? 360 : 220, easing: "ease-out" });
 }
 
 function createQueueRow(queue, offset, meter, motion) {
@@ -497,7 +563,7 @@ function createQueueRow(queue, offset, meter, motion) {
     return (item, direction) => {
         if (previous?.id === item?.id && previous?.title === item?.title &&
             previous?.artist === item?.artist && previous?.cover === item?.cover) {
-            panels[active].heart.hidden = !item?.liked;
+            setQueueHeart(panels[active].heart, item?.liked, motion);
             previous = item;
             return;
         }
@@ -511,7 +577,7 @@ function createQueueRow(queue, offset, meter, motion) {
         panel.removeAttribute("aria-hidden");
         panel.hidden = !item;
         if (item) {
-            heart.hidden = !item.liked;
+            setQueueHeart(heart, item.liked, motion);
             title.textContent = item.title;
             artist.textContent = item.artist;
             if (item.cover) art.src = item.cover;
@@ -536,9 +602,11 @@ function createClock(doc, motion = createMotion(doc)) {
     doc.querySelector("main").hidden = true;
     doc.getElementById("clock").hidden = false;
     const source = doc.getElementById("clock-source");
-    const showPhoto = createArtistPhoto(doc.getElementById("clock-artist"));
-    const showTime = createRollingText(doc.getElementById("clock-time"), motion);
-    const showDate = createRollingText(doc.getElementById("clock-date"), motion);
+    const time = doc.getElementById("clock-time");
+    const date = doc.getElementById("clock-date");
+    const showPhoto = createArtistPhoto(doc.getElementById("clock-artist"), motion);
+    const showTime = createRollingText(time, motion);
+    const showDate = createRollingText(date, motion);
     const queue = doc.getElementById("queue");
     const art = doc.getElementById("art");
     doc.getElementById("clock-heading").prepend(art);
@@ -558,10 +626,12 @@ function createClock(doc, motion = createMotion(doc)) {
     let clockTimer;
     function tick() {
         const now = new Date();
-        showTime((motion.seconds ? secondsFormat : timeFormat).format(now));
-        const day = dateFormat.format(now);
-        showDate(day[0].toUpperCase() + day.slice(1));
-        const interval = motion.seconds ? 1000 : 60000;
+        if (motion.time !== false) showTime((motion.seconds ? secondsFormat : timeFormat).format(now));
+        if (motion.date !== false) {
+            const day = dateFormat.format(now);
+            showDate(day[0].toUpperCase() + day.slice(1));
+        }
+        const interval = motion.time !== false && motion.seconds ? 1000 : 60000;
         clockTimer = setTimeout(tick, interval - now.getTime() % interval);
     }
     tick();
@@ -576,15 +646,19 @@ function createClock(doc, motion = createMotion(doc)) {
 
     return (data) => {
         if (motion.paused) {
+            if (data.backdropOnly) setCover(data.cover, 1, true);
             clearTimeout(clockTimer);
             clockTimer = null;
             wave(false);
             return;
         }
-        if (!clockTimer || data.title) {
+        if (data.title || (!clockTimer && (motion.time !== false || motion.date !== false))) {
             clearTimeout(clockTimer);
-            doc.getElementById("clock-date").style.visibility = motion.date === false ? "hidden" : "";
-            tick();
+            doc.getElementById("clock").dataset.position = motion.clockPosition || "center";
+            for (const [element, visible] of [[time, motion.time], [date, motion.date], [source, motion.source]]) {
+                element.style.visibility = visible === false ? "hidden" : "";
+            }
+            if (motion.time !== false || motion.date !== false) tick();
         }
         const changed = data.title && current && data.id !== current.id;
         const direction = changed ? trackDirection(current, data) : 0;
@@ -594,7 +668,15 @@ function createClock(doc, motion = createMotion(doc)) {
                 wave(false);
             }
             current = data;
-            source.textContent = motion.source ? data.source || "" : "";
+            const label = data.source || "";
+            if (source.textContent !== label) {
+                source.textContent = label;
+                for (const effect of source.getAnimations()) effect.cancel();
+                if (label && !motion.skipTransition) source.animate([
+                    { opacity: 0, transform: "translateY(.25em)" },
+                    { opacity: 1, transform: "none" },
+                ], { duration: 320, easing: "ease-out" });
+            }
             if (motion.portrait) showPhoto(data.photo, data.cutout);
             else showPhoto("");
             queue.style.visibility = motion.queue ? "" : "hidden";
@@ -632,25 +714,193 @@ function lyricRows(data) {
 
 function lyricIndex(lines, position, duration) {
     if (!lines.length) return -1;
-    if (lines[0].fromSec != null) return lines.findLastIndex(line => line.fromSec <= position);
-    // Without timestamps only an approximate position is available. Always
-    // derive it from the player, so seeking in either direction works on pause.
+    if (lines[0].fromSec != null) {
+        // Timecodes arrive sorted. Equal timestamps select the last line of the group.
+        let lo = 0, hi = lines.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (lines[mid].fromSec <= position) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo - 1;
+    }
     if (!(duration > 0)) return 0;
     return Math.min(lines.length - 1, Math.floor(Math.max(0, position) / duration * lines.length));
 }
 
-function lyricWindow(lines, index) {
-    // Keep the active line in slot two, including at the ends of the song.
+function nextLyricTime(lines, index, duration) {
+    if (index + 1 >= lines.length) return Infinity;
+    return lines[index + 1].fromSec ?? (duration > 0 ? (index + 1) * duration / lines.length : Infinity);
+}
+
+function introTime(lines, position) {
+    const left = Math.ceil(lines[0]?.fromSec - position);
+    return left > 0 ? formatTime(left) : "";
+}
+
+function lyricWindow(lines, index, countdown = "") {
     return Array.from({ length: 5 }, (_, slot) => {
         const number = index + slot - 1;
-        return { number, text: lines[number]?.text || "", active: slot === 1 && index >= 0 };
+        const text = lines[number]?.text ?? (slot === 0 ? "..." : slot === 1 ? countdown : "");
+        return { number, text, active: slot === 1 && (index >= 0 || Boolean(countdown)) };
     });
+}
+
+// One fixed viewport, one transform per step. Only the text inside a slot can shrink.
+function createLyricStrip(viewport, motion) {
+    const doc = viewport.ownerDocument;
+    const strip = doc.createElement("div");
+    strip.id = "lyric-strip";
+    viewport.appendChild(strip);
+    const measure = doc.createElement("canvas").getContext("2d");
+    const prepared = new Map();
+    const lookahead = 10;
+    let lines = [], active, width, movement, outgoing, intro;
+    let fade;
+
+    function finishStep() {
+        movement?.cancel();
+        outgoing?.remove();
+        movement = outgoing = null;
+    }
+
+    function makeRow(number, text) {
+        const row = doc.createElement("p");
+        row.dataset.line = number;
+        const label = doc.createElement("span");
+        label.textContent = text;
+        row.appendChild(label);
+        if (number >= 0 && text && measure) {
+            const size = measure.measureText(text).width;
+            if (size > width) label.style.fontSize = Math.max(.7, width / size) + "em";
+        }
+        return row;
+    }
+
+    function prepare(index) {
+        const start = index - 1;
+        const end = index + 3 + lookahead;
+        for (const number of prepared.keys()) {
+            if (number < start || number > end) prepared.delete(number);
+        }
+        for (let n = Math.max(0, start); n <= end && n < lines.length; n++) {
+            if (!prepared.has(n)) prepared.set(n, makeRow(n, lines[n].text));
+        }
+    }
+
+    function resize() {
+        if (viewport.hidden || !lines.length) return;
+        const style = getComputedStyle(viewport);
+        width = Math.max(1, viewport.clientWidth - 2);
+        if (measure) {
+            measure.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+            measure.letterSpacing = style.letterSpacing;
+        }
+        prepared.clear();
+        // On resize refit the existing nodes, keeping a running translation intact.
+        if (active == null) return;
+        prepare(active);
+        for (const row of strip.children) {
+            const number = Number(row.dataset.line);
+            const next = prepared.get(number);
+            if (!next) continue;
+            row.firstChild.style.fontSize = next.firstChild.style.fontSize;
+            prepared.set(number, row);
+        }
+    }
+
+    function reset(rows, pending) {
+        finishStep();
+        fade?.cancel();
+        active = intro = undefined;
+        lines = rows;
+        prepared.clear();
+        strip.replaceChildren();
+        viewport.hidden = motion.lyrics === false || (!pending && !lines.length);
+        if (viewport.hidden) return;
+        if (!lines.length) {
+            strip.appendChild(makeRow(-1, "..."));
+            return;
+        }
+        resize();
+    }
+
+    function show(position, track, jump) {
+        if (!lines.length) return Infinity;
+        const index = lyricIndex(lines, position, track.duration);
+        const next = nextLyricTime(lines, index, track.duration);
+        if (jump || motion.skipTransition) finishStep();
+        if (index === active) {
+            if (intro) {
+                const text = introTime(lines, position);
+                if (intro.textContent !== text) {
+                    intro.textContent = text;
+                    if (!jump && !motion.skipTransition) intro.animate([
+                        { opacity: .4, transform: "translateY(.12em)" },
+                        { opacity: 1, transform: "none" },
+                    ], { duration: 230, easing: "ease-out" });
+                }
+            }
+            return next;
+        }
+        const first = active == null;
+        const scroll = !jump && !motion.skipTransition && !first && index === active + 1;
+        finishStep();
+        active = index;
+        prepare(index);
+        const countdown = index < 0 && motion.countdown !== false ? introTime(lines, position) : "";
+        const rows = lyricWindow(lines, index, countdown).map(({ number, text, active }) => {
+            const row = prepared.get(number) || makeRow(number, text);
+            row.classList.toggle("active", active);
+            return row;
+        });
+        intro = countdown ? rows[1].firstChild : null;
+        if (!scroll) {
+            strip.replaceChildren(...rows);
+            if (first && !motion.skipTransition) {
+                fade = strip.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: "ease-out" });
+            }
+            return next;
+        }
+        // Keep the outgoing row visible above the grid until it clears the viewport.
+        outgoing = strip.firstChild;
+        outgoing.classList.add("leaving");
+        if (index === 0) {
+            strip.children[1].replaceWith(rows[0]);
+            rows[0].firstChild.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350 });
+        }
+        strip.appendChild(rows[4]);
+        const duration = Math.min(380, (next - position) / track.speed * 800);
+        movement = strip.animate([
+            { transform: "translate3d(0, var(--line-step), 0)" },
+            { transform: "translate3d(0, 0, 0)" },
+        ], { duration, easing: "cubic-bezier(.25,.65,.3,1)" });
+        movement.onfinish = event => {
+            if (event.target === movement) finishStep();
+        };
+        return next;
+    }
+
+    return { reset, show, resize };
+}
+
+function animateTrackHeading(title, artist, direction, motion) {
+    // The same DOM nodes survive track changes, even when the previous slide
+    // was frozen mid-frame. A fresh snapshot must never inherit that slide.
+    for (const [element, delay] of [[title, 0], [artist, 65]]) {
+        for (const effect of element.getAnimations()) effect.cancel();
+        if (motion.skipTransition) continue;
+        element.animate([
+            { transform: "translateX(" + direction * 4 + "%)", opacity: 0 },
+            { transform: "none", opacity: 1 },
+        ], { duration: 460, delay, fill: "backwards", easing: "ease-out" });
+    }
 }
 
 function createView(doc, motion = createMotion(doc)) {
     const byId = (id) => doc.getElementById(id);
     const lyrics = byId("lyrics");
-    const showPhoto = createArtistPhoto(byId("photo"));
+    const showPhoto = createArtistPhoto(byId("photo"), motion);
     const title = doc.querySelector("h1");
     const heading = byId("heading");
     // Reserve roughly three full-size lines, letting long names wrap at a smaller size.
@@ -667,19 +917,13 @@ function createView(doc, motion = createMotion(doc)) {
         }
         title.style.fontSize = low + "em";
     }
-    function fitLyrics() {
-        for (const row of lyrics.children) row.style.fontSize = "";
-        for (const row of lyrics.children) {
-            if (row.clientWidth && row.scrollWidth > row.clientWidth) {
-                row.style.fontSize = Math.max(.7, (row.clientWidth - 1) / row.scrollWidth) + "em";
-            }
-        }
-    }
+    const strip = createLyricStrip(lyrics, motion);
     function fitContent() {
         fitTitle();
-        fitLyrics();
+        strip.resize();
     }
     window.addEventListener("resize", fitContent);
+    doc.fonts?.addEventListener("loadingdone", fitContent);
     const elapsed = byId("elapsed");
     const wave = createWave(byId("wave"), motion);
     const setCover = createCover(doc, motion, () => {
@@ -692,72 +936,35 @@ function createView(doc, motion = createMotion(doc)) {
     let track;
     let cover;
     let lines = [];
-    let showLyrics;
-    let active = -2;
-    let timer;
-    let timeOrigin;
+    let showLyrics, showCountdown;
+    let timer, timeOrigin, base, lastPosition;
 
-    function showLine(position) {
-        if (!lines.length) return;
-        const index = lyricIndex(lines, position, track.duration);
-        if (index === active) return;
-        const animate = Math.abs(index - active) === 1 && active !== -2 && track.playing && !motion.skipTransition;
-        const direction = index > active ? 1 : -1;
-        active = index;
-        const previous = new Map(Array.from(lyrics.children, (row) => [Number(row.dataset.line), row]));
-        const tops = new Map();
-        if (animate) {
-            for (const row of previous.values()) tops.set(row, row.getBoundingClientRect().top);
-        }
-        const rows = lyricWindow(lines, index).map(({ number, text, active }) => {
-            let row = previous.get(number);
-            if (!row) {
-                row = doc.createElement("p");
-                row.dataset.line = number;
-                row.textContent = text;
-            }
-            row.classList.toggle("active", active);
-            return row;
-        });
-        for (const row of previous.values()) {
-            if (!rows.includes(row)) row.remove();
-        }
-        for (const [i, row] of rows.entries()) {
-            if (row !== lyrics.children[i]) lyrics.insertBefore(row, lyrics.children[i] || null);
-        }
-        fitLyrics();
-        if (!animate) return;
-        for (const row of rows) {
-            const delta = tops.get(row) - row.getBoundingClientRect().top;
-            if (delta === 0) continue;
-            const from = tops.has(row) ? delta + "px" : direction * 0.65 + "em";
-            const initial = { transform: "translateY(" + from + ")" };
-            if (!tops.has(row)) initial.opacity = 0;
-            row.animate([initial, { transform: "none" }], {
-                duration: 360, easing: "cubic-bezier(.2,.75,.25,1)",
-            });
-        }
+    function positionAt(now) {
+        const offset = track.playing ? (now - timeOrigin) * track.speed / 1000 : 0;
+        return Math.min(base + offset, track.duration || Infinity);
     }
 
-    function tick() {
-        const offset = track.playing ? (performance.now() - timeOrigin) * track.speed / 1000 : 0;
-        const position = Math.min(track.position + offset, track.duration || Infinity);
+    function tick(jump = false) {
+        clearTimeout(timer);
+        const position = lastPosition = positionAt(performance.now());
         elapsed.style.transform = "scaleX(" + (track.duration ? position / track.duration : 0) + ")";
         const time = byId("time");
         const value = formatTime(position);
         if (time.textContent !== value) time.textContent = value;
-        showLine(position);
+        const next = strip.show(position, track, jump);
         if (track.duration && position >= track.duration) {
-            clearInterval(timer);
-            timer = null;
             wave(false);
+        } else if (track.playing && (lines.length || !byId("progress").hidden)) {
+            // Keep the progress bar cheap, but wake exactly at the next lyric boundary.
+            const until = (next - position) / track.speed * 1000;
+            timer = setTimeout(tick, Math.min(100, Math.max(1, Math.ceil(until))));
         }
     }
 
     return (data) => {
         if (motion.paused) {
-            clearInterval(timer);
-            timer = null;
+            if (data.backdropOnly) setCover(data.cover, 1, true);
+            clearTimeout(timer);
             wave(false);
             return;
         }
@@ -789,37 +996,29 @@ function createView(doc, motion = createMotion(doc)) {
             byId("listeners").textContent = data.listeners
                 ? numberFormat.format(data.listeners) + " " + listeners[plural.select(data.listeners)] + " за месяц" : "";
             showPhoto(data.photo);
-            if (changed && track && !motion.skipTransition) {
-                for (const [element, delay] of [[title, 0], [artist, 65]]) {
-                    element.animate([
-                        { transform: "translateX(" + direction * 4 + "%)", opacity: 0 },
-                        { transform: "none", opacity: 1 },
-                    ], { duration: 460, delay, fill: "backwards", easing: "ease-out" });
-                }
-            }
-            if (changed || showLyrics !== motion.lyrics || track.text !== data.text ||
+            if (changed && track) animateTrackHeading(title, artist, direction, motion);
+            if (changed || showLyrics !== motion.lyrics || showCountdown !== motion.countdown ||
+                track.hasLyrics !== data.hasLyrics || track.text !== data.text ||
                 JSON.stringify(track.lines) !== JSON.stringify(data.lines)) {
                 showLyrics = motion.lyrics;
-                lyrics.hidden = showLyrics === false;
-                lines = lyrics.hidden ? [] : lyricRows(data);
-                active = -2;
-                lyrics.textContent = "";
+                showCountdown = motion.countdown;
+                lines = showLyrics === false ? [] : lyricRows(data);
+                strip.reset(lines, data.hasLyrics);
             }
             fitTitle();
         }
+        const now = performance.now();
+        const jump = changed || !data.playing || !track.playing || motion.restoring ||
+            data.position < track.position || Math.abs(data.position - positionAt(now)) > .45;
+        // A slightly delayed progress sample must not rewind the line we just drew.
+        base = jump ? data.position : Math.max(lastPosition, data.position);
+        timeOrigin = now;
         track = data.title ? data : { ...track, ...data };
         wave(track.playing && Boolean(cover));
-        timeOrigin = performance.now();
         byId("progress").hidden = motion.progress === false || !track.duration;
         byId("duration").textContent = formatTime(track.duration);
-        const ticking = track.playing && (lines.length || !byId("progress").hidden);
-        if (ticking && !timer) timer = setInterval(tick, 100);
-        if (!ticking) {
-            clearInterval(timer);
-            timer = null;
-        }
         if (motion.restoring) elapsed.style.transition = "none";
-        tick();
+        tick(jump);
         if (motion.restoring) {
             elapsed.getBoundingClientRect();
             elapsed.style.transition = "";
@@ -866,6 +1065,9 @@ function bindWallpaper(doc, ipc, motion, light, draw) {
             light({});
         }
     });
+    ipc.on("appya:wallpaper:backdrop", (_event, cover) => {
+        if (options.paused && motion.paused && cover) draw({ backdropOnly: true, cover });
+    });
     ipc.on("appya:wallpaper:draw", (_event, data) => {
         if (data.title && !options.paused) awaitingSnapshot = false;
         if (!data.levels) latest = data.title ? data : { ...latest, ...data };
@@ -880,7 +1082,8 @@ function bindWallpaper(doc, ipc, motion, light, draw) {
 }
 
 if (typeof document === "undefined" && typeof module !== "undefined") {
-    module.exports = { lyricRows, lyricIndex, lyricWindow, createMotion, bindWallpaper, createRollingText };
+    module.exports = { lyricRows, lyricIndex, lyricWindow, nextLyricTime, introTime, createLyricStrip,
+        createMotion, bindWallpaper, createRollingText, setQueueHeart, animateTrackHeading };
 } else if (typeof document !== "undefined") {
     const { ipcRenderer } = require("electron");
     window.addEventListener("DOMContentLoaded", () => {

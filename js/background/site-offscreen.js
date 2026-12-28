@@ -1,6 +1,7 @@
 (() => {
 	const core = globalThis.appYaCore;
-	const hasOffscreen = Boolean(globalThis.chrome?.offscreen?.createDocument);
+	const offscreen = globalThis.chrome?.offscreen;
+	const hasOffscreen = typeof offscreen?.createDocument === "function";
 	const path = "html/media-offscreen.html";
 	const offscreenUrl = () => chrome.runtime.getURL(path);
 	const target = "appya.site.offscreen";
@@ -15,8 +16,8 @@
 				const contexts = await chrome.runtime.getContexts?.({
 					contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [offscreenUrl()],
 				});
-				if (contexts?.length || (!contexts && await chrome.offscreen.hasDocument?.())) return;
-				await chrome.offscreen.createDocument({
+				if (contexts?.length || (!contexts && await offscreen.hasDocument?.())) return;
+				await offscreen.createDocument({
 					url: path, reasons: ["BLOBS"],
 					justification: "Process queued media after its source tab closes",
 				});

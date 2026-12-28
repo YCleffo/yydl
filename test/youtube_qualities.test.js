@@ -1189,66 +1189,7 @@ test("YouTube adapter allows selecting and downloading 144p, 240p, and higher re
 test("YouTube adapter injects Shorts download button into reel-action-bar-view-model with quality options", async () => {
 	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/shorts/shorts12345");
-	class MockElement {
-		constructor(tagName = "div") {
-			this.tagName = tagName.toUpperCase();
-			this.children = [];
-			this.dataset = {};
-			this.attributes = {};
-			this.listeners = {};
-			this.className = "";
-			this.disabled = false;
-			this.parentNode = null;
-			this.style = {};
-		}
-		setAttribute(k, v) {
-			this.attributes[k] = String(v);
-			if (k.startsWith("data-"))
-				this.dataset[
-					k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())
-				] = String(v);
-		}
-		getAttribute(k) {
-			return this.attributes[k] || null;
-		}
-		addEventListener(n, fn) {
-			this.listeners[n] = fn;
-		}
-		appendChild(c) {
-			c.parentNode = this;
-			this.children.push(c);
-			return c;
-		}
-		insertBefore(c, ref) {
-			c.parentNode = this;
-			const idx = this.children.indexOf(ref);
-			if (idx >= 0) this.children.splice(idx, 0, c);
-			else this.children.push(c);
-			return c;
-		}
-		querySelector(sel) {
-			if (sel.includes("pivot"))
-				return (
-					this.children.find(
-						(c) => c.tagName === "PIVOT-BUTTON-VIEW-MODEL",
-					) || null
-				);
-			if (sel.includes("button"))
-				return (
-					this.children.find((c) => c.tagName === "BUTTON") || this
-				);
-			return null;
-		}
-		querySelectorAll() {
-			return [];
-		}
-		remove() {
-			if (this.parentNode)
-				this.parentNode.children = this.parentNode.children.filter(
-					(x) => x !== this,
-				);
-		}
-	}
+	const { MockElement } = require("./fixtures/yandex-player.js");
 	const reelBar = new MockElement("reel-action-bar-view-model");
 	reelBar.className =
 		"ytwReelActionBarViewModelHost ytwReelActionBarViewModelHostDesktop";
@@ -2470,6 +2411,7 @@ test("Regression: rebuilt watch button keeps its label while the icon changes", 
 	const label = { textContent: "", childNodes: [] };
 	let rebuilt = false;
 	const button = {
+		appendChild(node) { assert.equal(node, label); rebuilt = true; },
 		dataset: { appyaIcon: "download", appyaLabel: "Скачивание…" },
 		querySelector(selector) {
 			return selector === ".youtube-button-label" && rebuilt
@@ -2478,13 +2420,12 @@ test("Regression: rebuilt watch button keeps its label while the icon changes", 
 		},
 		setAttribute() {},
 		set innerHTML(_value) {
-			rebuilt = true;
+			throw new Error("expected a label node");
 		},
 	};
 	const context = vm.createContext({
-		appYa: {
-			icons: { get: () => '<svg class="yyidl-download-icon"></svg>' },
-		},
+		document: { createElement: () => label },
+		appYa: { icons: { render() {} } },
 	});
 	runInContext(
 		fs.readFileSync(path.join(root, "js/core/ui.js"), "utf8"),

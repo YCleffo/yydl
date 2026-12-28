@@ -207,7 +207,7 @@ function createTestCoreContext() {
 	return { ctx, dummyDoc, dummyWindow };
 }
 
-describe("YYIdl Core unified architecture", () => {
+describe("yydl Core unified architecture", () => {
 	test("filename builder generates normalized filenames across sites", () => {
 		const { ctx } = createTestCoreContext();
 		const core = ctx.appYaCore;

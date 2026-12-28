@@ -3,7 +3,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { observePlayer, readQueue, getLyrics, readTrack } = require("../mod/wallpaper-player");
-const { lyricRows, lyricIndex, lyricWindow, createMotion, bindWallpaper, createRollingText } = require("../mod/wallpaper-view");
+const { lyricRows, lyricIndex, lyricWindow, introTime, nextLyricTime, createLyricStrip,
+	createMotion, bindWallpaper, createRollingText, setQueueHeart, animateTrackHeading } = require("../mod/wallpaper-view");
 const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
 const { normalizeUpdate } = require("../mod/wallpaper");
@@ -71,11 +72,19 @@ test("display settings and window coverage apply per monitor and resume the late
 	wallpaper.update(sender, { id: "2", title: "Second", playing: true });
 	assert.equal(player.messages.at(-1)[1].paused, true);
 	assert.equal(clock.messages.at(-1)[1].title, "Second");
+	const cover = "avatars.yandex.net/test/%%";
+	wallpaper.update(sender, { id: "2", title: "Second", cover, playing: true });
+	assert.deepEqual(player.messages.at(-1), ["appya:wallpaper:backdrop", "https://avatars.yandex.net/test/1000x1000"]);
+	const paints = player.messages.length;
+	wallpaper.update(sender, { backdropOnly: true, cover });
+	wallpaper.update(sender, { backdropOnly: true, cover: "https://example.org/no.jpg" });
+	wallpaper.update({}, { backdropOnly: true, cover: "avatars.yandex.net/other/%%" });
+	assert.equal(player.messages.length, paints);
 	t.mock.timers.tick(600);
 	visibility.stdout.write(Buffer.from([0, 1]));
 	const firstReveal = wallpaper.getScreens()[0].resumeRequest;
 	assert.ok(firstReveal > 0);
-	assert.equal(player.messages.at(-1)[1].paused, true, "keep the old frame until the fresh position arrives");
+	assert.equal(player.messages.length, paints, "keep the old frame until the fresh position arrives");
 	t.mock.timers.tick(600);
 	visibility.stdout.write(Buffer.from([1, 1]));
 	t.mock.timers.tick(600);
@@ -252,8 +261,8 @@ test("lyrics follow seeks on pause and upgrade plain text to late timecodes for 
 test("the five lyric slots keep the current line second, with no wrap at either end", () => {
 	const lines = lyricRows({ text: "one\ntwo\nthree\nfour\nfive\nsix" });
 	for (const [index, expected] of [
-		[-1, ["", "", "one", "two", "three"]],
-		[0, ["", "one", "two", "three", "four"]],
+		[-1, ["...", "", "one", "two", "three"]],
+		[0, ["...", "one", "two", "three", "four"]],
 		[2, ["two", "three", "four", "five", "six"]],
 		[5, ["five", "six", "", "", ""]],
 	]) {
@@ -261,6 +270,114 @@ test("the five lyric slots keep the current line second, with no wrap at either 
 		assert.deepEqual(rows.map(row => row.text), expected);
 		assert.equal(rows.findIndex(row => row.active), index < 0 ? -1 : 1);
 	}
+});
+
+test("intro countdown uses the first timecode and never guesses a time from plain text", () => {
+	const lines = [{ fromSec: 66.25, text: "first" }, { fromSec: 69, text: "second" }];
+	assert.equal(introTime(lines, 1.1), "1:06");
+	assert.equal(introTime(lines, 66), "0:01");
+	assert.equal(introTime(lines, 66.25), "");
+	assert.equal(introTime([{ text: "plain" }], 0), "");
+	assert.deepEqual(lyricWindow(lines, -1, "0:01").map(row => row.text), ["...", "0:01", "first", "second", ""]);
+	assert.equal(nextLyricTime(lines, -1, 200), 66.25);
+	assert.equal(nextLyricTime(lines, 1, 200), Infinity);
+	assert.equal(nextLyricTime([{ text: "a" }, { text: "b" }], 0, 60), 30);
+	assert.equal(lyricIndex([...lines, { fromSec: 69, text: "last" }], 69, 200), 2);
+});
+
+test("the strip fits ten lines beyond the viewport and never remeasures the visible text on a step", t => {
+	const oldStyle = global.getComputedStyle;
+	t.after(() => {
+		if (!oldStyle) delete global.getComputedStyle;
+		else global.getComputedStyle = oldStyle;
+	});
+	let layouts = 0;
+	global.getComputedStyle = () => {
+		layouts++;
+		return { fontWeight: "550", fontSize: "30px", fontFamily: "sans-serif" };
+	};
+	const measured = [], moves = [];
+	const context = { measureText(text) { measured.push(text); return { width: 900 }; } };
+	function element() {
+		return {
+			style: {}, dataset: {}, children: [], classList: { toggle() {}, add() {} },
+			get firstChild() { return this.children[0]; },
+			appendChild(child) { this.children.push(child); child.parent = this; },
+			replaceChildren(...nodes) { this.children = []; nodes.forEach(child => this.appendChild(child)); },
+			remove() { this.parent.children = this.parent.children.filter(row => row !== this); },
+			animate(frames) { moves.push(frames); return { cancel() {} }; },
+			getContext() { return context; },
+		};
+	}
+	const viewport = Object.assign(element(), { clientWidth: 720, ownerDocument: { createElement: element } });
+	const strip = createLyricStrip(viewport, { lyrics: true });
+	const track = { duration: 120, speed: 1 };
+	const lines = Array.from({ length: 60 }, (_, i) => ({ text: "row " + i, fromSec: 2 * i }));
+	strip.reset(lines);
+	strip.show(10, track, true);
+	const grid = viewport.firstChild;
+	const previous = grid.children.slice();
+	assert.equal(previous.length, 5);
+	assert.equal(measured.length, 15);
+	assert.equal(measured.at(-1), "row 18");
+	strip.show(12, track, false);
+	assert.equal(measured.length, 16);
+	assert.equal(layouts, 1);
+	assert.equal(moves.filter(frames => frames[0].transform).length, 1);
+	assert.equal(grid.children[2], previous[2]);
+	strip.show(12, track, true);
+	assert.equal(grid.children.length, 5);
+	assert.equal(grid.children[1], previous[2]);
+	strip.show(88, track, true);
+	assert.equal(grid.children[1].firstChild.textContent, "row 44");
+	strip.show(0, track, true);
+	assert.equal(grid.children[0].firstChild.textContent, "...");
+	assert.equal(grid.children[1].firstChild.textContent, "row 0");
+});
+
+test("a new heading replaces a running slide and restores without replaying it", () => {
+	const makeElement = () => {
+		const effects = new Set();
+		return {
+			getAnimations: () => [...effects],
+			animate(keys, options) {
+				const effect = { keys, options, cancel: () => effects.delete(effect) };
+				effects.add(effect);
+			},
+		};
+	};
+	const title = makeElement(), artist = makeElement();
+	animateTrackHeading(title, artist, 1, {});
+	animateTrackHeading(title, artist, -1, {});
+	assert.deepEqual(title.getAnimations().map(a => a.keys[0].transform), ["translateX(-4%)"]);
+	assert.deepEqual(artist.getAnimations().map(a => a.options.delay), [65]);
+	animateTrackHeading(title, artist, 1, { skipTransition: true });
+	assert.equal(title.getAnimations().length, 0);
+	assert.equal(artist.getAnimations().length, 0);
+});
+
+test("queue hearts animate only actual changes and respect static mode and restores", () => {
+	const frames = [];
+	let cancelled = 0;
+	const heart = {
+		hidden: true,
+		getAnimations: () => frames.length ? [{ cancel() { cancelled++; } }] : [],
+		animate: keys => frames.push(keys),
+	};
+	setQueueHeart(heart, true, {});
+	setQueueHeart(heart, true, {});
+	assert.equal(heart.hidden, false);
+	assert.equal(frames.length, 1);
+	assert.equal(frames[0][0].opacity, 0);
+	setQueueHeart(heart, false, {});
+	assert.equal(cancelled, 1);
+	assert.equal(frames[1].at(-1).opacity, 0);
+	assert.equal(heart.hidden, true);
+	setQueueHeart(heart, true, { skipTransition: true });
+	assert.equal(heart.hidden, false);
+	setQueueHeart(heart, true, { likes: false, skipTransition: true });
+	assert.equal(heart.hidden, true);
+	assert.equal(frames.length, 2);
 });
 
 test("plain lyrics move with the playback fraction and clamp at both ends", () => {
@@ -307,7 +424,7 @@ test("only the active audio element can override the model position when live pr
 	assert.equal(readTrack(root, null, audio, player).position, 0);
 });
 
-test("the second screen follows shuffled playback order and short queues", async (t) => {
+test("the second screen keeps one upcoming wave track and two in playlists, in playback order", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const updates = [];
 	const items = Array.from({ length: 7 }, (_, id) => ({
@@ -343,12 +460,18 @@ test("the second screen follows shuffled playback order and short queues", async
 		sendWallpaper: (data) => updates.push(normalizeUpdate(data)),
 	}, { querySelector: (selector) => selector === "audio" ? null : bar, addEventListener() {} });
 	await Promise.resolve();
-	assert.deepEqual(updates[0].queue.map((item) => item.title), ["6", "4", "3"]);
+	assert.deepEqual(updates[0].queue.map((item) => item.title), ["6", "4"]);
+	assert.deepEqual(readQueue(queue, "2").map(item => item.title), ["6", "4", "3"]);
+	const previous = { wave: true, id: "2", title: "2", neighbors: updates[0].queue };
+	assert.deepEqual(readQueue(queue, "4", null, true, previous).map(item => item.id), ["2"]);
+	queue.order.value[5] = 5;
+	t.mock.timers.tick(250);
+	assert.equal(updates.length, 1, "an unconfirmed second recommendation must not redraw the queue");
 	assert.deepEqual(readQueue(queue, "4"), []);
 	assert.equal(updates[0].source, "Моя волна");
 	assert.equal(updates[0].cutout, "https://avatars.yandex.net/track/orig");
 	assert.equal(updates[0].liked, true);
-	assert.deepEqual(updates[0].queue.map((item) => item.liked), [true, false, false]);
+	assert.deepEqual(updates[0].queue.map((item) => item.liked), [true, false]);
 	queue.order.value = [2, 3];
 	queue.index.value = 0;
 	t.mock.timers.tick(250);
@@ -621,6 +744,10 @@ test("disabled or covered displays stop polling, resume with a snapshot and requ
 	root.sonataState.position = 45;
 	t.mock.timers.tick(1000);
 	assert.equal(updates.length, 1);
+	root.sonataState.entityMeta.coverUri = "avatars.yandex.net/test/%%";
+	t.mock.timers.tick(5000);
+	assert.deepEqual(updates.slice(1), [{ backdropOnly: true, cover: "avatars.yandex.net/test/%%" }]);
+	assert.equal(lyrics, 0);
 	change([{ view: "player", lyrics: true }, { view: "clock", queue: true }]);
 	assert.equal(updates.at(-1).title, "Yay Yay");
 	assert.equal(updates.at(-1).position, 45);

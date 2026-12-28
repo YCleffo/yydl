@@ -112,8 +112,10 @@ describe("AppYa Desktop Storage & Settings Tests", () => {
 		storage.updateSettings({
 			wallpaperAutoPause: false,
 			wallpaperScreens: [
-				{ id: -4, view: "clock", fps: 15, animation: "pulse", portrait: false, shade: 85 },
-				{ id: 8, view: "player", fps: 120, animation: "unknown", queue: false, shade: -10 },
+				{ id: -4, view: "clock", fps: 15, animation: "pulse", portrait: false, shade: 85,
+					time: false, source: true, date: false, clockPosition: "below", clockWeight: 300 },
+				{ id: 8, view: "player", fps: 120, animation: "unknown", countdown: false, queue: false, shade: -10,
+					clockPosition: "invalid", clockWeight: -700 },
 				{ id: "9", view: "player" },
 			],
 		});
@@ -121,7 +123,13 @@ describe("AppYa Desktop Storage & Settings Tests", () => {
 		const settings = storage.getSettings();
 		assert.equal(settings.wallpaperAutoPause, false);
 		assert.equal(settings.wallpaperScreens[0].lyrics, true);
+		assert.equal(settings.wallpaperScreens[0].countdown, true);
+		assert.equal(new StorageManager(testDir).getSettings().wallpaperScreens[1].countdown, false);
 		assert.equal(settings.wallpaperScreens[0].seconds, false);
+		const saved = new StorageManager(testDir).getSettings().wallpaperScreens;
+		assert.deepEqual(saved.map(item => [item.time, item.source, item.date, item.clockPosition, item.clockWeight]), [
+			[false, true, false, "below", 300], [true, true, true, "center", 400],
+		]);
 		assert.equal(settings.wallpaperScreens[0].blur, 7);
 		assert.deepEqual(settings.wallpaperScreens.map(({ id, view, fps, animation, portrait, source, queue, shade }) =>
 			({ id, view, fps, animation, portrait, source, queue, shade })), [

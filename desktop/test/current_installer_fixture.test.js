@@ -81,6 +81,13 @@ test(
 			fs.writeFileSync(path.join(fixtureDir, "Яндекс Музыка.exe"), "");
 			run("/install");
 			assert.equal(hashFile(fixtureAsar), patchedHash);
+			for (const name of ["wallpaper.html", "wallpaper-view.js"]) {
+				assert.equal(
+					hashFile(path.join(appyaDir, "mod", name)),
+					hashFile(path.join(__dirname, "../mod", name)),
+					"Installer must include the tested " + name,
+				);
+			}
 			assert.equal(
 				fs.existsSync(path.join(appyaDir, "mod", "equalizer.js")),
 				true,

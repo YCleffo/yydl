@@ -1,4 +1,4 @@
-name: Build and Test YYIdl
+name: Build and Test yydl
 
 on:
   push:
@@ -24,4 +24,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:release
+      - run: npm run lint:firefox
       - run: node --test --test-concurrency=1 --test-timeout=30000 test/*.test.js

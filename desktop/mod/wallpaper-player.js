@@ -33,11 +33,15 @@
         return null;
     }
 
+    function isWave(state, playerState) {
+        return !!state?.isVibeContext || (state?.contextType || playerState?.currentContext?.value?.data?.type) === "vibe";
+    }
+
     function playbackSource(state, playerState) {
         const context = playerState?.currentContext?.value?.data;
         const type = state?.contextType || context?.type;
         const meta = context?.type === type ? context?.meta : null;
-        if (type === "vibe" || state?.isVibeContext) {
+        if (isWave(state, playerState)) {
             const wave = meta?.session?.wave;
             const seeds = wave?.seeds || meta?.seeds;
             if (seeds?.length === 1 && seeds[0] === "user:onyourwave") return "Моя волна";
@@ -54,16 +58,26 @@
         return (library?.isTrackLiked?.(String(meta?.id)) ?? meta?.isLiked) === true;
     }
 
-    function readQueue(queue, id, library) {
+    function readQueue(queue, id, library, wave = false, previous) {
         const items = queue?.entityList?.value;
         const order = queue?.order?.value;
         const index = queue?.index?.value;
         if (!items || !Number.isInteger(index) || index < 0) return [];
         const at = (i) => items[order?.length ? order[i] : i]?.entity?.data?.meta;
         // During a track change the queue and the player can briefly disagree.
-        if (String(at(index)?.id) !== id) return [];
+        if (String(at(index)?.id) !== id) {
+            if (wave && previous?.wave) {
+                if (previous.id === id) return previous.neighbors || [];
+                if (previous.neighbors?.some(item => item.offset === 1 && item.id === id)) {
+                    const { title, artist, cover, liked } = previous;
+                    return [{ offset: -1, id: previous.id, title, artist, cover, liked }];
+                }
+            }
+            return [];
+        }
         const neighbors = [];
-        for (const offset of [-1, 1, 2]) {
+        // Radio only commits the very next recommendation. The second can change.
+        for (const offset of wave ? [-1, 1] : [-1, 1, 2]) {
             const meta = at(index + offset);
             if (typeof meta?.title !== "string" || !meta.title) continue;
             neighbors.push({
@@ -99,6 +113,7 @@
         const playing = state ? state.isPlaying : media?.playbackState === "playing";
         return {
             source: playbackSource(state, playerState),
+            hasLyrics: Boolean(meta?.isLyricsAvailable || meta?.isSyncLyricsAvailable),
             liked: isLiked(meta, root?.library),
             id: String(meta?.id || title),
             title,
@@ -253,6 +268,7 @@
         let current;
         let audio;
         let previous;
+        let coverTimer, lastCover;
         let missingTrack = false;
         let progress;
         let unsubscribe;
@@ -291,6 +307,7 @@
                     return;
                 }
                 missingTrack = false;
+                lastCover = track.cover;
                 const state = dom.playback(doc).update(track.id, track.position, !track.playing);
                 track.id = state.id || track.id;
                 track.position = state.position;
@@ -314,13 +331,14 @@
                 track.cutout ||= artist?.cutoutCover?.uri || "";
                 track.listeners = lastMonthListeners;
                 const lyrics = demand.lyrics ? current.lyrics : null;
-                const queue = demand.queue ? readQueue(player.state?.queueState, track.id, root?.library) : undefined;
+                const wave = isWave(root?.sonataState, player.state);
+                const queue = demand.queue ? readQueue(player.state?.queueState, track.id, root?.library, wave, previous) : undefined;
                 const queueKey = queue && JSON.stringify(queue);
                 const changed = !previous || previous.id !== track.id ||
                     previous.title !== track.title || previous.artist !== track.artist ||
                     previous.source !== track.source || previous.liked !== track.liked ||
                     previous.photo !== track.photo || previous.cutout !== track.cutout || previous.cover !== track.cover ||
-                    previous.listeners !== track.listeners || previous.lyrics !== lyrics;
+                    previous.listeners !== track.listeners || previous.hasLyrics !== track.hasLyrics || previous.lyrics !== lyrics;
                 if (changed || previous.playing !== track.playing || previous.position !== track.position ||
                     previous.duration !== track.duration || previous.speed !== track.speed) {
                     if (resumeRequest) track.resumeRequest = resumeRequest;
@@ -331,7 +349,7 @@
                     resumeRequest = 0;
                 }
                 if (!changed && previous.queueKey !== queueKey) bridge.sendWallpaper({ id: track.id, queue });
-                previous = { ...track, lyrics, queueKey };
+                previous = { ...track, lyrics, queueKey, wave, neighbors: queue };
                 if (reactive) spectrum(track, element);
             } catch (error) {
                 console.warn("[AppYa/wallpaper]", error.message);
@@ -341,9 +359,28 @@
 
         let enabled = false;
         let version = 0;
+        // The taskbar can still show the wallpaper through its transparent surface.
+        // While covered, read only the artwork key. Do not fetch lyrics, queue or progress.
+        function checkCover() {
+            const meta = player.root?.sonataState?.entityMeta;
+            const cover = meta?.coverUri || media?.metadata?.artwork?.at(-1)?.src;
+            if (!cover || cover === lastCover) return;
+            lastCover = cover;
+            bridge.sendWallpaper({ backdropOnly: true, cover });
+        }
         function applyScreens(screens) {
             const configured = enabled ? screens.filter(s => s.view === "player" || s.view === "clock") : [];
             const active = configured.filter(s => !s.paused);
+            const covered = configured.length > 0 && !active.length;
+            if (covered && !coverTimer) {
+                doc.addEventListener("play", checkCover, true);
+                coverTimer = setInterval(checkCover, 1000);
+                checkCover();
+            } else if (!covered && coverTimer) {
+                doc.removeEventListener("play", checkCover, true);
+                clearInterval(coverTimer);
+                coverTimer = null;
+            }
             if (!active.length) {
                 if (timer) {
                     clearInterval(timer);

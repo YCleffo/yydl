@@ -1,15 +1,26 @@
 {
   "manifest_version": 2,
-  "name": "YYIdl",
+  "name": "yydl",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "{747ce4e7-4ece-4658-8d1f-cf3d6ccd4013}",
+      "data_collection_permissions": {
+        "required": [
+          "browsingActivity",
+          "websiteContent"
+        ]
+      }
+    }
+  },
   "version": "4.0.4",
-  "description": "Скачивание доступного медиа с Яндекс Музыки, YouTube и Instagram",
+  "description": "Скачивание доступного медиа с Яндекс Музыки, YouTube, Instagram и SoundCloud",
   "icons": {
-    "128": "icons/logo.png"
+    "1785": "icons/logo.png"
   },
   "browser_action": {
     "default_icon": "icons/logo.png",
     "default_popup": "html/popup.html",
-    "default_title": "YYIdl"
+    "default_title": "yydl"
   },
   "background": {
     "scripts": [
@@ -270,7 +281,7 @@
     "https://*.akamaized.net/*",
     "https://*.soundcloud.cloud/*"
   ],
-  "incognito": "split",
+  "incognito": "not_allowed",
   "options_page": "html/options.html",
   "homepage_url": "https://nikogosyan.space/"
 }
