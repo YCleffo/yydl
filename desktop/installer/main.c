@@ -197,9 +197,6 @@ static bool DoInstall(AppYaEnvironment *env, bool quiet) {
     // 5. Save state
     SaveStateAtomic(env);
 
-    if (!quiet) {
-        MessageBoxW(NULL, L"AppYa Desktop Mod успешно установлен!\n\nЗапустите Яндекс Музыку для использования.", L"AppYa", MB_ICONINFORMATION);
-    }
     return true;
 }
 
@@ -230,7 +227,8 @@ static bool DoLaunch(AppYaEnvironment *env) {
         CloseHandle(pi.hThread);
         return true;
     }
-
+    if (!env->customFixtureDir[0])
+        MessageBoxW(NULL, L"Не удалось запустить Яндекс Музыку.", L"AppYa", MB_ICONERROR);
     return false;
 }
 
@@ -296,62 +294,6 @@ static bool DoRepair(AppYaEnvironment *env, bool quiet) {
     return true;
 }
 
-static bool DoUpdate(AppYaEnvironment *env, bool quiet) {
-    if (!DetectYandexMusic(env)) {
-        if (!quiet) MessageBoxW(NULL, L"Официальная Яндекс Музыка не найдена на этом компьютере.\nПожалуйста, сначала установите Яндекс Музыку.", L"AppYa", MB_ICONERROR);
-        return false;
-    }
-
-    if (!env->isSupported) {
-        if (!quiet) MessageBoxW(NULL, L"Эта версия Яндекс Музыки пока не поддерживается AppYa.", L"AppYa", MB_ICONWARNING);
-        return false;
-    }
-
-    if (env->isDamagedPatched) {
-        if (!RestoreAsarBackup(env) || !DetectYandexMusic(env) || !env->isSupported || env->isPatched) {
-            if (!quiet) MessageBoxW(NULL, L"Обнаружен повреждённый ASAR, исходное состояние не может быть подтверждено.", L"AppYa", MB_ICONERROR);
-            return false;
-        }
-    }
-
-    if (!env->customFixtureDir[0] && !CheckAndHandleRunningClient(quiet)) {
-        return false;
-    }
-
-    // 1. Re-extract updated mod files (scripts, styles, icons)
-    if (!ExtractModFiles(env->modDir)) {
-        if (!quiet) MessageBoxW(NULL, L"Не удалось обновить файлы AppYa mod.", L"AppYa", MB_ICONERROR);
-        return false;
-    }
-
-    // 2. Patch app.asar atomically if not already healthy patched
-    if (!env->isHealthyPatched) {
-        if (!PatchAsarAtomic(env)) {
-            if (!quiet) MessageBoxW(NULL, L"Не удалось применить интеграцию к app.asar.", L"AppYa", MB_ICONERROR);
-            return false;
-        }
-    }
-
-    // 3. Update launcher binary in AppYa dir
-    wchar_t myExe[MAX_PATH];
-    GetModuleFileNameW(NULL, myExe, MAX_PATH);
-
-    wchar_t appyaExe[MAX_PATH];
-    swprintf(appyaExe, MAX_PATH, L"%s\\AppYa.exe", env->appyaDir);
-    CopyFileW(myExe, appyaExe, FALSE);
-
-    // 4. Update Start Menu shortcut
-    if (!env->customFixtureDir[0]) CreateStartMenuShortcut(appyaExe, env->exePath);
-
-    // 5. Save updated state
-    SaveStateAtomic(env);
-
-    if (!quiet) {
-        MessageBoxW(NULL, L"AppYa Desktop Mod успешно обновлён!\n\nВсе компоненты мода обновлены до актуальной версии.", L"AppYa", MB_ICONINFORMATION);
-    }
-    return true;
-}
-
 static bool DoUninstall(AppYaEnvironment *env, bool quiet) {
     if (!DetectYandexMusic(env)) {
         if (!quiet) MessageBoxW(NULL, L"Яндекс Музыка не найдена.", L"AppYa", MB_ICONERROR);
@@ -395,9 +337,6 @@ static bool DoUninstall(AppYaEnvironment *env, bool quiet) {
     swprintf(appyaExe, MAX_PATH, L"%s\\AppYa.exe", env->appyaDir);
     DeleteFileW(appyaExe);
 
-    if (!quiet) {
-        MessageBoxW(NULL, L"AppYa Desktop Mod успешно удалён.\nОригинальное состояние Яндекс Музыки полностью восстановлено.\n(Ваши скачанные треки сохранены).", L"AppYa", MB_ICONINFORMATION);
-    }
     return true;
 }
 
@@ -459,29 +398,11 @@ static void ParseCommandLineOptions(PWSTR pCmdLine, AppYaEnvironment *env, bool 
     }
 }
 
-#define IDC_BTN_LAUNCH 1001
-#define IDC_BTN_UPDATE 1002
-#define IDC_BTN_INSTALL 1003
-#define IDC_BTN_UNINSTALL 1004
-#define IDC_BTN_EXIT 1005
-
-static AppYaEnvironment *g_pEnv = NULL;
-static HWND g_hTitle = NULL;
-static HWND g_hSubtitle = NULL;
-static HWND g_hInfo = NULL;
-static HWND g_hStatusText = NULL;
-static HWND g_hBannerPic = NULL;
-static HWND g_hBtnLaunch = NULL;
-static HWND g_hBtnUpdate = NULL;
-static HWND g_hBtnUninstall = NULL;
-static HWND g_hBtnInstall = NULL;
-static HWND g_hBtnExit = NULL;
-
-static HFONT g_hFontTitle = NULL;
-static HFONT g_hFontNormal = NULL;
-static HFONT g_hFontStatus = NULL;
-static HFONT g_hFontSub = NULL;
-static HBITMAP g_hSidebarBmp = NULL;
+enum { IDC_PRIMARY = 1001, IDC_SECONDARY, IDC_REMOVE };
+static AppYaEnvironment *g_pEnv;
+static HFONT g_title, g_body, g_bold, g_smallBold;
+static int g_dpi = 96;
+static bool g_changed;
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -504,7 +425,6 @@ typedef BOOL (WINAPI *AllowDarkModeForAppFunc)(BOOL);
 typedef BOOL (WINAPI *AllowDarkModeForWindowFunc)(HWND, BOOL);
 
 static bool g_bDarkMode = false;
-static HBRUSH g_hBgBrush = NULL;
 
 static bool IsSystemDarkMode(void) {
     HKEY hKey;
@@ -562,365 +482,205 @@ static void ApplyWindowTheme(HWND hWnd, bool darkMode) {
     }
 }
 
-static void UpdateAppTheme(HWND hWnd) {
-    g_bDarkMode = IsSystemDarkMode();
-    if (g_hBgBrush && g_hBgBrush != GetStockObject(WHITE_BRUSH)) {
-        DeleteObject(g_hBgBrush);
-    }
-    if (g_bDarkMode) {
-        g_hBgBrush = CreateSolidBrush(RGB(30, 30, 34));
-    } else {
-        g_hBgBrush = (HBRUSH)GetStockObject(WHITE_BRUSH);
-    }
-    SetClassLongPtrW(hWnd, GCLP_HBRBACKGROUND, (LONG_PTR)g_hBgBrush);
-    ApplyWindowTheme(hWnd, g_bDarkMode);
-    InvalidateRect(hWnd, NULL, TRUE);
-    UpdateWindow(hWnd);
+static int Px(int value) {
+    return MulDiv(value, g_dpi, 96);
 }
 
-static void DrawDarkButton(LPNMCUSTOMDRAW lpcd) {
-    HDC hdc = lpcd->hdc;
-    RECT rc = lpcd->rc;
-    HWND hBtn = lpcd->hdr.hwndFrom;
-    UINT id = (UINT)lpcd->hdr.idFrom;
-
-    bool isPressed = (lpcd->uItemState & CDIS_SELECTED) != 0;
-    bool isHot = (lpcd->uItemState & CDIS_HOT) != 0;
-    bool isFocus = (lpcd->uItemState & CDIS_FOCUS) != 0;
-    bool isDefault = (id == IDC_BTN_INSTALL || id == IDC_BTN_LAUNCH);
-
-    // Fill surrounding rectangle with background to ensure smooth rounded corners
-    FillRect(hdc, &rc, g_hBgBrush);
-
-    COLORREF bgCol, borderCol, textCol;
-    if (isDefault) {
-        if (isPressed) {
-            bgCol = RGB(29, 78, 216);      // #1d4ed8
-            borderCol = RGB(37, 99, 235);
-        } else if (isHot) {
-            bgCol = RGB(59, 130, 246);      // #3b82f6
-            borderCol = RGB(96, 165, 250);
-        } else {
-            bgCol = RGB(37, 99, 235);      // #2563eb
-            borderCol = RGB(59, 130, 246);
-        }
-        textCol = RGB(255, 255, 255);
-    } else {
-        if (isPressed) {
-            bgCol = RGB(34, 34, 40);
-            borderCol = RGB(65, 65, 75);
-        } else if (isHot) {
-            bgCol = RGB(54, 54, 64);
-            borderCol = RGB(95, 95, 110);
-        } else {
-            bgCol = RGB(44, 44, 52);
-            borderCol = RGB(70, 70, 82);
-        }
-        textCol = RGB(240, 240, 245);
-    }
-
-    HBRUSH hBrush = CreateSolidBrush(bgCol);
-    HPEN hPen = CreatePen(PS_SOLID, 1, borderCol);
-    HBRUSH hOldBrush = (HBRUSH)SelectObject(hdc, hBrush);
-    HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
-
-    RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, 8, 8);
-
-    SelectObject(hdc, hOldBrush);
-    SelectObject(hdc, hOldPen);
-    DeleteObject(hBrush);
-    DeleteObject(hPen);
-
-    if (isFocus && !isDefault) {
-        HPEN hFocusPen = CreatePen(PS_DOT, 1, RGB(120, 120, 140));
-        HPEN hOldP = (HPEN)SelectObject(hdc, hFocusPen);
-        HBRUSH hNullB = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
-        RoundRect(hdc, rc.left + 3, rc.top + 3, rc.right - 3, rc.bottom - 3, 4, 4);
-        SelectObject(hdc, hOldP);
-        SelectObject(hdc, hNullB);
-        DeleteObject(hFocusPen);
-    }
-
-    wchar_t btnText[128];
-    GetWindowTextW(hBtn, btnText, 128);
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, textCol);
-    HFONT hOldFont = (HFONT)SelectObject(hdc, g_hFontNormal);
-
-    RECT textRc = rc;
-    if (isPressed) {
-        textRc.top += 1;
-        textRc.left += 1;
-    }
-    DrawTextW(hdc, btnText, -1, &textRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-    SelectObject(hdc, hOldFont);
+static COLORREF Background(void) {
+    return g_bDarkMode ? RGB(20, 20, 23) : RGB(246, 246, 249);
 }
 
-static void RefreshInstallerUi(HWND hWnd) {
-    if (!g_pEnv) return;
-    wchar_t statusBuf[256];
-    if (g_pEnv->isPatched) {
-        swprintf(statusBuf, 256, L"● Статус: Мод установлен и активен");
-        SetWindowTextW(g_hStatusText, statusBuf);
-        ShowWindow(g_hBtnLaunch, SW_SHOW);
-        ShowWindow(g_hBtnUpdate, SW_SHOW);
-        ShowWindow(g_hBtnUninstall, SW_SHOW);
-        ShowWindow(g_hBtnInstall, SW_HIDE);
-        SetFocus(g_hBtnLaunch);
-    } else {
-        swprintf(statusBuf, 256, L"○ Статус: Мод не установлен");
-        SetWindowTextW(g_hStatusText, statusBuf);
-        ShowWindow(g_hBtnLaunch, SW_HIDE);
-        ShowWindow(g_hBtnUpdate, SW_HIDE);
-        ShowWindow(g_hBtnUninstall, SW_HIDE);
-        ShowWindow(g_hBtnInstall, SW_SHOW);
-        SetFocus(g_hBtnInstall);
-    }
-    InvalidateRect(g_hStatusText, NULL, TRUE);
-    InvalidateRect(hWnd, NULL, TRUE);
+static COLORREF Foreground(void) {
+    return g_bDarkMode ? RGB(248, 248, 250) : RGB(24, 24, 27);
 }
 
-static LRESULT CALLBACK InstallerWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+static void Box(HDC dc, int x, int y, int width, int height, int radius, COLORREF color) {
+    HGDIOBJ brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+    HGDIOBJ pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    SetDCBrushColor(dc, color);
+    RoundRect(dc, x, y, x + width, y + height, radius * 2, radius * 2);
+    SelectObject(dc, pen);
+    SelectObject(dc, brush);
+}
+
+static void Label(HDC dc, RECT bounds, HFONT font, COLORREF color, const wchar_t *text, UINT flags) {
+    HGDIOBJ old = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    DrawTextW(dc, text, -1, &bounds, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | flags);
+    SelectObject(dc, old);
+}
+
+static void Line(HDC dc, int x, int y, int width, int height, HFONT font, COLORREF color, const wchar_t *text, UINT flags) {
+    RECT rect = {Px(x), Px(y), Px(x + width), Px(y + height)};
+    Label(dc, rect, font, color, text, flags);
+}
+
+static void PaintInstaller(HWND window, HDC dc) {
+    RECT bounds;
+    GetClientRect(window, &bounds);
+    SetDCBrushColor(dc, Background());
+    FillRect(dc, &bounds, GetStockObject(DC_BRUSH));
+
+    const COLORREF muted = g_bDarkMode ? RGB(174, 174, 185) : RGB(87, 87, 98);
+    const COLORREF accent = RGB(255, 208, 26);
+    Box(dc, Px(28), Px(24), Px(54), Px(54), Px(16), accent);
+    const int bars[] = {10, 22, 34, 18, 10};
+    for (int i = 0; i < 5; i++)
+        Box(dc, Px(39 + i * 7), Px(51 - bars[i] / 2), Px(4), Px(bars[i]), Px(2), RGB(20, 20, 23));
+    Line(dc, 98, 21, 230, 33, g_title, Foreground(), L"AppYa Desktop", 0);
+    Line(dc, 99, 54, 230, 22, g_body, muted, L"Мод для Яндекс Музыки", 0);
+
+    bool ready = g_pEnv->isPatched && !g_changed;
+    COLORREF badge = ready ? (g_bDarkMode ? RGB(31, 55, 45) : RGB(214, 244, 225))
+                           : (g_bDarkMode ? RGB(60, 50, 26) : RGB(255, 239, 192));
+    COLORREF ink = ready ? (g_bDarkMode ? RGB(111, 224, 165) : RGB(12, 104, 65))
+                         : (g_bDarkMode ? RGB(255, 218, 95) : RGB(127, 80, 0));
+    Box(dc, Px(350), Px(35), Px(152), Px(32), Px(16), badge);
+    Line(dc, 350, 35, 152, 32, g_smallBold, ink, ready ? L"Установлено" :
+        g_changed ? L"Есть изменения" : L"Не установлено", DT_CENTER);
+
+    Box(dc, Px(28), Px(100), Px(474), Px(82), Px(15),
+        g_bDarkMode ? RGB(34, 34, 39) : RGB(255, 255, 255));
+    wchar_t version[256];
+    swprintf_s(version, ARRAYSIZE(version), L"Яндекс Музыка   %s", g_pEnv->appVersion);
+    Line(dc, 46, 113, 438, 26, g_bold, Foreground(), version, DT_END_ELLIPSIS);
+    Line(dc, 46, 140, 438, 25, g_body, muted, g_pEnv->yandexDir, DT_PATH_ELLIPSIS);
+
+    const wchar_t *hint = g_changed ? L"При обновлении настройки AppYa сохранятся." :
+        ready ? L"В приложении откройте настройки AppYa → Живые обои." :
+        L"Для установки потребуется закрыть Яндекс Музыку.";
+    Line(dc, 29, 194, 472, 26, g_body, muted, hint, DT_END_ELLIPSIS);
+}
+
+static void PaintButton(const DRAWITEMSTRUCT *item) {
+    bool primary = item->CtlID == IDC_PRIMARY;
+    bool remove = item->CtlID == IDC_REMOVE;
+    bool pressed = (item->itemState & ODS_SELECTED) != 0;
+    COLORREF fill = g_bDarkMode ? RGB(50, 50, 57) : RGB(229, 229, 235);
+    COLORREF ink = Foreground();
+    if (primary) {
+        fill = pressed ? RGB(228, 176, 0) : RGB(255, 208, 26);
+        ink = RGB(20, 20, 23);
+    } else if (remove) {
+        fill = Background();
+        ink = g_bDarkMode ? RGB(246, 142, 146) : RGB(175, 41, 51);
+    } else if (pressed) fill = g_bDarkMode ? RGB(72, 72, 82) : RGB(211, 211, 222);
+    RECT r = item->rcItem;
+    HDC dc = item->hDC;
+    SetDCBrushColor(dc, Background());
+    FillRect(dc, &r, GetStockObject(DC_BRUSH));
+    Box(dc, 0, 0, r.right, r.bottom, Px(13), fill);
+    wchar_t title[128];
+    GetWindowTextW(item->hwndItem, title, ARRAYSIZE(title));
+    if (pressed) OffsetRect(&r, 0, Px(1));
+    Label(dc, r, remove ? g_body : g_bold, ink, title, DT_CENTER);
+    if ((item->itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS) {
+        InflateRect(&r, -Px(6), -Px(6));
+        DrawFocusRect(dc, &r);
+    }
+}
+
+static HFONT Font(int size, int weight) {
+    return CreateFontW(-Px(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+}
+
+static void ReleaseFonts(void) {
+    DeleteObject(g_title);
+    DeleteObject(g_body);
+    DeleteObject(g_bold);
+    DeleteObject(g_smallBold);
+}
+
+static void Layout(HWND window) {
+    ReleaseFonts();
+    g_title = Font(24, FW_BOLD);
+    g_bold = Font(16, FW_SEMIBOLD);
+    g_body = Font(14, FW_NORMAL);
+    g_smallBold = Font(14, FW_SEMIBOLD);
+    bool installed = g_pEnv->isPatched;
+    HWND primary = GetDlgItem(window, IDC_PRIMARY), secondary = GetDlgItem(window, IDC_SECONDARY);
+    HWND remove = GetDlgItem(window, IDC_REMOVE);
+    SetWindowTextW(primary, !installed ? L"Установить AppYa" : g_changed ? L"Обновить AppYa" : L"Запустить Яндекс Музыку");
+    SetWindowTextW(secondary, g_changed ? L"Запустить" : L"Переустановить");
+    MoveWindow(primary, Px(28), Px(234), Px(installed ? 272 : 474), Px(48), TRUE);
+    MoveWindow(secondary, Px(312), Px(234), Px(190), Px(48), TRUE);
+    MoveWindow(remove, Px(185), Px(292), Px(160), Px(34), TRUE);
+    ShowWindow(secondary, installed ? SW_SHOW : SW_HIDE);
+    ShowWindow(remove, installed ? SW_SHOW : SW_HIDE);
+    RedrawWindow(window, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+
+static void Refresh(HWND window) {
+    g_changed = g_pEnv->isPatched && (!g_pEnv->isHealthyPatched || !ModFilesMatch(g_pEnv->modDir));
+    Layout(window);
+    SetFocus(GetDlgItem(window, IDC_PRIMARY));
+}
+
+static LRESULT CALLBACK InstallerWndProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
-        case WM_CREATE: {
-            ApplyWindowTheme(hWnd, g_bDarkMode);
-
-            g_hFontTitle = CreateFontW(-20, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-            g_hFontSub = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-            g_hFontNormal = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-            g_hFontStatus = CreateFontW(-14, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-            // Set Window Icons
-            HICON hIconBig = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDI_APP_ICON),
-                IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
-            HICON hIconSmall = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDI_APP_ICON),
-                IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
-            if (hIconBig) SendMessageW(hWnd, WM_SETICON, ICON_BIG, (LPARAM)hIconBig);
-            if (hIconSmall) SendMessageW(hWnd, WM_SETICON, ICON_SMALL, (LPARAM)hIconSmall);
-
-            // Left graphic banner (170 x 360)
-            g_hSidebarBmp = (HBITMAP)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDB_SIDEBAR_BMP),
-                IMAGE_BITMAP, 170, 360, LR_CREATEDIBSECTION);
-            if (!g_hSidebarBmp) {
-                g_hSidebarBmp = LoadBitmapW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDB_SIDEBAR_BMP));
+        case WM_CREATE:
+            for (int id = IDC_PRIMARY; id <= IDC_REMOVE; id++) {
+                if (!CreateWindowW(L"BUTTON", id == IDC_REMOVE ? L"Удалить AppYa" : L"",
+                    WS_TABSTOP | WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0, 0, 0, 0,
+                    window, (HMENU)(INT_PTR)id, GetModuleHandleW(NULL), NULL)) return -1;
             }
-
-            g_hBannerPic = CreateWindowExW(0, L"STATIC", NULL,
-                WS_CHILD | WS_VISIBLE | SS_BITMAP,
-                0, 0, 170, 360, hWnd, NULL, NULL, NULL);
-            if (g_hSidebarBmp) {
-                SendMessageW(g_hBannerPic, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)g_hSidebarBmp);
-            }
-
-            // Right pane: Title & Subtitle
-            g_hTitle = CreateWindowExW(0, L"STATIC", L"AppYa Desktop Mod",
-                WS_CHILD | WS_VISIBLE | SS_LEFT, 195, 20, 385, 26, hWnd, NULL, NULL, NULL);
-            SendMessageW(g_hTitle, WM_SETFONT, (WPARAM)g_hFontTitle, TRUE);
-
-            g_hSubtitle = CreateWindowExW(0, L"STATIC",
-                L"Yandex Music Fisher Desktop — интеграция расширения в настольный клиент",
-                WS_CHILD | WS_VISIBLE | SS_LEFT, 195, 48, 385, 34, hWnd, NULL, NULL, NULL);
-            SendMessageW(g_hSubtitle, WM_SETFONT, (WPARAM)g_hFontSub, TRUE);
-
-            // Client Info
-            wchar_t infoBuf[512];
-            swprintf(infoBuf, 512, L"Папка клиента:\n%s\nВерсия: %s",
-                g_pEnv->yandexDir,
-                g_pEnv->appVersion[0] ? g_pEnv->appVersion : L"5.124.1");
-            g_hInfo = CreateWindowExW(0, L"STATIC", infoBuf,
-                WS_CHILD | WS_VISIBLE | SS_LEFT, 195, 90, 385, 54, hWnd, NULL, NULL, NULL);
-            SendMessageW(g_hInfo, WM_SETFONT, (WPARAM)g_hFontNormal, TRUE);
-
-            // Status Indicator
-            g_hStatusText = CreateWindowExW(0, L"STATIC", L"",
-                WS_CHILD | WS_VISIBLE | SS_LEFT, 195, 156, 385, 26, hWnd, NULL, NULL, NULL);
-            SendMessageW(g_hStatusText, WM_SETFONT, (WPARAM)g_hFontStatus, TRUE);
-
-            // Action Buttons - Row 1 (y = 236, h = 40)
-            g_hBtnLaunch = CreateWindowExW(0, L"BUTTON", L"Запустить клиент",
-                WS_CHILD | WS_TABSTOP | BS_DEFPUSHBUTTON, 195, 236, 185, 40, hWnd, (HMENU)IDC_BTN_LAUNCH, NULL, NULL);
-            SendMessageW(g_hBtnLaunch, WM_SETFONT, (WPARAM)g_hFontNormal, TRUE);
-
-            g_hBtnUpdate = CreateWindowExW(0, L"BUTTON", L"Обновить / Переустановить",
-                WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 395, 236, 185, 40, hWnd, (HMENU)IDC_BTN_UPDATE, NULL, NULL);
-            SendMessageW(g_hBtnUpdate, WM_SETFONT, (WPARAM)g_hFontNormal, TRUE);
-
-            g_hBtnInstall = CreateWindowExW(0, L"BUTTON", L"Установить AppYa",
-                WS_CHILD | WS_TABSTOP | BS_DEFPUSHBUTTON, 195, 236, 385, 40, hWnd, (HMENU)IDC_BTN_INSTALL, NULL, NULL);
-            SendMessageW(g_hBtnInstall, WM_SETFONT, (WPARAM)g_hFontNormal, TRUE);
-
-            // Action Buttons - Row 2 (y = 294, h = 36)
-            g_hBtnUninstall = CreateWindowExW(0, L"BUTTON", L"Удалить мод",
-                WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 195, 294, 185, 36, hWnd, (HMENU)IDC_BTN_UNINSTALL, NULL, NULL);
-            SendMessageW(g_hBtnUninstall, WM_SETFONT, (WPARAM)g_hFontNormal, TRUE);
-
-            g_hBtnExit = CreateWindowExW(0, L"BUTTON", L"Выход",
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 395, 294, 185, 36, hWnd, (HMENU)IDC_BTN_EXIT, NULL, NULL);
-            SendMessageW(g_hBtnExit, WM_SETFONT, (WPARAM)g_hFontNormal, TRUE);
-
-            RefreshInstallerUi(hWnd);
+            Refresh(window);
+            return 0;
+        case WM_DPICHANGED: {
+            g_dpi = HIWORD(wParam);
+            RECT *r = (RECT *)lParam;
+            SetWindowPos(window, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                SWP_NOACTIVATE | SWP_NOZORDER);
+            Layout(window);
             return 0;
         }
-
-        case WM_SETTINGCHANGE: {
-            UpdateAppTheme(hWnd);
+        case WM_SETTINGCHANGE:
+            g_bDarkMode = IsSystemDarkMode();
+            ApplyWindowTheme(window, g_bDarkMode);
+            RedrawWindow(window, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
             return 0;
-        }
-
-        case WM_NOTIFY: {
-            LPNMHDR pnmh = (LPNMHDR)lParam;
-            if (pnmh->code == NM_CUSTOMDRAW && g_bDarkMode) {
-                LPNMCUSTOMDRAW lpcd = (LPNMCUSTOMDRAW)lParam;
-                if (lpcd->dwDrawStage == CDDS_PREPAINT) {
-                    DrawDarkButton(lpcd);
-                    return CDRF_SKIPDEFAULT;
-                }
-            }
-            break;
-        }
-
         case WM_PAINT: {
             PAINTSTRUCT ps;
-            HDC hdc = BeginPaint(hWnd, &ps);
-            HPEN hPen = CreatePen(PS_SOLID, 1, g_bDarkMode ? RGB(45, 45, 52) : RGB(225, 225, 230));
-            HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
-            MoveToEx(hdc, 170, 0, NULL);
-            LineTo(hdc, 170, 360);
-            SelectObject(hdc, hOldPen);
-            DeleteObject(hPen);
-            EndPaint(hWnd, &ps);
+            HDC dc = BeginPaint(window, &ps);
+            PaintInstaller(window, dc);
+            EndPaint(window, &ps);
             return 0;
         }
-
-        case WM_ERASEBKGND: {
-            HDC hdc = (HDC)wParam;
-            RECT rc;
-            GetClientRect(hWnd, &rc);
-            FillRect(hdc, &rc, g_hBgBrush);
-            return 1;
-        }
-
-        case WM_CTLCOLORDLG:
-            return (INT_PTR)g_hBgBrush;
-
-        case WM_CTLCOLORSTATIC: {
-            HDC hdcStatic = (HDC)wParam;
-            HWND hCtrl = (HWND)lParam;
-            SetBkMode(hdcStatic, TRANSPARENT);
-            if (g_bDarkMode) {
-                if (hCtrl == g_hStatusText) {
-                    if (g_pEnv && g_pEnv->isPatched) {
-                        SetTextColor(hdcStatic, RGB(48, 209, 88)); // Vibrant Green
-                    } else {
-                        SetTextColor(hdcStatic, RGB(255, 69, 58)); // Vibrant Coral/Red
-                    }
-                } else if (hCtrl == g_hSubtitle) {
-                    SetTextColor(hdcStatic, RGB(160, 160, 175));
-                } else if (hCtrl == g_hInfo) {
-                    SetTextColor(hdcStatic, RGB(205, 205, 215));
-                } else if (hCtrl == g_hTitle) {
-                    SetTextColor(hdcStatic, RGB(245, 245, 250));
-                }
-            } else {
-                if (hCtrl == g_hStatusText) {
-                    if (g_pEnv && g_pEnv->isPatched) {
-                        SetTextColor(hdcStatic, RGB(16, 137, 62)); // Green
-                    } else {
-                        SetTextColor(hdcStatic, RGB(214, 57, 43)); // Coral/Red
-                    }
-                } else if (hCtrl == g_hSubtitle) {
-                    SetTextColor(hdcStatic, RGB(110, 110, 120));
-                } else if (hCtrl == g_hInfo) {
-                    SetTextColor(hdcStatic, RGB(70, 70, 75));
-                } else if (hCtrl == g_hTitle) {
-                    SetTextColor(hdcStatic, RGB(20, 20, 25));
-                }
-            }
-            return (INT_PTR)g_hBgBrush;
-        }
-
+        case WM_DRAWITEM:
+            PaintButton((const DRAWITEMSTRUCT *)lParam);
+            return TRUE;
         case WM_COMMAND: {
-            int wmId = LOWORD(wParam);
-            switch (wmId) {
-                case IDC_BTN_LAUNCH:
-                    DoLaunch(g_pEnv);
-                    DestroyWindow(hWnd);
-                    return 0;
-
-                case IDC_BTN_UPDATE:
-                    if (DoUpdate(g_pEnv, false)) {
-                        int ask = MessageBoxW(hWnd,
-                            L"AppYa Desktop Mod успешно обновлён!\n\nЗапустить Яндекс Музыку сейчас?",
-                            L"AppYa", MB_YESNO | MB_ICONQUESTION);
-                        if (ask == IDYES) {
-                            DoLaunch(g_pEnv);
-                            DestroyWindow(hWnd);
-                        } else {
-                            DetectYandexMusic(g_pEnv);
-                            RefreshInstallerUi(hWnd);
-                        }
-                    }
-                    return 0;
-
-                case IDC_BTN_INSTALL:
-                    if (DoInstall(g_pEnv, false)) {
-                        int ask = MessageBoxW(hWnd,
-                            L"AppYa Desktop Mod успешно установлен!\n\nЗапустить Яндекс Музыку сейчас?",
-                            L"AppYa", MB_YESNO | MB_ICONQUESTION);
-                        if (ask == IDYES) {
-                            DoLaunch(g_pEnv);
-                            DestroyWindow(hWnd);
-                        } else {
-                            DetectYandexMusic(g_pEnv);
-                            RefreshInstallerUi(hWnd);
-                        }
-                    }
-                    return 0;
-
-                case IDC_BTN_UNINSTALL: {
-                    int confirm = MessageBoxW(hWnd,
-                        L"Вы действительно хотите удалить AppYa Desktop Mod?\n\nОригинальное состояние Яндекс Музыки будет полностью восстановлено.",
-                        L"AppYa", MB_YESNO | MB_ICONQUESTION);
-                    if (confirm == IDYES) {
-                        if (DoUninstall(g_pEnv, false)) {
-                            DetectYandexMusic(g_pEnv);
-                            RefreshInstallerUi(hWnd);
-                        }
-                    }
+            int id = LOWORD(wParam);
+            if (id == IDCANCEL) {
+                DestroyWindow(window);
+                return 0;
+            }
+            if (id == IDOK) id = GetDlgCtrlID(GetFocus());
+            if (id == IDC_REMOVE) {
+                if (MessageBoxW(window,
+                    L"Удалить AppYa и восстановить Яндекс Музыку?\n\nНастройки и авторизация AppYa будут удалены. Скачанные треки останутся.",
+                    L"Удаление AppYa", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return 0;
+                if (!DoUninstall(g_pEnv, false)) return 0;
+            } else if (id == IDC_PRIMARY || id == IDC_SECONDARY) {
+                int launchButton = g_changed ? IDC_SECONDARY : IDC_PRIMARY;
+                if (g_pEnv->isPatched && id == launchButton) {
+                    if (DoLaunch(g_pEnv)) DestroyWindow(window);
                     return 0;
                 }
-
-                case IDC_BTN_EXIT:
-                case IDCANCEL:
-                    DestroyWindow(hWnd);
-                    return 0;
-            }
-            break;
+                if (!DoInstall(g_pEnv, false)) return 0;
+            } else return 0;
+            DetectYandexMusic(g_pEnv);
+            Refresh(window);
+            return 0;
         }
-
         case WM_DESTROY:
-            if (g_hFontTitle) DeleteObject(g_hFontTitle);
-            if (g_hFontSub) DeleteObject(g_hFontSub);
-            if (g_hFontNormal) DeleteObject(g_hFontNormal);
-            if (g_hFontStatus) DeleteObject(g_hFontStatus);
-            if (g_hSidebarBmp) DeleteObject(g_hSidebarBmp);
-            if (g_hBgBrush && g_hBgBrush != GetStockObject(WHITE_BRUSH)) {
-                DeleteObject(g_hBgBrush);
-                g_hBgBrush = NULL;
-            }
+            ReleaseFonts();
             PostQuitMessage(0);
             return 0;
     }
-    return DefWindowProcW(hWnd, msg, wParam, lParam);
+    return DefWindowProcW(window, msg, wParam, lParam);
 }
 
 int RunWallpaper(void);
@@ -1021,13 +781,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             return 1;
         }
     }
-    if (wcsstr(pCmdLine, L"/install") != NULL || wcsstr(pCmdLine, L"--install") != NULL) {
+    if (wcsstr(pCmdLine, L"/install") != NULL || wcsstr(pCmdLine, L"--install") != NULL ||
+        wcsstr(pCmdLine, L"/update") != NULL || wcsstr(pCmdLine, L"--update") != NULL) {
         bool ok = DoInstall(&env, quiet);
-        if (hMutex) CloseHandle(hMutex);
-        return ok ? 0 : 1;
-    }
-    if (wcsstr(pCmdLine, L"/update") != NULL || wcsstr(pCmdLine, L"--update") != NULL) {
-        bool ok = DoUpdate(&env, quiet);
+        if (ok && !quiet) MessageBoxW(NULL, L"AppYa установлен. Можно запускать Яндекс Музыку.", L"AppYa", MB_ICONINFORMATION);
         if (hMutex) CloseHandle(hMutex);
         return ok ? 0 : 1;
     }
@@ -1043,6 +800,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     }
     if (wcsstr(pCmdLine, L"/uninstall") != NULL || wcsstr(pCmdLine, L"--uninstall") != NULL) {
         bool ok = DoUninstall(&env, quiet);
+        if (ok && !quiet) MessageBoxW(NULL, L"AppYa удалён. Скачанные треки сохранены.", L"AppYa", MB_ICONINFORMATION);
         if (hMutex) CloseHandle(hMutex);
         return ok ? 0 : 1;
     }
@@ -1075,11 +833,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     g_pEnv = &env;
 
     g_bDarkMode = IsSystemDarkMode();
-    if (g_bDarkMode) {
-        g_hBgBrush = CreateSolidBrush(RGB(30, 30, 34));
-    } else {
-        g_hBgBrush = (HBRUSH)GetStockObject(WHITE_BRUSH);
-    }
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    g_dpi = GetDpiForSystem();
 
     WNDCLASSEXW wcex;
     memset(&wcex, 0, sizeof(wcex));
@@ -1090,19 +845,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     wcex.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
     wcex.hIconSm = (HICON)LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
-    wcex.hbrBackground = g_hBgBrush;
     wcex.lpszClassName = L"AppYaInstallerWindowClass";
     RegisterClassExW(&wcex);
 
-    RECT rc = {0, 0, 600, 360};
-    AdjustWindowRect(&rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
+    RECT rc = {0, 0, Px(530), Px(340)};
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    AdjustWindowRectExForDpi(&rc, style, FALSE, 0, g_dpi);
     int w = rc.right - rc.left;
     int h = rc.bottom - rc.top;
     int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
     int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
 
     HWND hWnd = CreateWindowExW(0, wcex.lpszClassName, L"AppYa Desktop",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+        style,
         x, y, w, h, NULL, NULL, hInstance, NULL);
 
     if (!hWnd) {

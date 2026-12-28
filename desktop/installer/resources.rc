@@ -12,6 +12,3 @@ IDR_STYLES_CSS    RCDATA "../build/desktop/styles.css"
 IDR_EQUALIZER_JS  RCDATA "../js/sites/yandex/equalizer.js"
 IDR_WALLPAPER_VIEW_JS RCDATA "mod/wallpaper-view.js"
 IDR_WALLPAPER_HTML RCDATA "mod/wallpaper.html"
-
-// Installer Graphic Banner / Sidebar
-IDB_SIDEBAR_BMP   BITMAP "installer/sidebar.bmp"

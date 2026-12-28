@@ -11,12 +11,11 @@
 #define IDR_WALLPAPER_VIEW_JS 114
 #define IDR_WALLPAPER_HTML 115
 
-#define IDB_SIDEBAR_BMP 201
-
 #ifndef RC_INVOKED
 #include <windows.h>
 #include <stdbool.h>
 
+bool ModFilesMatch(const wchar_t *targetDir);
 bool ExtractModFiles(const wchar_t *targetDir);
 #endif
 #endif
