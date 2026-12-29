@@ -14,6 +14,8 @@ const { YandexMusicApi } = require("./api.js");
 const { DownloadManager } = require("./downloader.js");
 const { DesktopOAuthFlow } = require("./oauth.js");
 const { createWallpaper } = require("./wallpaper.js");
+const { createRecognizer } = require("./lyrics-recognizer.js");
+const { createLyricsLookup, geniusSearchUrl } = require("./lyrics.js");
 const { updateTaskbar } = require("./taskbar.js");
 const { isTrustedDesktopUrl, isTrustedSender } = require("./trusted-origin.js");
 const { trackId } = require("../../js/sites/yandex/download-common.js");
@@ -206,6 +208,7 @@ function initAppYa() {
     ipcMain.handle("appya:settings:update", async (event, partial) => {
         assertTrustedSender(event);
         const updated = storage.updateSettings(partial);
+        if (!updated.externalLyrics || !updated.lyricsAnalysis) recognizer.close();
         wallpaper.setSettings(updated);
         if (partial?.downloadCount !== undefined) {
             downloadManager.queue.setConcurrency(updated.downloadCount);
@@ -214,6 +217,28 @@ function initAppYa() {
         return updated;
     });
 
+    const recognizer = createRecognizer();
+    app.once("before-quit", recognizer.close);
+    const modelArchive = path.join(modDir, "tinyasr.asar");
+    ipcMain.handle("appya:lyrics:recognize", (event, frame) => {
+        assertTrustedSender(event);
+        const settings = storage.getSettings();
+        return settings.externalLyrics && settings.lyricsAnalysis
+            ? recognizer.run(modelArchive, frame) : null;
+    });
+    const lookupLyrics = createLyricsLookup();
+    ipcMain.handle("appya:lyrics:lookup", async (event, metadata) => {
+        assertTrustedSender(event);
+        if (!storage.getSettings().externalLyrics) return null;
+        return lookupLyrics(metadata);
+    });
+    ipcMain.handle("appya:lyrics:genius", async (event, metadata) => {
+        assertTrustedSender(event);
+        const url = geniusSearchUrl(metadata);
+        if (!storage.getSettings().externalLyrics || !url) return false;
+        await electron.shell.openExternal(url);
+        return true;
+    });
     ipcMain.handle("appya:wallpaper:screens", (event) => {
         assertTrustedSender(event);
         return wallpaper.getScreens();

@@ -66,6 +66,14 @@ test("display settings and window coverage apply per monitor and resume the late
 	const [player, clock] = windows;
 	assert.equal(player.query.view, "player");
 	assert.equal(clock.query.view, "clock");
+	assert.ok(windows.every(win => !win.visible), "HTML alone cannot be shown");
+	for (const win of windows) win.webContents.emit("ipc-message", {}, "appya:wallpaper:ready");
+	assert.ok(windows.every(win => win.visible));
+	wallpaper.update(sender, null);
+	t.mock.timers.tick(500);
+	wallpaper.update(sender, { id: "1", title: "First", playing: true });
+	assert.equal(windows.length, 2);
+	assert.ok(windows.every(win => !win.closed));
 	assert.equal(visibility.stdin.read(8).readInt32LE(0), 0);
 	assert.equal(visibility.stdin.read(8).readInt32LE(0), -1280);
 	visibility.stdout.write(Buffer.from([1, 0]));
@@ -119,6 +127,9 @@ test("display settings and window coverage apply per monitor and resume the late
 	assert.ok(windows.slice(2).every((win) => win.visible && win.ignoreMouse));
 	t.mock.timers.tick(2500);
 	assert.ok(windows.slice(2).every((win) => win.closed));
+	wallpaper.update(sender, null);
+	t.mock.timers.tick(3000);
+	assert.ok(player.closed);
 });
 
 test("observation follows the player, ignores stale artist data and stops when disabled", async (t) => {
@@ -320,6 +331,11 @@ test("the strip fits ten lines beyond the viewport and never remeasures the visi
 	assert.equal(previous.length, 5);
 	assert.equal(measured.length, 15);
 	assert.equal(measured.at(-1), "row 18");
+	const adjusted = lines.map((row, index) => index === 6 ? { ...row, fromSec: 11.5 } : row);
+	strip.reset(adjusted, false, true);
+	assert.equal(strip.show(10.3, track, false), 11.5);
+	assert.equal(grid.children[1], previous[1]);
+	assert.equal(measured.length, 15);
 	strip.show(12, track, false);
 	assert.equal(measured.length, 16);
 	assert.equal(layouts, 1);
@@ -378,6 +394,22 @@ test("queue hearts animate only actual changes and respect static mode and resto
 	setQueueHeart(heart, true, { likes: false, skipTransition: true });
 	assert.equal(heart.hidden, true);
 	assert.equal(frames.length, 2);
+});
+
+test("a named wave uses the active station chip even if the session still has a generic seed", () => {
+    const root = { sonataState: { entityMeta: { id: 8, title: "Смесь" }, contextType: "vibe" },
+        vibe: { meta: { stationType: "track", title: "Obrigado" } } };
+    const context = { type: "vibe", meta: { session: { wave: { seeds: ["user:onyourwave"] } } } };
+    const state = { currentContext: { value: { data: context } } };
+    const source = () => readTrack(root, null, null, state).source;
+    assert.equal(source(), "Obrigado");
+    root.vibe.meta.stationType = null;
+    assert.equal(source(), "Моя волна");
+    root.vibe.meta = { stationType: "artist", title: "Другой источник" };
+    assert.equal(source(), "Другой источник");
+    root.sonataState.contextType = context.type = "playlist";
+    context.meta.title = "Подборка";
+    assert.equal(source(), "Подборка");
 });
 
 test("plain lyrics move with the playback fraction and clamp at both ends", () => {

@@ -17,6 +17,8 @@ static const ResourceMapping MOD_RESOURCES[] = {
     {IDR_EQUALIZER_JS, L"equalizer.js"},
     {IDR_WALLPAPER_VIEW_JS, L"wallpaper-view.js"},
     {IDR_WALLPAPER_HTML, L"wallpaper.html"},
+    {IDR_LYRICS_WORKER_JS, L"lyrics-worker.js"},
+    {IDR_TINYASR_ASAR, L"tinyasr.asar"},
 };
 
 static bool ReadResource(HMODULE hMod, int resId, const void **ptr, DWORD *size) {

@@ -279,7 +279,7 @@
 			);
 			if (!metaContainer) return;
 			const refBtn = metaContainer.querySelector(
-				'button[aria-label*="Очередь" i], button[aria-label*="очередь" i], button[aria-label*="Настройки" i], button[aria-label*="настройки" i], button:not([data-appya-download]):not(:disabled)',
+				'button[aria-label*="Очередь" i], button[aria-label*="очередь" i], button[aria-label*="Настройки" i], button[aria-label*="настройки" i], button:not([data-appya-download]):not(.appYa-lyrics-trigger):not(:disabled)',
 			);
 			syncPlayerControl({
 				container: metaContainer,

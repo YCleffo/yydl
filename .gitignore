@@ -21,6 +21,7 @@ build/
 *.suo
 *.userosv
 .cache/
+/models/tinyasr/
 .idea/
 .vs/
 .vscode/*

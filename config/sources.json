@@ -134,8 +134,14 @@
 			"styles": ["css/instagram.css"],
 			"coreModules": ["muxing", "page-bridge"],
 			"mediaScript": "js/sites/instagram/media.js",
-			"contentScripts": ["js/sites/instagram/video-target.js", "js/sites/instagram/content.js"],
-			"pageScripts": ["js/sites/instagram/video-target.js", "js/sites/instagram/main.js"],
+			"contentScripts": [
+				"js/sites/instagram/video-target.js",
+				"js/sites/instagram/content.js"
+			],
+			"pageScripts": [
+				"js/sites/instagram/video-target.js",
+				"js/sites/instagram/main.js"
+			],
 			"backgroundScripts": ["js/sites/instagram/background.js"],
 			"runAt": "document_idle",
 			"pageRunAt": "document_start",

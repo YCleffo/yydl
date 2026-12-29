@@ -507,26 +507,44 @@ button[style*="translate(0,-50%)"]:hover,
     display: none !important;
 }
 
-@supports (scrollbar-width: thin) {
+/* Restrict scrollbars to surfaces added by AppYa. */
+:is(.appYa-settings-content, .appYa-lyrics, .appYa-lyrics-editor > div,
+    .yandex-radio-modal-grid, .yandex-studio-bands-scroll, .yandex-studio-presets-menu,
+    .appya-vibe-settings-dialog, .yandex-vibe-grid) {
+    --appya-scroll-thumb: var(--appya-accent, var(--ym-controls-color-primary-default-enabled, #fc0));
+    scrollbar-width: thin !important;
+    scrollbar-color: var(--appya-scroll-thumb) transparent !important;
 
-    .yandex-vibe-grid,
-    [class*="VibePage_wheel__"] {
-        scrollbar-width: thin !important;
-        scrollbar-color: rgba(255, 255, 255, 0.25) transparent !important;
+    @supports selector(::-webkit-scrollbar) {
+        /* Chromium's standard non-auto values override the custom thumb. */
+        scrollbar-width: auto !important;
+        scrollbar-color: auto !important;
+        &::-webkit-scrollbar {
+            width: 12px !important;
+            height: 12px !important;
+            background: transparent !important;
+        }
+        &::-webkit-scrollbar-track {
+            background: transparent !important;
+            margin: 5px !important;
+        }
+        &::-webkit-scrollbar-thumb {
+            border: 4px solid transparent !important;
+            border-radius: 999px !important;
+            background: var(--appya-scroll-thumb) padding-box !important;
+            min-height: 34px;
+            min-width: 34px;
+        }
+        &::-webkit-scrollbar-thumb:hover {
+            border-width: 3px !important;
+        }
+        &::-webkit-scrollbar-button {
+            display: none !important;
+            width: 0 !important;
+            height: 0 !important;
+        }
+        &::-webkit-scrollbar-corner { background: transparent !important; }
     }
-}
-
-.yandex-vibe-grid::-webkit-scrollbar,
-[class*="VibePage_wheel__"]::-webkit-scrollbar {
-    width: 6px !important;
-    height: 6px !important;
-    display: block !important;
-}
-
-.yandex-vibe-grid::-webkit-scrollbar-thumb,
-[class*="VibePage_wheel__"]::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.25) !important;
-    border-radius: 4px !important;
 }
 
 .yandex-vibe-grid [class*="WheelDesktop_wrapper__"],
@@ -753,19 +771,6 @@ button[style*="translate(0,-50%)"]:hover,
     max-height: 360px !important;
     /* ~5 rows without scroll */
     box-sizing: border-box !important;
-}
-
-.yandex-radio-modal-grid::-webkit-scrollbar {
-    width: 6px !important;
-}
-
-.yandex-radio-modal-grid::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.2) !important;
-    border-radius: 3px !important;
-}
-
-.yandex-radio-modal-grid::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.35) !important;
 }
 
 .yandex-radio-item {
@@ -1216,15 +1221,6 @@ button[style*="translate(0,-50%)"]:hover,
     overflow-x: auto !important;
     overflow-y: hidden !important;
     padding-bottom: 6px !important;
-}
-
-.yandex-studio-bands-scroll::-webkit-scrollbar {
-    height: 4px !important;
-}
-
-.yandex-studio-bands-scroll::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.2) !important;
-    border-radius: 2px !important;
 }
 
 .yandex-studio-bands-track {

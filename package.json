@@ -1,20 +1,20 @@
 {
-  "private": true,
-  "scripts": {
-    "build": "npm run build:all",
-    "build:release": "node scripts/build-progressive.js && node scripts/generate-loaders.js && node scripts/build-release.js",
-    "lint:firefox": "npm exec --yes --package=web-ext@10.10.0 -- web-ext lint --source-dir dist/firefox --warnings-as-errors",
-    "build:desktop": "desktop\\tools\\build-desktop.cmd --no-pause",
-    "build:all": "npm run build:release && npm run build:desktop",
-    "test": "node --test --test-concurrency=1 test/*.test.js",
-    "test:desktop": "node --test --test-concurrency=1 desktop/test/*.test.js",
-    "test:all": "npm test && npm run test:desktop"
-  },
-  "devDependencies": {
-    "@breezystack/lamejs": "1.2.7",
-    "esbuild": "0.25.12",
-    "fflate": "0.8.3",
-    "html-minifier-terser": "7.2.0",
-    "mediabunny": "1.62.0"
-  }
+	"private": true,
+	"scripts": {
+		"build": "npm run build:all",
+		"build:release": "node scripts/build-progressive.js && node scripts/generate-loaders.js && node scripts/build-release.js",
+		"lint:firefox": "npm exec --yes --package=web-ext@10.10.0 -- web-ext lint --source-dir dist/firefox --warnings-as-errors",
+		"build:desktop": "desktop\\tools\\build-desktop.cmd --no-pause",
+		"build:all": "npm run build:release && npm run build:desktop",
+		"test": "node --test --test-concurrency=1 test/*.test.js",
+		"test:desktop": "node --test --test-concurrency=1 desktop/test/*.test.js",
+		"test:all": "npm test && npm run test:desktop"
+	},
+	"devDependencies": {
+		"@breezystack/lamejs": "1.2.7",
+		"esbuild": "0.25.12",
+		"fflate": "0.8.3",
+		"html-minifier-terser": "7.2.0",
+		"mediabunny": "1.62.0"
+	}
 }

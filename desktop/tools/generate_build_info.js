@@ -62,7 +62,7 @@ fs.writeFileSync(path.join(distDir, "BUILD_INFO.txt"), buildInfo, "utf8");
 // Remove only the files embedded in the executable and the compiler intermediates.
 const intermediateDir = path.resolve(rootDir, "../build/desktop");
 for (const name of [
-	"main.js", "renderer.js", "styles.css", "resources.res", "AppYa.exe.manifest",
+	"main.js", "preload.js", "renderer.js", "styles.css", "tinyasr.asar", "resources.res", "AppYa.exe.manifest",
 	"main.obj", "mod_extractor.obj", "patcher.obj", "wallpaper.obj",
 ]) {
 	fs.rmSync(path.join(intermediateDir, name), { force: true });

@@ -48,9 +48,9 @@ if errorlevel 1 (
     goto :fail
 )
 
-call node test/wallpaper.test.js
+call node --test --test-concurrency=1 test/wallpaper.test.js test/lyrics.test.js test/lyrics_timing.test.js
 if errorlevel 1 (
-    echo [ERROR] Desktop wallpaper tests failed!
+    echo [ERROR] Desktop wallpaper or lyric tests failed!
     goto :fail
 )
 
@@ -103,6 +103,8 @@ if errorlevel 1 (
     echo [ERROR] Desktop module assembly failed!
     goto :fail
 )
+call node tools/prepare-tinyasr.js
+if errorlevel 1 goto :fail
 call node tools/configure_clangd.js
 if errorlevel 1 echo [WARN] Clangd configuration could not be generated.
 if not exist ..\dist\desktop mkdir ..\dist\desktop

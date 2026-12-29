@@ -293,8 +293,17 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 			"equalizer.js": "js/sites/yandex/equalizer.js",
 			"wallpaper-view.js": "desktop/mod/wallpaper-view.js",
 			"wallpaper.html": "desktop/mod/wallpaper.html",
+			"lyrics-worker.js": "desktop/mod/lyrics-worker.js",
 		};
-		assert.deepEqual(fs.readdirSync(modDir).sort(), [...Object.keys(modules), ...Object.keys(sources)].sort());
+		assert.deepEqual(fs.readdirSync(modDir).sort(), [...Object.keys(modules), ...Object.keys(sources), "tinyasr.asar"].sort());
+		const model = fs.readFileSync(path.join(modDir, "tinyasr.asar"));
+		const start = 8 + model.readUInt32LE(4);
+		const tree = JSON.parse(model.toString("utf8", 16, 16 + model.readUInt32LE(12)));
+		for (const [file, , expected] of require("../tools/prepare-tinyasr").files) {
+			const entry = tree.files[file];
+			const pos = start + Number(entry.offset);
+			assert.equal(crypto.createHash("sha256").update(model.subarray(pos, pos + entry.size)).digest("hex"), expected, file);
+		}
 		for (const [name, content] of Object.entries(modules)) {
 			const digest = crypto.createHash("sha256").update(content).digest("hex");
 			assert.equal(sha256File(path.join(modDir, name)), digest, name);

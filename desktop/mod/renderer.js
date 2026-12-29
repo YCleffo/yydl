@@ -42,7 +42,7 @@
         document.body.appendChild(toast);
         setTimeout(() => {
             if (toast.parentNode) toast.remove();
-        }, 3500);
+        }, 3000);
     };
 
     const downloads = globalThis.createYandexDownloads({
@@ -315,7 +315,7 @@
     function renderDownloads(list) {
         const rows = new Map(Array.from(list.children, row => [row.dataset.job, row]));
         if (!jobs.size) {
-            list.textContent = "Пока нет загрузок. Здесь появятся текущие задания и 20 последних результатов.";
+            list.textContent = "Нет загрузок";
             return;
         }
         if (!rows.size) list.textContent = "";
@@ -522,9 +522,8 @@
                 const view = valuesFor(item).view;
                 tab.lastChild.textContent = view === "player" ? "Плеер" : view === "clock" ? "Часы и очередь" : "Выключено";
             });
-            hint.textContent = !selected ? "Нет доступных экранов" : !enabled.checked
-                ? "Обои выключены. Параметры сохранятся до включения."
-                : "Изменения применяются автоматически для выбранного экрана.";
+            hint.hidden = !!selected;
+            hint.textContent = selected ? "" : "Нет доступных экранов";
             find('[name="view"]').disabled = !selected;
             const values = selected && valuesFor(selected);
             const off = !values || values.view === "off";
@@ -768,6 +767,16 @@
 			</div>
 
 			<div class="appYa-modal-section">
+                <label class="appYa-switch-label" title="Название и исполнитель передаются в LRCLIB, Песни.net, Lyricsnet и lyrics.ovh">
+                    <input type="checkbox" class="appYa-checkbox" id="appya-lyrics-check" ${settings.externalLyrics !== false ? "checked" : ""}>
+                    <span class="appYa-switch-slider"></span>Искать недостающие тексты
+                </label>
+                <label class="appYa-switch-label">
+                    <input type="checkbox" class="appYa-checkbox" id="appya-asr-model" ${settings.lyricsAnalysis !== false ? "checked" : ""}>
+                    <span class="appYa-switch-slider"></span>Автоанализ текста · TinyASR
+                </label>
+            </div>
+            <div class="appYa-modal-section">
 				<div class="appYa-modal-label">Качество аудио</div>
 				<select class="appYa-select" id="appya-quality-select">
 					<option value="lossless" ${yandexDownload.audioQuality(settings.audioQuality) === "lossless" ? "selected" : ""}>Lossless (FLAC)</option>
@@ -800,7 +809,7 @@
 				<label class="appYa-switch-label">
 					<input type="checkbox" class="appYa-checkbox" id="appya-numbering-check" ${settings.numberingTracks ? "checked" : ""} />
 					<span class="appYa-switch-slider"></span>
-					<span>Нумеровать треки в альбомах (01. Track)</span>
+					<span>Нумеровать треки в альбомах</span>
 				</label>
 			</div>
 
@@ -813,7 +822,7 @@
         `;
 
         card.querySelector("#appya-folder-display").textContent =
-            settings.downloadFolder || "Папка «Музыка» (по умолчанию)";
+            settings.downloadFolder || "Папка «Музыка»";
         overlay.appendChild(card);
         document.body.appendChild(overlay);
         syncSettingsButton();
@@ -904,6 +913,31 @@
         });
 
 
+        const lyricsCheck = overlay.querySelector("#appya-lyrics-check");
+        const modelCheck = overlay.querySelector("#appya-asr-model");
+        modelCheck.disabled = !lyricsCheck.checked;
+        modelCheck.addEventListener("change", async () => {
+            modelCheck.disabled = true;
+            try {
+                await window.appYaDesktop.updateSettings({ lyricsAnalysis: modelCheck.checked });
+            } catch {
+                modelCheck.checked = !modelCheck.checked;
+                showToast("Не удалось сохранить настройку TinyASR", true);
+            } finally { modelCheck.disabled = !lyricsCheck.checked; }
+        });
+        lyricsCheck.addEventListener("change", async () => {
+            const enabled = lyricsCheck.checked;
+            lyricsCheck.disabled = true;
+            try {
+                await window.appYaDesktop.updateSettings({ externalLyrics: enabled });
+            } catch {
+                lyricsCheck.checked = !enabled;
+                showToast("Не удалось сохранить настройку текстов", true);
+            } finally {
+                lyricsCheck.disabled = false;
+                modelCheck.disabled = !lyricsCheck.checked;
+            }
+        });
         const numberingCheck = overlay.querySelector("#appya-numbering-check");
         numberingCheck.addEventListener("change", async (e) => {
             await window.appYaDesktop.updateSettings({

@@ -10,6 +10,8 @@
 #define IDR_EQUALIZER_JS 110
 #define IDR_WALLPAPER_VIEW_JS 114
 #define IDR_WALLPAPER_HTML 115
+#define IDR_LYRICS_WORKER_JS 116
+#define IDR_TINYASR_ASAR 117
 
 #ifndef RC_INVOKED
 #include <windows.h>

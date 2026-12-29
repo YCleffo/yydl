@@ -435,10 +435,17 @@ function digitRollTiming(rank, count) {
 }
 
 function createRollingText(element, motion) {
-    const clock = element.id === "clock-time";
+    const countdown = element.className === "countdown";
+    const clock = element.id === "clock-time" || countdown;
     let digits = [];
     let previous, pattern;
-    return (text) => {
+    return (text, instant = false) => {
+        if (instant && countdown) {
+            for (const old of element.querySelectorAll(".outgoing")) {
+                for (const effect of old.parentElement.getAnimations({ subtree: true })) effect.cancel();
+                old.remove();
+            }
+        }
         if (text === previous) return;
         previous = text;
         const parts = text.split(/(\d)/);
@@ -464,7 +471,7 @@ function createRollingText(element, motion) {
             const next = element.ownerDocument.createElement("span");
             next.textContent = part;
             slot.replaceChildren(next);
-            if (old && !motion.skipTransition) {
+            if (old && !instant && !motion.skipTransition) {
                 old.className = "outgoing";
                 old.setAttribute("aria-hidden", "true");
                 slot.append(old);
@@ -809,7 +816,14 @@ function createLyricStrip(viewport, motion) {
         }
     }
 
-    function reset(rows, pending) {
+    function reset(rows, pending, retime = false) {
+        // A new voice anchor changes timestamps while keeping the five text
+        // nodes, countdown and measured lookahead intact.
+        if (retime && rows.length && rows.length === lines.length &&
+            rows.every((row, i) => row.text === lines[i].text)) {
+            lines = rows;
+            return;
+        }
         finishStep();
         fade?.cancel();
         active = intro = undefined;
@@ -831,16 +845,7 @@ function createLyricStrip(viewport, motion) {
         const next = nextLyricTime(lines, index, track.duration);
         if (jump || motion.skipTransition) finishStep();
         if (index === active) {
-            if (intro) {
-                const text = introTime(lines, position);
-                if (intro.textContent !== text) {
-                    intro.textContent = text;
-                    if (!jump && !motion.skipTransition) intro.animate([
-                        { opacity: .4, transform: "translateY(.12em)" },
-                        { opacity: 1, transform: "none" },
-                    ], { duration: 230, easing: "ease-out" });
-                }
-            }
+            if (intro) intro(introTime(lines, position), jump);
             return next;
         }
         const first = active == null;
@@ -854,7 +859,13 @@ function createLyricStrip(viewport, motion) {
             row.classList.toggle("active", active);
             return row;
         });
-        intro = countdown ? rows[1].firstChild : null;
+        intro = null;
+        if (countdown) {
+            const label = rows[1].firstChild;
+            label.className = "countdown";
+            intro = createRollingText(label, motion);
+            intro(countdown);
+        }
         if (!scroll) {
             strip.replaceChildren(...rows);
             if (first && !motion.skipTransition) {
@@ -997,18 +1008,22 @@ function createView(doc, motion = createMotion(doc)) {
                 ? numberFormat.format(data.listeners) + " " + listeners[plural.select(data.listeners)] + " за месяц" : "";
             showPhoto(data.photo);
             if (changed && track) animateTrackHeading(title, artist, direction, motion);
+            const credit = byId("lyrics-credit");
+            credit.hidden = !data.lyricsProvider || motion.lyrics === false;
+            credit.textContent = credit.hidden ? "" : data.lyricsProvider;
             if (changed || showLyrics !== motion.lyrics || showCountdown !== motion.countdown ||
                 track.hasLyrics !== data.hasLyrics || track.text !== data.text ||
                 JSON.stringify(track.lines) !== JSON.stringify(data.lines)) {
+                const retime = !changed && showLyrics === motion.lyrics && showCountdown === motion.countdown;
                 showLyrics = motion.lyrics;
                 showCountdown = motion.countdown;
                 lines = showLyrics === false ? [] : lyricRows(data);
-                strip.reset(lines, data.hasLyrics);
+                strip.reset(lines, data.hasLyrics, retime);
             }
             fitTitle();
         }
         const now = performance.now();
-        const jump = changed || !data.playing || !track.playing || motion.restoring ||
+        const jump = changed || data.seek || !data.playing || !track.playing || motion.restoring || data.speed !== track.speed ||
             data.position < track.position || Math.abs(data.position - positionAt(now)) > .45;
         // A slightly delayed progress sample must not rewind the line we just drew.
         base = jump ? data.position : Math.max(lastPosition, data.position);
@@ -1017,9 +1032,9 @@ function createView(doc, motion = createMotion(doc)) {
         wave(track.playing && Boolean(cover));
         byId("progress").hidden = motion.progress === false || !track.duration;
         byId("duration").textContent = formatTime(track.duration);
-        if (motion.restoring) elapsed.style.transition = "none";
+        if (motion.restoring || data.seek) elapsed.style.transition = "none";
         tick(jump);
-        if (motion.restoring) {
+        if (motion.restoring || data.seek) {
             elapsed.getBoundingClientRect();
             elapsed.style.transition = "";
         }
@@ -1097,6 +1112,13 @@ if (typeof document === "undefined" && typeof module !== "undefined") {
         const motion = createMotion(document);
         const light = createLiquid(document.getElementById("liquid"), motion);
         const draw = query.get("view") === "clock" ? createClock(document, motion) : createView(document, motion);
-        bindWallpaper(document, ipcRenderer, motion, light, draw);
+        let presented = false;
+        bindWallpaper(document, ipcRenderer, motion, light, data => {
+            draw(data);
+            if (presented || motion.paused || !data.title) return;
+            presented = true;
+            // Allow Chromium to composite a populated frame before exposing the window.
+            requestAnimationFrame(() => requestAnimationFrame(() => ipcRenderer.send("appya:wallpaper:ready")));
+        });
     }, { once: true });
 }

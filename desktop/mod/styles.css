@@ -201,6 +201,97 @@ button[aria-label*="Beta "] {
     }
 }
 
+/* Optional track text, independent from the client's native lyrics dialog. */
+.appYa-lyrics {
+    position: fixed;
+    right: 22px;
+    bottom: 106px;
+    z-index: 980;
+    width: min(390px, 90vw);
+    padding: 12px 16px;
+    box-sizing: border-box;
+    border-radius: 17px;
+    background: #161619f5;
+    color: #fff;
+    border: 1px solid #ffffff1a;
+    box-shadow: 0 8px 26px #0004;
+    font: 500 15px/1.35 "Segoe UI Variable", "Segoe UI", sans-serif;
+    max-height: calc(100vh - 130px);
+    overflow: auto;
+}
+.appYa-lyrics > div:first-child {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    font-size: 13px;
+}
+.appYa-lyrics button { color: #fc0; font: inherit; background: none; padding: 3px; border: 0; cursor: pointer; }
+.appYa-lyrics > div:first-child span { color: #bbb; flex: 1; }
+.appYa-lyrics > div:first-child button:last-child { color: #ddd; font-size: 19px; line-height: 1; }
+.appYa-lyrics-lines { position: relative; overflow: hidden; }
+.appYa-lyrics-leaving { position: absolute; inset: 0 0 auto; pointer-events: none; }
+.appYa-lyrics p { margin: 0; padding: 5px 0; color: #ffffff8c; min-height: 1.35em; overflow-wrap: anywhere; }
+.appYa-lyrics p[aria-current] { color: #fff; font-weight: 650; }
+.appYa-lyrics[data-mode="compact"] p:not([aria-current]),
+.appYa-lyrics[data-mode="compact"] .appYa-lyrics-edit,
+.appYa-lyrics[data-mode="edit"] .appYa-lyrics-lines,
+.appYa-lyrics:not([data-mode="edit"]) .appYa-lyrics-editor,
+.appYa-lyrics[hidden], .appYa-lyrics [hidden] { display: none !important; }
+.appYa-lyrics[data-mode="search"] { width: min(300px, 90vw); }
+.appYa-lyrics[data-mode="search"] > div:first-child span { color: white; }
+.appYa-lyrics-trigger {
+    display: inline-flex;
+    position: relative;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    background: transparent;
+    border-radius: 50%;
+    padding: 0;
+    border: 0;
+    color: #ffffff9e;
+    cursor: pointer;
+    transition: color .18s ease, background .18s ease;
+}
+.yandex-player-download-button[data-appya-download="player"] {
+    color: #ffffff9e !important;
+}
+.yandex-player-download-button[data-appya-download="player"]:not(:disabled):hover { color: white !important; }
+.yandex-player-download-button[data-appya-download="player"]:not([data-state="success"]):not([data-state="error"]) .yyidl-download-icon {
+    color: inherit !important;
+    stroke: currentColor;
+}
+.appYa-lyrics-trigger:hover { color: white; background: #ffffff14; }
+.appYa-lyrics-trigger[aria-expanded="true"] { color: #fc0; }
+.appYa-lyrics-trigger:focus-visible { outline: 2px solid #fc0; }
+.appYa-analysis { display: flex; align-items: center; gap: 12px; font-size: 13px; color: #bfbfc4; padding-top: 10px; }
+.appYa-lyrics .appYa-analysis button { color: #141414; background: #fc0; padding: 8px 12px; border-radius: 20px; font-weight: 600; }
+.appYa-lyrics .appYa-lyrics-edit:disabled { opacity: .4; }
+.appYa-lyrics:not([data-mode="full"]) .appYa-analysis, .appYa-analysis[hidden] { display: none; }
+.appYa-lyrics-editor { padding-top: 8px; }
+.appYa-lyrics-editor > span:not(:empty) { display: block; font-size: 13px; color: #ddd; }
+.appYa-lyrics-editor > div { max-height: min(39vh, 360px); overflow: auto; margin: 10px 0; overscroll-behavior: contain; }
+.appYa-lyrics-editor > div button {
+    display: flex;
+    text-align: left;
+    width: 100%;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    color: #ccc;
+    padding: 8px;
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+.appYa-lyrics-editor > div button::after { content: attr(data-time); color: #fc0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.appYa-lyrics-editor > div button:hover, .appYa-lyrics-editor .is-current { background: #ffffff14; color: white; }
+.appYa-lyrics-editor button:disabled { opacity: .4; }
+@media (prefers-reduced-motion: no-preference) {
+    .appYa-lyrics, .appYa-lyrics-trigger { animation: appYaSlideUp .17s ease-out; }
+}
+
 /* AppYa Modal Overlay */
 .appYa-modal-overlay {
     position: fixed;
@@ -403,8 +494,6 @@ button[aria-label*="Beta "] {
     overscroll-behavior: contain;
     min-height: 0;
     padding: 2px .65rem .45rem 2px;
-    scrollbar-width: thin;
-    scrollbar-color: #8887 transparent;
     scrollbar-gutter: stable;
 }
 
@@ -417,6 +506,7 @@ button[aria-label*="Beta "] {
 .appYa-general .appYa-modal-section { min-width: 0; }
 .appYa-general .appYa-modal-section:first-child,
 .appYa-general .appYa-modal-section:has(#appya-folder-display),
+.appYa-general .appYa-modal-section:has(#appya-lyrics-check),
 .appYa-general .appYa-modal-section:has(#appya-equalizer-btn) { grid-column: 1 / -1; }
 .appYa-step {
     display: grid;
@@ -496,7 +586,7 @@ button[aria-label*="Beta "] {
 .appYa-clock-preview[data-position$="-left"] .appYa-preview-face { left: 4%; transform: none; }
 .appYa-clock-preview[data-position$="-right"] .appYa-preview-face { left: auto; right: 4%; transform: none; }
 .appYa-switch-label:has(:disabled), .appYa-wallpaper-field:has(:disabled) { opacity: .5; }
-.appYa-wallpaper-layout .appYa-wallpaper-hint { line-height: 1.45; }
+.appYa-wallpaper-hint[hidden] { display: none; }
 @media (max-width: 620px) {
     .appYa-modal-card { padding: .85rem; gap: .85rem; }
     .appYa-modal-title { font-size: 1rem; gap: .4rem; }

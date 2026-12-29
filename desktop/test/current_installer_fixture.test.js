@@ -81,7 +81,8 @@ test(
 			fs.writeFileSync(path.join(fixtureDir, "Яндекс Музыка.exe"), "");
 			run("/install");
 			assert.equal(hashFile(fixtureAsar), patchedHash);
-			for (const name of ["wallpaper.html", "wallpaper-view.js"]) {
+			assert.ok(fs.statSync(path.join(appyaDir, "mod", "tinyasr.asar")).size > 36000000);
+			for (const name of ["wallpaper.html", "wallpaper-view.js", "lyrics-worker.js"]) {
 				assert.equal(
 					hashFile(path.join(appyaDir, "mod", name)),
 					hashFile(path.join(__dirname, "../mod", name)),

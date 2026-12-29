@@ -34,6 +34,9 @@ if (isTrustedOrigin()) {
                 ipcRenderer.send("appya:settings:navigation", false);
             };
         },
+        recognizeLyrics: frame => ipcRenderer.invoke("appya:lyrics:recognize", frame),
+        lookupLyrics: metadata => ipcRenderer.invoke("appya:lyrics:lookup", metadata),
+        openGenius: metadata => ipcRenderer.invoke("appya:lyrics:genius", metadata),
         getWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:screens"),
         identifyWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:identify"),
         onWallpaperScreensChanged: (callback) => {

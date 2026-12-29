@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <stdbool.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -494,13 +495,51 @@ static COLORREF Foreground(void) {
     return g_bDarkMode ? RGB(248, 248, 250) : RGB(24, 24, 27);
 }
 
+// GDI RoundRect clips the curved edge to whole pixels. Rasterize the four
+// identical corners once with subpixel coverage, then submit a single DIB.
+static DWORD MixPixel(COLORREF base, COLORREF ink, int alpha) {
+    int inv = 256 - alpha;
+    return RGB((GetBValue(ink) * alpha + GetBValue(base) * inv) >> 8,
+               (GetGValue(ink) * alpha + GetGValue(base) * inv) >> 8,
+               (GetRValue(ink) * alpha + GetRValue(base) * inv) >> 8);
+}
+
+static void BoxOn(HDC dc, int x, int y, int width, int height, int radius, COLORREF color, COLORREF base) {
+    if (width <= 0 || height <= 0) return;
+    radius = min(radius, min(width, height) / 2);
+    size_t count = (size_t)width * height;
+    DWORD *pixels = malloc(count * sizeof(*pixels));
+    if (!pixels) {
+        RECT rect = { x, y, x + width, y + height };
+        SetDCBrushColor(dc, color);
+        FillRect(dc, &rect, GetStockObject(DC_BRUSH));
+        return;
+    }
+    const DWORD solid = MixPixel(base, color, 256);
+    for (size_t i = 0; i < count; ++i) pixels[i] = solid;
+    for (int j = 0; j < radius; ++j) {
+        for (int i = 0; i < radius; ++i) {
+            double dx = radius - i - .5, dy = radius - j - .5;
+            double coverage = radius + .5 - sqrt(dx * dx + dy * dy);
+            if (coverage >= 1) break;
+            DWORD c = MixPixel(base, color, coverage <= 0 ? 0 : (int)(coverage * 256 + .5));
+            int top = j * width, bottom = (height - j - 1) * width, right = width - i - 1;
+            pixels[top + i] = pixels[top + right] = pixels[bottom + i] = pixels[bottom + right] = c;
+        }
+    }
+    BITMAPINFO info = {0};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    SetDIBitsToDevice(dc, x, y, width, height, 0, 0, 0, height, pixels, &info, DIB_RGB_COLORS);
+    free(pixels);
+}
+
 static void Box(HDC dc, int x, int y, int width, int height, int radius, COLORREF color) {
-    HGDIOBJ brush = SelectObject(dc, GetStockObject(DC_BRUSH));
-    HGDIOBJ pen = SelectObject(dc, GetStockObject(NULL_PEN));
-    SetDCBrushColor(dc, color);
-    RoundRect(dc, x, y, x + width, y + height, radius * 2, radius * 2);
-    SelectObject(dc, pen);
-    SelectObject(dc, brush);
+    BoxOn(dc, x, y, width, height, radius, color, Background());
 }
 
 static void Label(HDC dc, RECT bounds, HFONT font, COLORREF color, const wchar_t *text, UINT flags) {
@@ -527,7 +566,7 @@ static void PaintInstaller(HWND window, HDC dc) {
     Box(dc, Px(28), Px(24), Px(54), Px(54), Px(16), accent);
     const int bars[] = {10, 22, 34, 18, 10};
     for (int i = 0; i < 5; i++)
-        Box(dc, Px(39 + i * 7), Px(51 - bars[i] / 2), Px(4), Px(bars[i]), Px(2), RGB(20, 20, 23));
+        BoxOn(dc, Px(39 + i * 7), Px(51 - bars[i] / 2), Px(4), Px(bars[i]), Px(2), RGB(20, 20, 23), accent);
     Line(dc, 98, 21, 230, 33, g_title, Foreground(), L"AppYa Desktop", 0);
     Line(dc, 99, 54, 230, 22, g_body, muted, L"Мод для Яндекс Музыки", 0);
 
@@ -536,8 +575,8 @@ static void PaintInstaller(HWND window, HDC dc) {
                            : (g_bDarkMode ? RGB(60, 50, 26) : RGB(255, 239, 192));
     COLORREF ink = ready ? (g_bDarkMode ? RGB(111, 224, 165) : RGB(12, 104, 65))
                          : (g_bDarkMode ? RGB(255, 218, 95) : RGB(127, 80, 0));
-    Box(dc, Px(350), Px(35), Px(152), Px(32), Px(16), badge);
-    Line(dc, 350, 35, 152, 32, g_smallBold, ink, ready ? L"Установлено" :
+    Box(dc, Px(346), Px(33), Px(156), Px(36), Px(18), badge);
+    Line(dc, 346, 33, 156, 36, g_smallBold, ink, ready ? L"Установлено" :
         g_changed ? L"Есть изменения" : L"Не установлено", DT_CENTER);
 
     Box(dc, Px(28), Px(100), Px(474), Px(82), Px(15),
@@ -546,11 +585,6 @@ static void PaintInstaller(HWND window, HDC dc) {
     swprintf_s(version, ARRAYSIZE(version), L"Яндекс Музыка   %s", g_pEnv->appVersion);
     Line(dc, 46, 113, 438, 26, g_bold, Foreground(), version, DT_END_ELLIPSIS);
     Line(dc, 46, 140, 438, 25, g_body, muted, g_pEnv->yandexDir, DT_PATH_ELLIPSIS);
-
-    const wchar_t *hint = g_changed ? L"При обновлении настройки AppYa сохранятся." :
-        ready ? L"В приложении откройте настройки AppYa → Живые обои." :
-        L"Для установки потребуется закрыть Яндекс Музыку.";
-    Line(dc, 29, 194, 472, 26, g_body, muted, hint, DT_END_ELLIPSIS);
 }
 
 static void PaintButton(const DRAWITEMSTRUCT *item) {
@@ -570,7 +604,7 @@ static void PaintButton(const DRAWITEMSTRUCT *item) {
     HDC dc = item->hDC;
     SetDCBrushColor(dc, Background());
     FillRect(dc, &r, GetStockObject(DC_BRUSH));
-    Box(dc, 0, 0, r.right, r.bottom, Px(13), fill);
+    Box(dc, 0, 0, r.right, r.bottom, Px(18), fill);
     wchar_t title[128];
     GetWindowTextW(item->hwndItem, title, ARRAYSIZE(title));
     if (pressed) OffsetRect(&r, 0, Px(1));
@@ -583,7 +617,7 @@ static void PaintButton(const DRAWITEMSTRUCT *item) {
 
 static HFONT Font(int size, int weight) {
     return CreateFontW(-Px(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
 }
 
 static void ReleaseFonts(void) {
@@ -597,16 +631,16 @@ static void Layout(HWND window) {
     ReleaseFonts();
     g_title = Font(24, FW_BOLD);
     g_bold = Font(16, FW_SEMIBOLD);
-    g_body = Font(14, FW_NORMAL);
+    g_body = Font(15, FW_NORMAL);
     g_smallBold = Font(14, FW_SEMIBOLD);
     bool installed = g_pEnv->isPatched;
     HWND primary = GetDlgItem(window, IDC_PRIMARY), secondary = GetDlgItem(window, IDC_SECONDARY);
     HWND remove = GetDlgItem(window, IDC_REMOVE);
     SetWindowTextW(primary, !installed ? L"Установить AppYa" : g_changed ? L"Обновить AppYa" : L"Запустить Яндекс Музыку");
     SetWindowTextW(secondary, g_changed ? L"Запустить" : L"Переустановить");
-    MoveWindow(primary, Px(28), Px(234), Px(installed ? 272 : 474), Px(48), TRUE);
-    MoveWindow(secondary, Px(312), Px(234), Px(190), Px(48), TRUE);
-    MoveWindow(remove, Px(185), Px(292), Px(160), Px(34), TRUE);
+    MoveWindow(primary, Px(28), Px(206), Px(installed ? 268 : 474), Px(58), TRUE);
+    MoveWindow(secondary, Px(312), Px(206), Px(190), Px(58), TRUE);
+    MoveWindow(remove, Px(177), Px(273), Px(176), Px(44), TRUE);
     ShowWindow(secondary, installed ? SW_SHOW : SW_HIDE);
     ShowWindow(remove, installed ? SW_SHOW : SW_HIDE);
     RedrawWindow(window, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -848,7 +882,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     wcex.lpszClassName = L"AppYaInstallerWindowClass";
     RegisterClassExW(&wcex);
 
-    RECT rc = {0, 0, Px(530), Px(340)};
+    RECT rc = {0, 0, Px(530), Px(332)};
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     AdjustWindowRectExForDpi(&rc, style, FALSE, 0, g_dpi);
     int w = rc.right - rc.left;

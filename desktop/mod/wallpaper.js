@@ -37,6 +37,7 @@ function normalizeUpdate(data) {
         playing: data.playing === true,
         speed: Number.isFinite(data.speed) && data.speed > 0 && data.speed <= 4 ? data.speed : 1,
     };
+    if (data.seek === true) update.seek = true;
     if (typeof data.title !== "string" || !data.title) return update;
     update.title = data.title.slice(0, 400);
     update.queue = normalizeQueue(Array.isArray(data.queue) ? data.queue : []);
@@ -49,6 +50,11 @@ function normalizeUpdate(data) {
     update.listeners = Number.isSafeInteger(data.listeners) && data.listeners > 0 ? data.listeners : 0;
     if (data.hasLyrics === true) update.hasLyrics = true;
     const lyrics = data.lyrics;
+    if (["LRCLIB", "Песни.net", "Lyricsnet", "lyrics.ovh"].includes(lyrics?.provider)) {
+        update.lyricsProvider = lyrics.provider;
+        update.estimated = lyrics.estimated === true;
+        if (update.estimated && ["manual", "voice"].includes(lyrics.adjusted)) update.adjusted = lyrics.adjusted;
+    }
     if (Array.isArray(lyrics?.lines)) {
         update.lines = lyrics.lines.slice(0, 1000)
             .filter((line) => typeof line?.text === "string" && Number.isFinite(line.fromSec))
@@ -233,6 +239,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
     let owner;
     let watching;
     let reactive;
+    let stopTimer;
     let resumeSequence = 0;
 
     function getScreens() {
@@ -329,6 +336,8 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
     }
 
     function stop() {
+        clearTimeout(stopTimer);
+        stopTimer = null;
         if (reactive === false && owner && !owner.isDestroyed()) owner.send("appya:wallpaper:spectrum", true);
         for (const view of views.values()) closeWindow(view);
         updateVisibility();
@@ -385,9 +394,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
         try {
             await win.loadFile(path.join(__dirname, "wallpaper.html"), { query: { view: options.view } });
             if (!isCurrent()) return;
-            if (offscreen) {
-                view.presenter = presentFrames(contents, exe, monitorOrigin(screen, display), onError);
-            } else {
+            if (!offscreen) {
                 const attached = await attachWindow(win, exe);
                 if (!isCurrent()) return;
                 if (!attached) {
@@ -395,8 +402,18 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
                     closeWindow(view);
                     return openWindow(display, view.options, true, view.paused);
                 }
-                win.showInactive();
             }
+            // loadFile resolves before the first track arrives. A covered window
+            // may stay in this state until a fresh snapshot is requested.
+            function present(_event, channel) {
+                if (channel !== "appya:wallpaper:ready" || !isCurrent()) return;
+                contents.off("ipc-message", present);
+                if (offscreen) {
+                    view.presenter = presentFrames(contents, exe, monitorOrigin(screen, display), onError);
+                    contents.invalidate();
+                } else win.showInactive();
+            }
+            contents.on("ipc-message", present);
             view.ready = true;
             configure(view);
         } catch (error) {
@@ -441,12 +458,18 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
         }
         const next = normalizeUpdate(data);
         if (!next) {
-            if (data?.levels === undefined) stop();
+            // Metadata can disappear briefly on minimize/restore or a player remount.
+            // Retain the last surface through that gap instead of recreating both windows.
+            if (data === null && owner && !stopTimer) stopTimer = setTimeout(stop, 3000);
             return;
         }
         if (!next.title && next.id !== track?.id) return;
         if (next.levels && !track.playing) return;
         const playbackChanged = track?.playing !== next.playing;
+        if (next.title && stopTimer) {
+            clearTimeout(stopTimer);
+            stopTimer = null;
+        }
         if (!next.levels) track = next.title ? next : { ...track, ...next };
         if (!owner) {
             owner = sender;
