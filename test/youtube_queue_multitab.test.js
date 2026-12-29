@@ -102,7 +102,7 @@ test("YouTube adapter creates one offscreen worker for tabs opened together", as
 		URL,
 		chrome: {
 			runtime: {
-				getURL: (path) => `chrome-extension://test/${path}`,
+				getURL: (file) => `chrome-extension://test/${file}`,
 				getContexts: async () => documentExists ? [{}] : [],
 				sendMessage: async (message) => {
 					if (message.job) runIds.set(message.job.taskId, message.runId);
@@ -264,7 +264,10 @@ test("queued YouTube URL is refreshed before use without changing the selected f
 	const source = { offscreenProcessing: true };
 	const task = { source: "youtube", entityId: "abcdefghijk", itemId: "abcdefghijk:0",
 		kind: "video", formatId: "137", url: "https://rr.googlevideo.com/v?expire=1",
-		filename: "selected-4k.mp4", title: "Selected video" };
+		filename: "selected-4k.mp4", title: "Selected video",
+		metadata: { title: "Selected title", album: "Selected album" },
+		coverUrl: "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg",
+		coverAlternatives: ["https://i.ytimg.com/vi/zzzzzzzzzzz/hqdefault.jpg"] };
 	const entity = { id: task.entityId, title: task.title, source: "youtube",
 		metadata: {}, items: [{ id: task.itemId, representations: [{
 			id: "137", url: "https://rr.googlevideo.com/v?expire=9999999999",
@@ -283,7 +286,9 @@ test("queued YouTube URL is refreshed before use without changing the selected f
 			formatPlanner: { list: () => [{ id: "137", capability: { canDownload: true } }] },
 			downloadPlanner: { plan({ selection }) {
 				plannedFormat = selection.formatId;
-				return { ...task, url: entity.items[0].representations[0].url };
+				return { ...task, url: entity.items[0].representations[0].url,
+					coverUrl: "https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg",
+					coverAlternatives: [], metadata: { album: "", artist: "Updated artist" } };
 			} },
 		},
 	});
@@ -293,4 +298,8 @@ test("queued YouTube URL is refreshed before use without changing the selected f
 	assert.equal(plannedFormat, "137");
 	assert.equal(refreshed.url, entity.items[0].representations[0].url);
 	assert.equal(refreshed.filename, task.filename);
+	assert.ok(refreshed.coverUrl.endsWith("/maxresdefault.jpg"));
+	assert.deepEqual(Array.from(refreshed.coverAlternatives), [task.coverUrl]);
+	assert.equal(refreshed.metadata.album, "Selected album");
+	assert.equal(refreshed.metadata.artist, "Updated artist");
 });

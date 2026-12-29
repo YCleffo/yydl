@@ -321,7 +321,7 @@
 					thumbnails: thumbs,
 				},
 			],
-			metadata: { adaptiveFormats: adaptive, publishDate, description,
+			metadata: { ...ytMedia.recordingTags(details, microformat), adaptiveFormats: adaptive, publishDate, description,
 				audioTrackId: ytMedia.preferredAudioTrack([...rawFormats, ...rawAdaptive], requestedAudioTrack) },
 		};
 	};
@@ -508,20 +508,25 @@
 			if (!selected) throw new Error("Selected YouTube format is no longer available");
 			const refreshed = core.downloadPlanner.plan({
 				entity,
-				item: { ...item, kind: task.kind, metadata: entity.metadata,
-					embedVideoMetadata: false },
+				item: { ...item, kind: task.kind, metadata: entity.metadata },
 				selection: { formatId: task.formatId },
 				kind: task.kind,
 			});
 			if (!refreshed || refreshed.formatId !== task.formatId)
 				throw new Error("Selected YouTube format could not be refreshed");
+			const [coverUrl, ...coverAlternatives] = globalThis.appYaYoutubeMedia.artworkFor(task.entityId, [
+				refreshed.coverUrl, task.coverUrl, ...(refreshed.coverAlternatives || []), ...(task.coverAlternatives || []),
+			]);
 			return core.validateDownloadTask({
 				...refreshed,
+				coverUrl, coverAlternatives, requireCover: refreshed.requireCover || task.requireCover,
+				metadata: { ...refreshed.metadata, ...Object.fromEntries(
+					Object.entries(task.metadata || {}).filter(([, value]) => value)) },
 				filename: task.kind === "audio" ? task.filename.replace(/\.[a-z0-9]+$/i, ".mp3") : task.filename,
-				title: task.title,
-				author: task.author,
-				publishDate: task.publishDate,
-				description: task.description,
+				title: task.title || refreshed.title,
+				author: task.author || refreshed.author,
+				publishDate: task.publishDate || refreshed.publishDate,
+				description: task.description || refreshed.description,
 			});
 		};
 	}

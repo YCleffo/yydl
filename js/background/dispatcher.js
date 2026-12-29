@@ -252,7 +252,7 @@
 
 	messageRouter.register(
 		"appya.media.job.get",
-		(message, sender, sendResponse) => {
+		(message, _sender, sendResponse) => {
 			const core = globalThis.appYaCore;
 			const source = String(message.data?.source || "");
 			const entityId = String(message.data?.entityId || "").trim();

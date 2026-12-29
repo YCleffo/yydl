@@ -714,7 +714,7 @@
 			);
 	}
 
-	async function readPageContext(tabId, site, refresh) {
+	async function readPageContext(tabId, site, epoch) {
 		const request = () => chrome.tabs.sendMessage(tabId, {
 			action: "appya.get-page-context",
 		});
@@ -729,16 +729,16 @@
 			(entry) => entry.matches?.some((pattern) => pattern.includes("youtube.com")),
 		);
 		for (const entry of youtubeScripts) {
-			if (refresh !== refreshEpoch) return null;
+			if (epoch !== refreshEpoch) return null;
 			await chrome.scripting.executeScript({
 				target: { tabId },
 				files: entry.js,
 				world: entry.world || "ISOLATED",
 			});
-			if (refresh === refreshEpoch && entry.css?.length)
+			if (epoch === refreshEpoch && entry.css?.length)
 				await chrome.scripting.insertCSS({ target: { tabId }, files: entry.css });
 		}
-		return refresh === refreshEpoch ? request() : null;
+		return epoch === refreshEpoch ? request() : null;
 	}
 
 	async function refresh() {

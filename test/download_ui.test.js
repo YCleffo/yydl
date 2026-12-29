@@ -40,8 +40,8 @@ describe("Universal Native Download UI Tests", () => {
 	test("labels and saved preset names stay text in menus, buttons and the studio", () => {
 		const label = 'A & B <strong>mix</strong> "live"';
 		const item = appYa.createDownloadMenuItem({ label, type: "track" });
-		const button = appYaCore.createActionButton();
-		appYaCore.setDownloadButtonState(button, "downloading", { label });
+		const button = globalThis.appYaCore.createActionButton();
+		globalThis.appYaCore.setDownloadButtonState(button, "downloading", { label });
 		appYa.equalizer.saveCustomPreset(label);
 		const studio = appYa.equalizer.createStudio();
 		const menu = studio.querySelector(".yandex-studio-presets-menu");
@@ -793,7 +793,6 @@ describe("Universal Native Download UI Tests", () => {
 	});
 
 	test("Yandex resolver delegates to current site session and returns a generic plan", async () => {
-		const vm = require("node:vm");
 		const messages = [];
 		const context = vm.createContext({
 			setTimeout, clearTimeout,

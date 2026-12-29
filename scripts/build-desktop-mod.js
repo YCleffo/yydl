@@ -41,6 +41,7 @@ function buildDesktopModules() {
             "js/sites/yandex/keyboard.js",
             "desktop/mod/renderer.js",
             "desktop/mod/taskbar-player.js",
+            "desktop/mod/lyrics-local.js",
             "desktop/mod/lyrics-timing.js",
             "desktop/mod/lyrics-panel.js",
             "desktop/mod/wallpaper-player.js",

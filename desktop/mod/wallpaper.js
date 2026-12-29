@@ -50,7 +50,7 @@ function normalizeUpdate(data) {
     update.listeners = Number.isSafeInteger(data.listeners) && data.listeners > 0 ? data.listeners : 0;
     if (data.hasLyrics === true) update.hasLyrics = true;
     const lyrics = data.lyrics;
-    if (["LRCLIB", "Песни.net", "Lyricsnet", "lyrics.ovh"].includes(lyrics?.provider)) {
+    if (["LRCLIB", "Песни.net", "Lyricsnet", "lyrics.ovh", "TinyASR · черновик"].includes(lyrics?.provider)) {
         update.lyricsProvider = lyrics.provider;
         update.estimated = lyrics.estimated === true;
         if (update.estimated && ["manual", "voice"].includes(lyrics.adjusted)) update.adjusted = lyrics.adjusted;

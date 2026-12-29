@@ -413,246 +413,196 @@
     height: 18px !important;
 }
 
-.instagram-video-controls {
-    position: absolute !important;
-    bottom: 12px !important;
-    left: 12px !important;
-    right: 12px !important;
-    height: 40px !important;
-    min-height: 40px !important;
-    max-height: 40px !important;
-    z-index: 2147483647 !important;
-    display: flex !important;
-    align-items: center !important;
-    gap: 10px !important;
-    padding: 0 12px !important;
-    border-radius: 20px !important;
-    background: rgba(18, 18, 24, 0.9) !important;
-    border: 1px solid rgba(255, 255, 255, 0.18) !important;
-    box-shadow: 0 4px 22px rgba(0, 0, 0, 0.55) !important;
-    color: #fff !important;
-    box-sizing: border-box !important;
-    opacity: 1 !important;
-    visibility: visible !important;
-    transform: translateY(0) !important;
-    transition:
-        opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1),
-        transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
-        visibility 0.3s !important;
-    -webkit-user-select: none !important;
-    -moz-user-select: none !important;
-    -ms-user-select: none !important;
-    user-select: none !important;
-    pointer-events: auto !important;
-}
-
-[data-instancekey] [role="slider"][aria-label*="громкост" i],
-[data-instancekey] [role="slider"][aria-label*="volume" i],
-[aria-label="Video player"] [role="slider"][aria-label*="громкост" i],
-[aria-label="Video player"] [role="slider"][aria-label*="volume" i],
 .instagram-native-sound-hidden {
     display: none !important;
-    visibility: hidden !important;
+}
+
+.instagram-video-controls {
+    container: ig-controls / inline-size !important;
+    position: absolute !important;
+    inset: auto 0 0 !important;
+    z-index: 2147483000 !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    box-sizing: border-box !important;
+    padding: 38px 12px 6px !important;
+    color: #fff !important;
+    direction: ltr !important;
+    background: linear-gradient(transparent, rgba(0, 0, 0, .45) 40%, rgba(0, 0, 0, .64)) !important;
+    opacity: 1 !important;
+    transition: opacity 160ms ease-out !important;
+    user-select: none !important;
     pointer-events: none !important;
-}
-
-.instagram-ctrl-btn,
-.instagram-ctrl-slider-wrap,
-.instagram-ctrl-slider,
-.instagram-ctrl-volume-slider {
-    pointer-events: auto !important;
-}
-
-@supports ((-webkit-backdrop-filter: blur(12px)) or (backdrop-filter: blur(12px))) {
-    .instagram-video-controls {
-        -webkit-backdrop-filter: blur(12px) !important;
-        backdrop-filter: blur(12px) !important;
-    }
 }
 
 .instagram-video-controls.instagram-controls-hidden {
     opacity: 0 !important;
-    visibility: hidden !important;
-    transform: translateY(8px) scale(0.98) !important;
-    pointer-events: none !important;
 }
 
-.instagram-video-controls.instagram-controls-active {
-    opacity: 1 !important;
-    visibility: visible !important;
-    transform: translateY(0) !important;
+.instagram-video-controls:not(.instagram-controls-hidden) > * {
     pointer-events: auto !important;
 }
 
-.instagram-ctrl-btn {
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: 28px !important;
-    height: 28px !important;
-    min-width: 28px !important;
+.instagram-video-controls .instagram-ctrl-btn {
+    appearance: none !important;
+    display: grid !important;
+    place-items: center !important;
+    flex: none !important;
+    width: 36px !important;
+    height: 36px !important;
     padding: 0 !important;
     margin: 0 !important;
     border: 0 !important;
     border-radius: 50% !important;
     background: transparent !important;
-    color: #fff !important;
+    color: inherit !important;
     cursor: pointer !important;
-    line-height: 0 !important;
-    transition:
-        background 140ms ease,
-        transform 140ms ease !important;
+    transition: background-color 120ms ease-out, transform 120ms ease-out !important;
 }
 
-@supports (appearance: none) {
-    .instagram-ctrl-btn {
-        -webkit-appearance: none !important;
-        appearance: none !important;
-    }
+.instagram-video-controls .instagram-ctrl-btn:hover {
+    background-color: rgba(255, 255, 255, .16) !important;
 }
 
-.instagram-ctrl-btn:hover,
-.instagram-ctrl-btn:focus-visible {
-    background: rgba(255, 255, 255, 0.18) !important;
-    transform: scale(1.08) !important;
+.instagram-video-controls .instagram-ctrl-btn:active {
+    transform: scale(.91) !important;
+}
+
+.instagram-video-controls :is(button, input):focus-visible {
+    outline: 2px solid #fff !important;
+    outline-offset: 1px !important;
 }
 
 .instagram-ctrl-icon {
-    width: 15px !important;
-    height: 15px !important;
-    fill: currentColor !important;
-}
-
-.instagram-video-controls .instagram-ctrl-icon,
-.instagram-video-controls .instagram-ctrl-icon * {
+    width: 22px !important;
+    height: 22px !important;
     pointer-events: none !important;
-}
-
-.instagram-ctrl-volume-wrap {
-    display: flex !important;
-    align-items: center !important;
-    gap: 2px !important;
-    flex: 0 0 auto !important;
-}
-
-.instagram-ctrl-volume-slider {
-    -webkit-appearance: none !important;
-    appearance: none !important;
-    width: 54px !important;
-    height: 5px !important;
-    margin: 0 !important;
-    border: 0 !important;
-    border-radius: 3px !important;
-    background: linear-gradient(to right,
-            #0095f6 0%,
-            #0095f6 var(--volume-pct, 100%),
-            rgba(255, 255, 255, 0.28) var(--volume-pct, 100%),
-            rgba(255, 255, 255, 0.28) 100%) !important;
-    cursor: pointer !important;
-}
-
-.instagram-ctrl-volume-slider::-webkit-slider-thumb {
-    -webkit-appearance: none !important;
-    appearance: none !important;
-    width: 10px !important;
-    height: 10px !important;
-    border-radius: 50% !important;
-    background: #fff !important;
-}
-
-.instagram-ctrl-volume-slider::-moz-range-thumb {
-    width: 10px !important;
-    height: 10px !important;
-    border: 0 !important;
-    border-radius: 50% !important;
-    background: #fff !important;
-}
-
-@media (max-width: 540px) {
-    .instagram-ctrl-volume-slider {
-        width: 36px !important;
-    }
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .34)) !important;
 }
 
 .instagram-ctrl-time {
-    font:
-        600 11px/1 -apple-system,
-        BlinkMacSystemFont,
-        "Segoe UI",
-        Roboto,
-        Arial,
-        sans-serif !important;
-    color: rgba(255, 255, 255, 0.92) !important;
-    letter-spacing: 0.3px !important;
-    white-space: nowrap !important;
-    flex-shrink: 0 !important;
+    font: 500 12px/1.2 var(--font-family-system, system-ui, sans-serif) !important;
     font-variant-numeric: tabular-nums !important;
+    color: inherit !important;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, .6) !important;
+    white-space: nowrap !important;
 }
 
+.instagram-ctrl-volume-wrap,
 .instagram-ctrl-slider-wrap {
     display: flex !important;
     align-items: center !important;
-    flex: 1 1 auto !important;
-    min-width: 60px !important;
-    height: 24px !important;
-    position: relative !important;
+    min-width: 0 !important;
+}
+
+.instagram-ctrl-slider-wrap {
+    flex: 1 1 0 !important;
+    margin: 0 6px !important;
+}
+
+.instagram-ctrl-volume-wrap {
+    flex: none !important;
+    gap: 4px !important;
+}
+
+.instagram-ctrl-volume-slider {
+    --played: var(--volume-pct, 0%);
+    width: 62px !important;
 }
 
 .instagram-ctrl-slider {
-    -webkit-appearance: none !important;
-    appearance: none !important;
+    --played: var(--seek-pct, 0%);
     width: 100% !important;
-    height: 5px !important;
+}
+
+.instagram-video-controls input[type="range"] {
+    --rail: 3px;
+    --thumb: 10px;
+    appearance: none !important;
+    box-sizing: border-box !important;
+    min-width: 0 !important;
+    height: 32px !important;
     margin: 0 !important;
     padding: 0 !important;
-    border: 0 !important;
-    border-radius: 3px !important;
+    border: none !important;
+    border-radius: 4px !important;
     background: linear-gradient(to right,
-            #0095f6 0%,
-            #0095f6 var(--seek-pct, 0%),
-            rgba(255, 255, 255, 0.28) var(--seek-pct, 0%),
-            rgba(255, 255, 255, 0.28) 100%) !important;
+        #fff 0 var(--played),
+        rgba(255, 255, 255, .55) var(--played) var(--buffered-pct, 0%),
+        rgba(255, 255, 255, .28) var(--buffered-pct, 0%) 100%
+    ) center / 100% var(--rail) no-repeat !important;
+    accent-color: #fff !important;
     cursor: pointer !important;
-    outline: none !important;
-    transition: height 120ms ease !important;
+    touch-action: pan-y !important;
 }
 
-.instagram-ctrl-slider-wrap:hover .instagram-ctrl-slider {
-    height: 7px !important;
+.instagram-video-controls input[type="range"]:is(:hover, :focus-visible, :active) {
+    --rail: 4px;
+    --thumb: 13px;
 }
 
-.instagram-ctrl-slider::-webkit-slider-thumb {
-    -webkit-appearance: none !important;
+.instagram-video-controls input[type="range"]::-webkit-slider-thumb {
     appearance: none !important;
-    width: 12px !important;
-    height: 12px !important;
+    width: var(--thumb) !important;
+    height: var(--thumb) !important;
+    border: none !important;
     border-radius: 50% !important;
-    background: #ffffff !important;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6) !important;
-    cursor: pointer !important;
-    transition: transform 120ms ease !important;
+    background: #fff !important;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .28) !important;
 }
 
-.instagram-ctrl-slider-wrap:hover .instagram-ctrl-slider::-webkit-slider-thumb {
-    transform: scale(1.25) !important;
+.instagram-video-controls input[type="range"]::-moz-range-track {
+    border: none !important;
+    background: transparent !important;
 }
 
-.instagram-ctrl-slider::-moz-range-thumb {
-    width: 12px !important;
-    height: 12px !important;
-    border: 0 !important;
+.instagram-video-controls input[type="range"]::-moz-range-thumb {
+    width: var(--thumb) !important;
+    height: var(--thumb) !important;
+    border: none !important;
     border-radius: 50% !important;
-    background: #ffffff !important;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6) !important;
-    cursor: pointer !important;
-    transition: transform 120ms ease !important;
+    background: #fff !important;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .28) !important;
 }
 
-.instagram-ctrl-slider-wrap:hover .instagram-ctrl-slider::-moz-range-thumb {
-    transform: scale(1.25) !important;
+.instagram-video-controls input:disabled {
+    opacity: .45 !important;
+    cursor: default !important;
 }
 
-.instagram-ctrl-slider:disabled {
-    opacity: 0.4 !important;
-    cursor: not-allowed !important;
+@container ig-controls (max-width: 440px) {
+    .instagram-ctrl-slider-wrap {
+        position: absolute !important;
+        inset: auto 12px 42px !important;
+        margin: 0 !important;
+    }
+    .instagram-ctrl-time {
+        margin-right: auto !important;
+    }
+}
+
+@container ig-controls (max-width: 292px) {
+    .instagram-ctrl-volume-slider {
+        display: none !important;
+    }
+}
+
+@container ig-controls (max-width: 228px) {
+    .instagram-ctrl-time {
+        display: none !important;
+    }
+    .instagram-ctrl-volume-wrap {
+        margin-left: auto !important;
+    }
+    .instagram-video-controls .instagram-ctrl-btn {
+        width: 26px !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .instagram-video-controls,
+    .instagram-video-controls .instagram-ctrl-btn {
+        transition: none !important;
+    }
 }

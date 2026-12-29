@@ -72,8 +72,9 @@
 			description: entity.description,
 			thumbnail: entity.bestThumbnail?.url || entity.thumbnail,
 			coverUrl: item.coverUrl || null,
+			coverAlternatives: item.coverAlternatives,
 			requireCover: item.requireCover === true,
-			metadata: item.metadata || {},
+			metadata: { ...entity.metadata, ...item.metadata },
 			...(fallback
 				? {
 						fallbackUrl: fallback.url,
@@ -108,7 +109,7 @@
 	function thumbnail(entity) {
 		const image = entity?.bestThumbnail;
 		if (!image?.url || !image.verified) return null;
-		const ext = /\.webp(?:\?|$)/i.test(image.url) ? "webp" : "jpg";
+		const ext = image.url.match(/\.(webp|png|gif)(?:[?#]|$)/i)?.[1].toLowerCase() || "jpg";
 		return plan({
 			entity: { ...entity, outputFolder: "", numberingTracks: false, items: [] },
 			item: {
@@ -124,7 +125,7 @@
 						width: image.width,
 						height: image.height,
 						ext,
-						mime: `image/${ext}`,
+						mime: ext === "jpg" ? "image/jpeg" : "image/" + ext,
 					},
 				],
 			},

@@ -34,7 +34,7 @@ async function main() {
         await page.addInitScript(() => { window.AudioContext = window.OfflineAudioContext; });
         await page.goto(`http://127.0.0.1:${server.address().port}`);
 
-        async function render(options = {}) {
+        async function render(params = {}) {
             return page.evaluate(async (options) => {
                 const eq = window.appYaEqualizer;
                 eq.resetEqualizer();
@@ -92,7 +92,7 @@ async function main() {
                     thd: Math.sqrt(harmonics.slice(1).reduce((a, b) => a + b, 0) / Math.max(1e-20, harmonics[0])),
                     preampDb: eq.effectivePreampDb
                 };
-            }, options);
+            }, params);
         }
 
         const results = {};

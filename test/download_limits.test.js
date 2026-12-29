@@ -56,6 +56,44 @@ test("processed media refuses oversized responses before buffering or retrying",
 	assert.equal(fetched, 1);
 });
 
+test("a retry after a broken stream rechecks both full and range limits before buffering", async () => {
+	for (const header of ["content-length", "content-range"]) {
+		const replies = [];
+		const context = vm.createContext({
+			AbortController, AbortSignal, clearTimeout, setTimeout: (fn, ms) => setTimeout(fn, ms === 1000 ? 0 : ms),
+			fetch: async (_url, { signal }) => {
+				replies.push(signal);
+				if (replies.length === 1) return new Response(new Uint8Array([0]), { headers: { "content-length": 4 } });
+				return {
+					ok: true, status: 200, headers: { get: key => key === header ? (header === "content-range" ? "bytes 0-3/17" : "17") : null },
+					arrayBuffer: () => assert.fail("oversized retry body must not be read"),
+				};
+			},
+		});
+		vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/core/download-runner.js"), "utf8"), context);
+		await assert.rejects(context.appYaCore.fetchBinaryWithProgress("https://example.com/image.jpg",
+			{ maxBytes: 16, maxRetries: 1 }), { code: "PROCESSING_SIZE_LIMIT" });
+		assert.equal(replies.length, 2);
+		assert.ok(replies.every(signal => signal.aborted));
+	}
+});
+
+test("a full retry cannot save an HTTP error body after an interrupted stream", async () => {
+	let attempts = 0;
+	const context = vm.createContext({
+		AbortController, clearTimeout, setTimeout: (fn, ms) => setTimeout(fn, ms < 3000 ? 0 : ms),
+		fetch: async () => [
+			new Response("cut", { headers: { "content-length": 5 } }),
+			new Response("error", { status: 503, headers: { "content-length": 5 } }),
+			new Response("valid"),
+		][attempts++],
+	});
+	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/core/download-runner.js"), "utf8"), context);
+	const bytes = await context.appYaCore.fetchBinaryWithProgress("https://example.com/file", { maxRetries: 2 });
+	assert.equal(new TextDecoder().decode(bytes), "valid");
+	assert.equal(attempts, 3);
+});
+
 test("unknown length without a readable stream is rejected before buffering", async () => {
 	let buffered = 0;
 	let fetched = 0;

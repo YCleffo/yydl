@@ -15,6 +15,7 @@ function runInContext(source, context, options) {
 		context.addEventListener = () => {};
 	if (source.includes('"InstagramAdapter"')) {
 		for (const [file, ready] of [
+			["js/sites/instagram/player-controls.js", () => context.appYaInstagramControls],
 			["js/core/sources.js", () => context.appYaCore?.assertCapabilities],
 			[
 				"js/generated/source-catalog.js",
@@ -1319,7 +1320,6 @@ test("Instagram Reel quality list deduplicates progressive/adaptive variants and
 		context,
 		{ filename: "js/sites/instagram/content.js" },
 	);
-	const adapter = context.appYaSites.instagram;
 	const item = {
 		kind: "video",
 		representations: [
@@ -1426,7 +1426,7 @@ test("carousel indicator reports the full item count even when Instagram mounts 
 			return { width: 72, height: 8 };
 		},
 	};
-	const root = {
+	const carouselRoot = {
 		parentElement: null,
 		querySelector(selector) {
 			if (selector === "img, video") return {};
@@ -1437,7 +1437,7 @@ test("carousel indicator reports the full item count even when Instagram mounts 
 			return selector === "div" ? [dots] : [];
 		},
 	};
-	const nav = { parentElement: root };
+	const nav = { parentElement: carouselRoot };
 	const scope = {
 		querySelector(selector) {
 			return selector.includes('button[aria-label="Далее"]') ? nav : null;
@@ -1683,9 +1683,9 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 				},
 				...extra,
 			};
-			const path = [];
-			for (let curr = this; curr; curr = curr.parentElement) path.push(curr);
-			for (const curr of [...path].reverse()) {
+			const eventPath = [];
+			for (let curr = this; curr; curr = curr.parentElement) eventPath.push(curr);
+			for (const curr of [...eventPath].reverse()) {
 				event.currentTarget = curr;
 				for (const fn of [...(curr.captureListeners[type] || [])]) {
 					const result = fn(event);
@@ -1693,7 +1693,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 				}
 				if (event._stopped) return event;
 			}
-			for (const curr of path) {
+			for (const curr of eventPath) {
 				event.currentTarget = curr;
 				const fns = [...(curr.listeners[type] || [])];
 				for (const fn of fns) {
@@ -1877,7 +1877,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		}
 	}
 
-	function createReelDom(shortcode = "REEL_A", pk = "111111111111") {
+	function createReelDom(shortcode = "REEL_A") {
 		const doc = new MockNode("HTML");
 		const body = new MockNode("BODY");
 		doc.appendChild(body);
@@ -1949,6 +1949,9 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		context.document = {
 			documentElement: rootDoc,
 			body,
+			createElementNS(_ns, tag) {
+				return new MockNode(tag);
+			},
 			createElement(tag) {
 				return new MockNode(tag);
 			},
@@ -1963,11 +1966,11 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 			querySelectorAll(sel) {
 				return rootDoc.querySelectorAll(sel);
 			},
-			addEventListener(type, fn) {
-				rootDoc.addEventListener(type, fn);
+			addEventListener(type, fn, options) {
+				rootDoc.addEventListener(type, fn, options);
 			},
-			removeEventListener(type, fn) {
-				rootDoc.removeEventListener(type, fn);
+			removeEventListener(type, fn, options) {
+				rootDoc.removeEventListener(type, fn, options);
 			},
 		};
 		context.location = {
@@ -2763,10 +2766,10 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 			origin: "https://www.instagram.com",
 		};
 		context.document = {
-			querySelectorAll(sel) {
+			querySelectorAll() {
 				return [];
 			},
-			querySelector(sel) {
+			querySelector() {
 				return null;
 			},
 		};
@@ -3568,7 +3571,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 	});
 
 	test("24. Video seek and duration controls slider is mounted on video host with time display and scrub support", async () => {
-		const { adapter, body, context } = setupReelContext(
+		const { adapter, body } = setupReelContext(
 			"https://www.instagram.com/reel/SEEK_TEST/",
 		);
 		const reel = createReelDom("SEEK_TEST", "980000000001");
@@ -3968,7 +3971,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		assert.equal(reel.video.volume, 0, "Sound button must set volume to zero");
 		await volumeBtn.dispatch("click");
 		assert.equal(reel.video.muted, false);
-		assert.equal(reel.video.volume, 1, "Sound button must restore full volume");
+		assert.equal(reel.video.volume, 0.6, "Unmute restores the user’s previous volume");
 		volumeSlider.value = "0.25";
 		await volumeSlider.dispatch("input");
 		assert.equal(reel.video.volume, 0.25);
@@ -3976,22 +3979,117 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		await volumeBtn.dispatch("click");
 		assert.equal(reel.video.volume, 0);
 		await volumeBtn.dispatch("click");
-		assert.equal(reel.video.volume, 1);
+		assert.equal(reel.video.volume, 0.25);
 		adapter.mountVideoControls(reel.video, reel.reelContainer);
 		assert.ok(!volumeSlider.classList.contains("instagram-native-sound-hidden"),
 			"Native lookup must not hide the custom slider");
-		assert.match(fs.readFileSync(path.join(root, "css/instagram.css"), "utf8"),
-			/\.instagram-native-sound-hidden\s*\{\s*display:\s*none\s*!important/);
 		const stylesheet = fs.readFileSync(path.join(root, "css/instagram.css"), "utf8");
-		const hidden = stylesheet.match(/([^{}]*\.instagram-native-sound-hidden)\s*\{([^}]+)\}/);
-		assert.ok(hidden, "Native controls need a shared hiding rule");
-		assert.match(hidden[2], /display:\s*none\s*!important/);
-		for (const host of ['[data-instancekey]', '[aria-label="Video player"]']) {
-			for (const label of ["громкост", "volume"]) {
-				const selectors = hidden[1].replace(/"\s*i\]/g, '" i]').split(",").map(s => s.trim());
-				assert.ok(selectors.includes(host + ' [role="slider"][aria-label*="' + label + '" i]'));
-			}
+		assert.match(stylesheet, /(?:^|})\s*\.instagram-native-sound-hidden\s*\{\s*display:\s*none\s*!important/);
+		volumeSlider.value = "0";
+		await volumeSlider.dispatch("input");
+		assert.equal(reel.video.muted, true);
+		await volumeBtn.dispatch("click");
+		assert.equal(reel.video.volume, 0.25);
+		adapter.cleanup();
+		assert.equal(slider.classList.contains("instagram-native-sound-hidden"), false);
+		assert.equal(controls.parentElement, null);
+	});
+
+	test("Controls survive repeated sync without replacing icons, listeners or native buttons on other cards", async () => {
+		const { adapter, body, rootDoc } = setupReelContext();
+		const reel = createReelDom("ACTIVE");
+		const other = createReelDom("PREVIEW");
+		body.appendChild(reel.reelContainer);
+		body.appendChild(other.reelContainer);
+		const neighbour = new MockNode("DIV", { role: "slider", "aria-label": "Volume" });
+		other.reelContainer.appendChild(neighbour);
+		other.video.rect.width = 80;
+		reel.video.duration = Infinity;
+		reel.video.paused = true;
+		adapter.installMenuHooks();
+		adapter.installReelListeners();
+		adapter.syncVideoControls();
+		const bar = body.querySelector(".instagram-video-controls");
+		const seek = bar.querySelector(".instagram-ctrl-slider");
+		const icon = bar.querySelector(".instagram-ctrl-play").querySelector("svg");
+		assert.ok(seek.disabled);
+		assert.equal(neighbour.classList.contains("instagram-native-sound-hidden"), false);
+		reel.video.duration = 3700;
+		reel.video.currentTime = 3661;
+		await reel.video.dispatch("durationchange");
+		for (let i = 0; i < 10; i++) adapter.syncVideoControls();
+		assert.equal(seek.disabled, false);
+		assert.equal(seek.getAttribute("aria-valuetext"), "1:01:01 / 1:01:40");
+		assert.equal(bar.querySelector(".instagram-ctrl-play").querySelector("svg"), icon);
+		assert.equal(rootDoc.captureListeners.pointerup.length, 1);
+		assert.equal(reel.video.listeners.timeupdate.length, 1);
+		adapter.getPageRef = () => ({ surface: "story" });
+		adapter.syncVideoControls();
+		assert.equal(reel.video.listeners.timeupdate.length, 0);
+		assert.equal(rootDoc.captureListeners.pointerup.length, 0);
+		assert.equal(bar.parentElement, null);
+		adapter.cleanup();
+		for (const type of ["click", "pointerdown", "play", "loadedmetadata"]) {
+			assert.equal(rootDoc.captureListeners[type].length, 0, type);
 		}
+	});
+
+	test("Reels observes only the active card and can start again on a reused node", () => {
+		const { adapter, context, body, rootDoc } = setupReelContext();
+		const observed = new Set();
+		let observations = 0;
+		context.IntersectionObserver = class {
+			observe(node) { observed.add(node); observations++; }
+			unobserve(node) { observed.delete(node); }
+			disconnect() { observed.clear(); }
+		};
+		const first = createReelDom("FIRST").reelContainer;
+		const second = createReelDom("SECOND").reelContainer;
+		body.appendChild(first);
+		body.appendChild(second);
+		adapter.installReelListeners();
+		adapter.observeReelScope(first);
+		adapter.observeReelScope(first);
+		adapter.observeReelScope(second);
+		assert.deepEqual([...observed], [second]);
+		assert.equal(observations, 2);
+		adapter.getPageRef = () => null;
+		adapter.syncUi({ routeChanged: true });
+		assert.equal(observed.size, 0);
+		assert.equal(rootDoc.captureListeners.play.length, 0);
+		adapter.installReelListeners();
+		adapter.observeReelScope(second);
+		assert.deepEqual([...observed], [second]);
+		assert.equal(observations, 3);
+		adapter.cleanup();
+		assert.equal(observed.size, 0);
+	});
+
+	test("Recycled and detached players ignore pending seeks and releases", async () => {
+		const { adapter, body, rootDoc } = setupReelContext();
+		const { reelContainer, video } = createReelDom("REUSE");
+		body.appendChild(reelContainer);
+		video.duration = 75;
+		video.paused = false;
+		video.pause = () => { video.paused = true; };
+		let plays = 0;
+		video.play = () => { plays++; };
+		adapter.syncVideoControls();
+		const seek = reelContainer.querySelector(".instagram-ctrl-slider");
+		await seek.dispatch("pointerdown");
+		seek.value = "60";
+		video.setAttribute("src", "blob:https://www.instagram.com/replacement");
+		video.currentTime = 2;
+		await rootDoc.dispatch("pointerup");
+		assert.equal(video.currentTime, 2);
+		assert.equal(plays, 0);
+		video.paused = false;
+		await seek.dispatch("pointerdown");
+		reelContainer.remove();
+		adapter.syncVideoControls();
+		await rootDoc.dispatch("pointerup");
+		assert.equal(plays, 0);
+		assert.equal(video.listeners.timeupdate.length, 0);
 	});
 
 	test("29. Dragging a feed or player control does not drag the enclosing reel link", async () => {
@@ -4016,7 +4114,7 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 			await volumeBtn.dispatch("click");
 			assert.equal(reel.video.volume, 0);
 			await volumeBtn.dispatch("click");
-			assert.equal(reel.video.volume, 1);
+			assert.equal(reel.video.volume, 0.35);
 			for (const control of [seekSlider, volumeSlider, volumeBtn.querySelector("svg"), volumeBtn]) {
 				await context.document.documentElement.dispatch("pointerdown", { target: control });
 				const drag = await context.document.documentElement.dispatch("dragstart", { target: reel.anchor });
@@ -4139,11 +4237,11 @@ test("Reels ranking prefers a visible center, ignores off-screen media and chang
 	const near = video(140, 300);
 	const centered = video(444, 800);
 	const modal = video(325, 250);
-	const root = { querySelectorAll: () => [near, centered, modal, video(300, 300, 1100)] };
+	const scope = { querySelectorAll: () => [near, centered, modal, video(300, 300, 1100)] };
 	const pick = context.appYaInstagramVideo;
-	assert.equal(pick(root), centered);
-	assert.equal(pick(root, { dialog: true }), modal);
+	assert.equal(pick(scope), centered);
+	assert.equal(pick(scope, { dialog: true }), modal);
 	near.top = 310;
 	centered.top = 620;
-	assert.equal(pick(root), near);
+	assert.equal(pick(scope), near);
 });

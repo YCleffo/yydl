@@ -2,7 +2,7 @@
 	const core = (globalThis.appYaCore = globalThis.appYaCore || {});
 	if (!globalThis.chrome?.runtime?.onMessage?.addListener) return;
 	const activeDownloads = new Map();
-	chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+	chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 		if (message?.action === "appya.media.cancel-tab") {
 			const run = activeDownloads.get(message.taskId);
 			const matches = run && run.runId === message.runId;

@@ -65,7 +65,7 @@ test("passive sampler ignores paused audio, stale windows after a seek and relea
         sample({ playing: true, speed: 1, position: ctx.currentTime }, audio, t);
     }
     assert.equal(frames.length, 1);
-    assert.equal(frames[0].pcm.byteLength, 5 * 16000 * 4);
+    assert.equal(frames[0].pcm.byteLength, 2.25 * 16000 * 4);
     ctx.currentTime += .25;
     sample({ playing: true, speed: 1, position: 21 }, audio, t);
     release(heard("Первое тестовое предложение"));
@@ -122,7 +122,7 @@ test("warm only the confirmed next track, reuse on transition, honor native flag
         onSettingsChanged(fn) { change = fn; },
         lookupLyrics: async q => { lookups.push(q.title); return lyrics; },
         recognizeLyrics: async frame => { warm.push(frame); return true; },
-        sendWallpaper(data) { wallpaper.push(data); },
+        sendWallpaper(update) { wallpaper.push(update); },
     }, doc);
     await Promise.resolve();
     await Promise.resolve();
@@ -204,7 +204,7 @@ test("analysis restarts the same track once, only after outstanding recognition 
     const target = createTiming(track, lyrics);
     const events = [];
     let release, playing = false;
-    const sample = (now, audio, pass) => {
+    const sample = (now, _audio, pass) => {
         if (now?.position === 1) pass.match(heard("Первое тестовое предложение"), 1, 5);
     };
     sample.active = () => true;

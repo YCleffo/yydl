@@ -771,7 +771,7 @@
                     <input type="checkbox" class="appYa-checkbox" id="appya-lyrics-check" ${settings.externalLyrics !== false ? "checked" : ""}>
                     <span class="appYa-switch-slider"></span>Искать недостающие тексты
                 </label>
-                <label class="appYa-switch-label">
+                <label class="appYa-switch-label" title="AppYa заранее анализирует следующий трек, если запись сохранена в этом сеансе. Если текста нет, TinyASR показывает черновик. Звук остаётся на компьютере.">
                     <input type="checkbox" class="appYa-checkbox" id="appya-asr-model" ${settings.lyricsAnalysis !== false ? "checked" : ""}>
                     <span class="appYa-switch-slider"></span>Автоанализ текста · TinyASR
                 </label>

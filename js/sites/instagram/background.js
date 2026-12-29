@@ -189,7 +189,7 @@
 		chrome.scripting.executeScript({
 			target: { tabId: sender.tab.id },
 			world: "MAIN",
-			func: (ref) => globalThis.appYaResolveInstagramMainWorld?.(ref) || null,
+			func: (selection) => globalThis.appYaResolveInstagramMainWorld?.(selection) || null,
 			args: [ref],
 		}).then((results) => {
 			const payload = results?.[0]?.result || null;

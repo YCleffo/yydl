@@ -41,7 +41,9 @@
         return Math.floor((version === 3 ? 144000 : 72000) * bitrate / sampleRate) + ((bytes[2] >> 1) & 1);
     }
 
-    async function mp3Offset(bytes, size, read) {
+    // Packed HLS audio can put an ID3 timestamp before each AAC or MPEG
+    // segment. The tag itself does not identify the audio codec.
+    async function skipId3(bytes, size, read) {
         let offset = 0;
         while (String.fromCharCode(...bytes.subarray(0, 3)) === "ID3") {
             const version = bytes[3];
@@ -59,9 +61,12 @@
             }
             bytes = await read(offset, 10);
         }
-        const length = mp3FrameSize(bytes);
-        if (!length || length > size - offset) throw audioError();
-        return offset;
+        return { offset, head: bytes };
+    }
+
+    async function stripId3(bytes) {
+        const { offset } = await skipId3(bytes, bytes.length, (from, length) => bytes.subarray(from, from + length));
+        return offset ? bytes.subarray(offset) : bytes;
     }
 
     async function flacOffset(size, read, metadataLimit) {
@@ -86,7 +91,12 @@
         const bytes = await read(0, 32);
         const codec = detectAudioContainer(bytes, { allowM4a: Boolean(checkM4a) });
         let start = 0;
-        if (codec === "mp3") start = await mp3Offset(bytes, size, read);
+        if (codec === "mp3") {
+            const { offset, head } = await skipId3(bytes, size, read);
+            start = offset;
+            const length = mp3FrameSize(head);
+            if (!length || length > size - start) throw audioError();
+        }
         if (codec === "flac") start = await flacOffset(size, read, maxFlacMetadata);
         if (codec === "aac") {
             const header = bytes[1] & 1 ? 7 : 9; // optional two-byte CRC
@@ -97,7 +107,7 @@
         return { codec, start };
     }
 
-    const api = { detectAudioContainer, inspectAudio };
+    const api = { detectAudioContainer, inspectAudio, stripId3 };
     Object.assign(globalThis.appYaCore ||= {}, api);
     if (typeof module !== "undefined" && module.exports) module.exports = api;
 })();

@@ -53,7 +53,7 @@ class MockAudioContext {
 	createWaveShaper() {
 		return new MockAudioNode(this);
 	}
-	createMediaElementSource(el) {
+	createMediaElementSource() {
 		return new MockAudioNode(this);
 	}
 	resume() {
@@ -452,7 +452,7 @@ test("Equalizer Engine & UI Tests", async (t) => {
 			};
 			nativeEq.parentElement = modal;
 			nativeEq.parentNode = {
-				insertBefore(newEl, ref) {
+				insertBefore(newEl) {
 					modal.children.unshift(newEl);
 				},
 			};

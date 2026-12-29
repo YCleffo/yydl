@@ -492,10 +492,12 @@ test("appYaMp4 injectMetadata adds udta with description and author to progressi
 	trak.set([0x74, 0x72, 0x61, 0x6b], 4);
 	trak.set(mdia, 8);
 
-	const moov = new Uint8Array(8 + trak.length);
+	const oldUdta = new Uint8Array([0, 0, 0, 20, 117, 100, 116, 97, 0, 0, 0, 12, 99, 104, 112, 108, 1, 2, 3, 4]); // udta/chpl
+	const moov = new Uint8Array(8 + trak.length + oldUdta.length);
 	writeU32(moov, 0, moov.length);
 	moov.set([0x6d, 0x6f, 0x6f, 0x76], 4);
 	moov.set(trak, 8);
+	moov.set(oldUdta, 8 + trak.length);
 
 	const mdat = new Uint8Array(32);
 	writeU32(mdat, 0, 32);
@@ -527,6 +529,19 @@ test("appYaMp4 injectMetadata adds udta with description and author to progressi
 	assert.ok(str.includes("Hip-Hop"));
 	assert.ok(str.includes("2026-10-14"));
 	assert.ok(str.includes("упс, соринка в глаз попала 😭"));
+	const updated = context.appYaMp4.injectMetadata(tagged, { title: "Updated", year: 2003, publishDate: "2026-10-14", bpm: 125 });
+	const value = Buffer.from(updated).toString("latin1");
+	for (const tag of ["udta", "chpl", "covr", "©nam", "©day", "tmpo"]) assert.equal(value.split(tag).length, 2, tag);
+	assert.ok(value.includes("chpl\x01\x02\x03\x04"));
+	assert.ok(value.includes("Updated"));
+	assert.ok(value.includes("2003"));
+	assert.ok(!value.includes("2026-10-14"));
+	assert.ok(!value.includes("Instagram Post"));
+	assert.ok(value.includes("Special Album"));
+	assert.ok(value.includes("dr.lala_seidova"));
+	assert.ok(Buffer.from(updated).includes(fakeCover));
+	const offset = value.indexOf("stco") + 12;
+	assert.equal(Buffer.from(updated).readUInt32BE(offset), 100 + updated.length - initial.length);
 });
 
 test("appYaMp4 splits and muxes Instagram fMP4 streams with sdtp, first-sample-flags, and default-sample-duration into seamlessly interleaved tracks without audio drops", () => {

@@ -210,7 +210,7 @@ test("minimized player prefetches just the next shuffled track and hands off its
         getSettings: async () => ({ wallpaper: false }),
         onSettingsChanged(fn) { change = fn; },
         lookupLyrics: q => new Promise(resolve => { lookups.push(q.title); finish = resolve; }),
-        sendWallpaper(data) { wallpaper.push(data); },
+        sendWallpaper(update) { wallpaper.push(update); },
     }, doc);
     await Promise.resolve();
     bar.__reactFiber$test.return = { memoizedProps: { value: { state: { queueState } } } };
@@ -246,7 +246,7 @@ test("client and wallpaper share one fallback, ignore stale replies and yield to
         if (old) globalThis.appYaCreateLyricsPanel = old;
         else delete globalThis.appYaCreateLyricsPanel;
     });
-    globalThis.appYaCreateLyricsPanel = () => (track, value) => client.push([track?.id, value]);
+    globalThis.appYaCreateLyricsPanel = () => (song, value) => client.push([song?.id, value]);
     let change;
     observePlayer({
         getSettings: async () => ({ wallpaper: true }),

@@ -53,7 +53,7 @@
 				typeof atob === "function"
 					? atob(padded)
 					: typeof Buffer !== "undefined"
-						? Buffer.from(padded, "base64").toString("utf8")
+						? globalThis.Buffer.from(padded, "base64").toString("utf8")
 						: "";
 			return /^\d{12,}$/.test(decoded) ? decoded : "";
 		} catch (_) {
@@ -83,10 +83,6 @@
 		}
 	}
 
-	function addEvents(el, events, handler, options) {
-		if (el?.addEventListener)
-			events.forEach((ev) => el.addEventListener(ev, handler, options));
-	}
 	function removeEvents(el, events, handler, options) {
 		if (el?.removeEventListener && handler)
 			events.forEach((ev) =>
@@ -99,11 +95,6 @@
 		for (const node of Array.from(parent.querySelectorAll?.(sel) || []))
 			node.remove();
 	}
-	function stopAll(e) {
-		e?.stopPropagation?.();
-		e?.stopImmediatePropagation?.();
-	}
-
 	const REEL_ACTION_LABELS = [
 		"Сохранить",
 		"Save",
@@ -190,6 +181,7 @@
 		activeReelRevision: 0,
 		reelListenersInstalled: false,
 		reelIntersectionObserver: null,
+		observedReelScope: null,
 
 		matchesLocation(locationLike = globalThis.location) {
 			return isInstagramLocation(locationLike);
@@ -1227,721 +1219,7 @@
 			}
 		},
 
-		formatVideoTime(sec) {
-			if (!sec || isNaN(sec) || sec < 0) return "0:00";
-			const t = Math.floor(sec),
-				h = Math.floor(t / 3600),
-				m = Math.floor((t % 3600) / 60),
-				s = t % 60;
-			const ss = s < 10 ? "0" + s : s;
-			return h > 0
-				? h + ":" + (m < 10 ? "0" + m : m) + ":" + ss
-				: m + ":" + ss;
-		},
-
-		hideNativeSoundButton(video, host) {
-			const selector =
-				'[aria-label*="громкост" i], [aria-label*="volume" i], [aria-label*="Аудио" i], [aria-label*="Audio" i]';
-			const findNative = (root) => {
-				const matches = root?.querySelectorAll
-					? Array.from(root.querySelectorAll(selector))
-					: [root?.querySelector?.(selector)];
-				return matches.find((node) => node && !node.closest?.(".instagram-ui"));
-			};
-			const soundEl = findNative(host) || findNative(host.parentElement) ||
-				findNative(video.closest?.('article, [role="presentation"]'));
-			if (!soundEl) return;
-			const nativeControl = soundEl.getAttribute?.("role") === "slider"
-				? soundEl
-				: soundEl.closest?.('[role="button"]') || soundEl;
-			nativeControl.classList?.add("instagram-native-sound-hidden");
-		},
-
-		mountVideoControls(video, host) {
-			if (!video || !host) return;
-			if (this.getPageRef()?.surface === "story") return;
-
-			let effectiveHost = host;
-			const overlay =
-				host.querySelector?.(
-					'[data-instancekey], [aria-label="Video player"]',
-				) ||
-				host.parentElement?.querySelector?.(
-					'[data-instancekey], [aria-label="Video player"]',
-				) ||
-				host.parentElement?.parentElement?.querySelector?.(
-					'[data-instancekey], [aria-label="Video player"]',
-				) ||
-				video
-					.closest?.('[class*="x13t61ll"]')
-					?.querySelector?.(
-						'[data-instancekey], [aria-label="Video player"]',
-					) ||
-				video
-					.closest?.('article, [role="presentation"]')
-					?.querySelector?.(
-						'[data-instancekey], [aria-label="Video player"]',
-					);
-			if (overlay && (overlay.nodeType === 1 || overlay.tagName)) {
-				const playerRole =
-					overlay.getAttribute?.("aria-label") === "Video player"
-						? overlay
-						: overlay.querySelector?.(
-								'[aria-label="Video player"]',
-							) || overlay;
-				effectiveHost = playerRole;
-			}
-			this.hideNativeSoundButton(video, effectiveHost);
-
-			let controls =
-				Array.from(effectiveHost.children || []).find((c) =>
-					c.classList?.contains?.("instagram-video-controls"),
-				) ||
-				Array.from(host.children || []).find((c) =>
-					c.classList?.contains?.("instagram-video-controls"),
-				) ||
-				host.querySelector?.(".instagram-video-controls") ||
-				effectiveHost.querySelector?.(".instagram-video-controls");
-			if (controls && controls._boundVideo === video) {
-				if (controls.parentElement !== effectiveHost)
-					effectiveHost.appendChild(controls);
-				controls._bindActivity?.(host, effectiveHost);
-				if (controls._updateUi) controls._updateUi();
-				return;
-			}
-			if (controls) {
-				if (controls._cleanupActivity) controls._cleanupActivity();
-				if (typeof controls.remove === "function") controls.remove();
-				else if (controls.parentElement?.removeChild)
-					controls.parentElement.removeChild(controls);
-			}
-
-			controls = document.createElement("div");
-			controls.className =
-				"instagram-ui instagram-video-controls instagram-controls-active";
-			controls._boundVideo = video;
-
-			let isSeeking = false;
-			let scrubPointerActive = false;
-			let resumeAfterScrub = false;
-			let scrubSound = null;
-			let soundActionVersion = 0;
-			let scrubGeneration = 0;
-			let hideTimer = null;
-			let pointerInsideVideo = false;
-			// Feed controls can sit inside a draggable Reel link. Its dragstart targets
-			// the link, so capture the initial pointer target before slider handlers run.
-			let pointerStartedOnControls = false;
-			const trackControlPointer = (e) => {
-				pointerStartedOnControls = controls.contains?.(e.target) || false;
-			};
-			const preventLinkDrag = (e) => {
-				const enclosingLink = controls.closest?.("a[href]");
-				if (!pointerStartedOnControls || !enclosingLink?.contains?.(e.target))
-					return;
-				e?.preventDefault?.();
-				stopAll(e);
-			};
-			const endControlPointer = () => {
-				pointerStartedOnControls = false;
-			};
-			// Feed controls live inside Instagram's Reel link. Stopping propagation
-			// does not cancel the link's default click navigation.
-			controls.addEventListener("click", (e) => {
-				if (controls.closest?.("a[href]")) e.preventDefault?.();
-			}, true);
-			addEvents(
-				document,
-				["pointerdown", "mousedown", "touchstart"],
-				trackControlPointer,
-				true,
-			);
-			document.addEventListener?.("dragstart", preventLinkDrag, true);
-			addEvents(
-				document,
-				["pointerup", "mouseup", "touchend", "touchcancel"],
-				endControlPointer,
-				true,
-			);
-
-			const showControls = () => {
-				controls.classList.remove("instagram-controls-hidden");
-				controls.classList.add("instagram-controls-active");
-				if (hideTimer) {
-					clearTimeout(hideTimer);
-					hideTimer = null;
-				}
-				if (!isSeeking) {
-					hideTimer = setTimeout(() => {
-						if (!isSeeking) {
-							controls.classList.add("instagram-controls-hidden");
-							controls.classList.remove(
-								"instagram-controls-active",
-							);
-						}
-					}, 2000);
-				}
-			};
-
-			const hideControls = () => {
-				if (hideTimer) {
-					clearTimeout(hideTimer);
-					hideTimer = null;
-				}
-				if (!isSeeking) {
-					controls.classList.add("instagram-controls-hidden");
-					controls.classList.remove("instagram-controls-active");
-				}
-			};
-
-			controls._showControls = showControls;
-			controls._hideControls = hideControls;
-			let onFsChange = null;
-			let onDocumentScrubEnd = null;
-			let onVideoActivity = null;
-			let onVideoLeave = null;
-			let onDocumentLeave = null;
-			let activityHosts = [];
-			controls._cleanupActivity = () => {
-				if (onDocumentScrubEnd)
-					removeEvents(
-						document,
-						[
-							"pointerup",
-							"mouseup",
-							"touchend",
-							"pointercancel",
-							"touchcancel",
-						],
-						onDocumentScrubEnd,
-						true,
-					);
-				for (const activityHost of activityHosts) {
-					removeEvents(
-						activityHost,
-						["pointermove", "mousemove", "pointerenter", "mouseenter"],
-						onVideoActivity,
-					);
-					removeEvents(
-						activityHost,
-						["pointerleave", "mouseleave"],
-						onVideoLeave,
-					);
-				}
-				if (onDocumentLeave)
-					document.removeEventListener?.("mouseleave", onDocumentLeave);
-				if (typeof window !== "undefined")
-					window.removeEventListener?.("blur", hideControls);
-				removeEvents(
-					document,
-					["pointerdown", "mousedown", "touchstart"],
-					trackControlPointer,
-					true,
-				);
-				document.removeEventListener?.("dragstart", preventLinkDrag, true);
-				removeEvents(
-					document,
-					["pointerup", "mouseup", "touchend", "touchcancel"],
-					endControlPointer,
-					true,
-				);
-				if (hideTimer) {
-					clearTimeout(hideTimer);
-					hideTimer = null;
-				}
-				if (
-					onFsChange &&
-					typeof document !== "undefined" &&
-					typeof document.removeEventListener === "function"
-				) {
-					document.removeEventListener(
-						"fullscreenchange",
-						onFsChange,
-					);
-					document.removeEventListener(
-						"webkitfullscreenchange",
-						onFsChange,
-					);
-				}
-			};
-
-			const playBtn = document.createElement("button");
-			playBtn.type = "button";
-			playBtn.className = "instagram-ctrl-btn instagram-ctrl-play";
-			playBtn.setAttribute("aria-label", "Воспроизведение");
-			playBtn.title = "Воспроизведение / Пауза";
-			playBtn.addEventListener("click", (e) => {
-				e?.preventDefault?.();
-				stopAll(e);
-				if (video.paused) {
-					if (typeof video.play === "function")
-						video.play().catch?.(() => {});
-				} else {
-					if (typeof video.pause === "function") video.pause();
-				}
-				showControls();
-			});
-
-			const timeSpan = document.createElement("span");
-			timeSpan.className = "instagram-ctrl-time";
-			timeSpan.textContent = "0:00 / 0:00";
-
-			const sliderWrap = document.createElement("div");
-			sliderWrap.className = "instagram-ctrl-slider-wrap";
-
-			const slider = document.createElement("input");
-			slider.type = "range";
-			slider.className = "instagram-ctrl-slider";
-			slider.min = "0";
-			slider.max = "100";
-			slider.step = "0.1";
-			slider.value = "0";
-			slider.setAttribute("aria-label", "Перемотка видео");
-
-			const updateSliderFill = (cur, dur) => {
-				const pct =
-					dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
-				slider.style?.setProperty?.("--seek-pct", pct + "%");
-			};
-
-			const startScrub = (e) => {
-				stopAll(e);
-				if (!scrubPointerActive) {
-					scrubPointerActive = true;
-					scrubGeneration++;
-					resumeAfterScrub = !video.paused;
-					scrubSound = {
-						volume: video.volume,
-						muted: video.muted,
-						version: soundActionVersion,
-						generation: scrubGeneration,
-					};
-					if (resumeAfterScrub) video.pause?.();
-				}
-				isSeeking = true;
-				pointerInsideVideo = true;
-				showControls();
-			};
-			const endScrub = (e) => {
-				if (e?.currentTarget === slider) stopAll(e);
-				const val = Number(slider.value) || 0;
-				try {
-					video.currentTime = val;
-				} catch (_) {}
-				updateSliderFill(val, Number(video.duration) || 0);
-				const shouldResume = scrubPointerActive && resumeAfterScrub;
-				const soundToRestore = scrubSound;
-				const restoreSound = () => {
-					if (!soundToRestore || soundToRestore.version !== soundActionVersion ||
-						soundToRestore.generation !== scrubGeneration) return;
-					if (video.volume !== soundToRestore.volume) video.volume = soundToRestore.volume;
-					if (video.muted !== soundToRestore.muted) video.muted = soundToRestore.muted;
-				};
-				scrubPointerActive = false;
-				resumeAfterScrub = false;
-				scrubSound = null;
-				isSeeking = false;
-				restoreSound();
-				if (shouldResume && typeof video.play === "function") {
-					try {
-						Promise.resolve(video.play()).then(restoreSound, restoreSound);
-					} catch (_) {
-						restoreSound();
-					}
-				}
-				if (pointerInsideVideo) showControls();
-				else hideControls();
-			};
-			addEvents(slider, ["mousedown", "pointerdown"], startScrub);
-			slider.addEventListener("touchstart", startScrub, {
-				passive: true,
-			});
-			addEvents(
-				slider,
-				[
-					"mouseup",
-					"pointerup",
-					"pointercancel",
-					"touchend",
-					"touchcancel",
-					"change",
-				],
-				endScrub,
-			);
-			onDocumentScrubEnd = (e) => {
-				if (scrubPointerActive) endScrub(e);
-			};
-			addEvents(
-				document,
-				["pointerup", "mouseup", "touchend", "pointercancel", "touchcancel"],
-				onDocumentScrubEnd,
-				true,
-			);
-			slider.addEventListener("input", (e) => {
-				stopAll(e);
-				isSeeking = true;
-				showControls();
-				const val = Number(slider.value) || 0;
-				const dur = Number(video.duration) || 0;
-				timeSpan.textContent =
-					this.formatVideoTime(val) +
-					" / " +
-					this.formatVideoTime(dur);
-				updateSliderFill(val, dur);
-				try {
-					video.currentTime = val;
-				} catch (_) {}
-			});
-
-			sliderWrap.appendChild(slider);
-
-			const volumeWrap = document.createElement("div");
-			volumeWrap.className = "instagram-ctrl-volume-wrap";
-			const volumeBtn = document.createElement("button");
-			volumeBtn.type = "button";
-			volumeBtn.className = "instagram-ctrl-btn instagram-ctrl-volume";
-			volumeBtn.title = "Включить / выключить звук";
-			const volumeSlider = document.createElement("input");
-			volumeSlider.type = "range";
-			volumeSlider.className = "instagram-ctrl-volume-slider";
-			volumeSlider.min = "0";
-			volumeSlider.max = "1";
-			volumeSlider.step = "0.05";
-			volumeSlider.setAttribute("aria-label", "Громкость");
-			const updateVolumeUi = () => {
-				const level = Number.isFinite(Number(video.volume))
-					? Math.min(1, Math.max(0, Number(video.volume))) : 1;
-				const muted = Boolean(video.muted) || level === 0;
-				volumeBtn.setAttribute("aria-label", muted ? "Включить звук" : "Выключить звук");
-				volumeBtn.setAttribute("aria-pressed", String(muted));
-				if (muted) {
-					volumeBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13 1 4 4m0-4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-				} else {
-					volumeBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm12-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-				}
-				volumeSlider.value = String(muted ? 0 : level);
-				volumeSlider.style?.setProperty?.("--volume-pct", (muted ? 0 : level * 100) + "%");
-			};
-			volumeBtn.addEventListener("click", (e) => {
-				e?.preventDefault?.();
-				stopAll(e);
-				soundActionVersion++;
-				const turnOn = video.muted || Number(video.volume) === 0;
-				video.volume = turnOn ? 1 : 0;
-				video.muted = !turnOn;
-				updateVolumeUi();
-				showControls();
-			});
-			volumeSlider.addEventListener("input", (e) => {
-				stopAll(e);
-				soundActionVersion++;
-				const level = Math.min(1, Math.max(0, Number(volumeSlider.value) || 0));
-				video.volume = level;
-				video.muted = level === 0;
-				updateVolumeUi();
-				showControls();
-			});
-			volumeWrap.appendChild(volumeBtn);
-			volumeWrap.appendChild(volumeSlider);
-
-			const isCurrentlyFullscreen = () =>
-				Boolean(
-					typeof document !== "undefined" &&
-					(document.fullscreenElement ||
-						document.webkitFullscreenElement ||
-						document.mozFullScreenElement ||
-						document.msFullscreenElement),
-				);
-
-			const fsBtn = document.createElement("button");
-			fsBtn.type = "button";
-			fsBtn.className = "instagram-ctrl-btn instagram-ctrl-fs";
-			fsBtn.setAttribute("aria-label", "Во весь экран");
-			fsBtn.title = "Во весь экран";
-			fsBtn.addEventListener("click", (e) => {
-				e?.preventDefault?.();
-				stopAll(e);
-				if (isCurrentlyFullscreen()) {
-					if (typeof document.exitFullscreen === "function") {
-						document.exitFullscreen().catch?.(() => {});
-					} else if (
-						typeof document.webkitExitFullscreen === "function"
-					) {
-						document.webkitExitFullscreen();
-					}
-				} else {
-					const liveVideo = controls._boundVideo || video;
-					const liveHost =
-						liveVideo?.closest?.(".instagram-media-host") ||
-						(host?.classList?.contains?.("instagram-media-host")
-							? host
-							: null) ||
-						host ||
-						liveVideo?.parentElement;
-					let fullscreenHost = liveHost;
-					if (!fullscreenHost?.contains?.(controls)) {
-						for (let ancestor = liveVideo?.parentElement;
-							ancestor && ancestor !== document.body &&
-							ancestor !== document.documentElement;
-							ancestor = ancestor.parentElement) {
-							if (ancestor.contains?.(liveVideo) &&
-								ancestor.contains?.(controls)) {
-								fullscreenHost = ancestor;
-								break;
-							}
-						}
-					}
-					if (fullscreenHost?.contains?.(liveVideo) &&
-						fullscreenHost?.contains?.(controls))
-						fullscreenHost.classList?.add("instagram-fullscreen-host");
-					let liveEffective = liveHost;
-					if (liveHost) {
-						const overlay =
-							liveHost.querySelector?.(
-								'[data-instancekey], [aria-label="Video player"]',
-							) ||
-							liveHost.parentElement?.querySelector?.(
-								'[data-instancekey], [aria-label="Video player"]',
-							);
-						if (overlay && overlay.isConnected) {
-							const playerRole =
-								overlay.getAttribute?.("aria-label") ===
-								"Video player"
-									? overlay
-									: overlay.querySelector?.(
-											'[aria-label="Video player"]',
-										) || overlay;
-							if (playerRole?.isConnected)
-								liveEffective = playerRole;
-						}
-					}
-
-					const target =
-						fullscreenHost?.isConnected &&
-						fullscreenHost?.contains?.(liveVideo) &&
-						fullscreenHost?.contains?.(controls) &&
-						typeof fullscreenHost.requestFullscreen === "function"
-						? fullscreenHost
-						: liveHost?.isConnected &&
-						liveHost?.contains?.(liveVideo) &&
-						typeof liveHost.requestFullscreen === "function"
-							? liveHost
-							: liveEffective?.isConnected &&
-								  liveEffective?.contains?.(liveVideo) &&
-								  typeof liveEffective.requestFullscreen ===
-										"function"
-								? liveEffective
-								: effectiveHost?.isConnected &&
-									  effectiveHost?.contains?.(liveVideo) &&
-									  typeof effectiveHost.requestFullscreen ===
-											"function"
-									? effectiveHost
-									: host?.isConnected &&
-										  host?.contains?.(liveVideo) &&
-										  typeof host.requestFullscreen ===
-												"function"
-										? host
-										: liveVideo;
-
-					const req = (el) => {
-						if (!el) return Promise.reject(new Error("no target"));
-						if (typeof el.requestFullscreen === "function")
-							return Promise.resolve(el.requestFullscreen());
-						if (typeof el.webkitRequestFullscreen === "function")
-							return Promise.resolve(
-								el.webkitRequestFullscreen(),
-							);
-						if (typeof el.webkitEnterFullscreen === "function")
-							return Promise.resolve(el.webkitEnterFullscreen());
-						return Promise.reject(new Error("unsupported"));
-					};
-
-					// Fullscreen requires transient user activation. Invoke it in the click
-					// handler, before any promise callback can lose that activation.
-					try {
-						const result = req(target);
-						result.catch(() => {});
-					} catch (_) {}
-				}
-				showControls();
-			});
-
-			// Stop event propagation across all controls
-			const stopEvs = [
-				"click",
-				"mousedown",
-				"pointerdown",
-				"mouseup",
-				"pointerup",
-				"touchstart",
-				"touchend",
-			];
-			[controls, playBtn, sliderWrap, slider, volumeWrap, volumeBtn, volumeSlider, fsBtn].forEach((el) =>
-				addEvents(el, stopEvs, stopAll),
-			);
-
-			controls.appendChild(playBtn);
-			controls.appendChild(timeSpan);
-			controls.appendChild(sliderWrap);
-			controls.appendChild(volumeWrap);
-			controls.appendChild(fsBtn);
-
-			const updateUi = () => {
-				const cur = Number(video.currentTime) || 0;
-				const dur = Number(video.duration) || 0;
-				if (dur > 0 && isFinite(dur)) {
-					slider.max = String(dur);
-					slider.disabled = false;
-				} else {
-					slider.disabled = true;
-				}
-				if (!isSeeking) {
-					slider.value = String(cur);
-					updateSliderFill(cur, dur);
-				}
-				timeSpan.textContent =
-					this.formatVideoTime(cur) +
-					" / " +
-					this.formatVideoTime(dur);
-				const isPaused = Boolean(video.paused);
-				if (isPaused) {
-					playBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><polygon points="6,4 20,12 6,20" fill="currentColor"/></svg>';
-				} else {
-					playBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><rect x="6" y="4" width="4" height="16" fill="currentColor"/><rect x="14" y="4" width="4" height="16" fill="currentColor"/></svg>';
-				}
-				playBtn.setAttribute(
-					"aria-label",
-					isPaused ? "Воспроизведение" : "Пауза",
-				);
-				updateVolumeUi();
-
-				const isFs = isCurrentlyFullscreen();
-				if (isFs) {
-					fsBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z" fill="currentColor"/></svg>';
-				} else {
-					fsBtn.innerHTML = '<svg viewBox="0 0 24 24" class="instagram-ctrl-icon" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" fill="currentColor"/></svg>';
-				}
-			};
-
-			controls._updateUi = updateUi;
-			updateUi();
-
-			onFsChange = () => {
-				updateUi();
-				showControls();
-			};
-			if (
-				typeof document !== "undefined" &&
-				typeof document.addEventListener === "function"
-			) {
-				document.addEventListener("fullscreenchange", onFsChange);
-				document.addEventListener("webkitfullscreenchange", onFsChange);
-			}
-
-			if (typeof video.addEventListener === "function") {
-				["timeupdate", "durationchange", "loadedmetadata"].forEach(
-					(ev) => video.addEventListener(ev, updateUi),
-				);
-				["play", "pause", "ended"].forEach((ev) =>
-					video.addEventListener(ev, () => {
-						if (ev === "play" && scrubPointerActive) video.pause?.();
-						updateUi();
-						if (pointerInsideVideo || isSeeking) showControls();
-					}),
-				);
-				video.addEventListener("volumechange", updateVolumeUi);
-			}
-
-			const showEvs = [
-				"pointermove",
-				"mousemove",
-				"pointerenter",
-				"mouseenter",
-			];
-			const hideEvs = ["pointerleave", "mouseleave"];
-			onVideoActivity = () => {
-				pointerInsideVideo = true;
-				showControls();
-			};
-			onVideoLeave = (e) => {
-				const next = e?.relatedTarget || e?.toElement;
-				if (
-					next &&
-					activityHosts.some((activityHost) => activityHost.contains?.(next))
-				)
-					return;
-				pointerInsideVideo = false;
-				hideControls();
-			};
-			controls._bindActivity = (nextHost, nextEffectiveHost) => {
-				const nextHosts = Array.from(
-					new Set([nextHost, nextEffectiveHost]),
-				).filter(Boolean);
-				if (
-					nextHosts.length === activityHosts.length &&
-					nextHosts.every((entry, index) => entry === activityHosts[index])
-				)
-					return;
-				for (const activityHost of activityHosts) {
-					removeEvents(activityHost, showEvs, onVideoActivity);
-					removeEvents(activityHost, hideEvs, onVideoLeave);
-				}
-				activityHosts = nextHosts;
-				for (const activityHost of activityHosts) {
-					addEvents(activityHost, showEvs, onVideoActivity);
-					addEvents(activityHost, hideEvs, onVideoLeave);
-				}
-			};
-			controls._bindActivity(host, effectiveHost);
-
-			if (
-				typeof document !== "undefined" &&
-				typeof document.addEventListener === "function"
-			) {
-				onDocumentLeave = (e) => {
-					if (!e?.relatedTarget && !e?.toElement) {
-						pointerInsideVideo = false;
-						hideControls();
-					}
-				};
-				document.addEventListener("mouseleave", onDocumentLeave);
-			}
-			if (
-				typeof window !== "undefined" &&
-				typeof window.addEventListener === "function"
-			) {
-				window.addEventListener("blur", hideControls);
-			}
-
-			effectiveHost.appendChild(controls);
-			showControls();
-		},
-
-		syncVideoControls() {
-			if (this.getPageRef()?.surface === "story") return;
-			const videos = Array.from(
-				document.querySelectorAll?.("video") || [],
-			);
-			for (const video of videos) {
-				try {
-					if (
-						video.closest?.(
-							'[role="presentation"], [class*="story"], [class*="Story"]',
-						)
-					)
-						continue;
-					const rect = video.getBoundingClientRect?.();
-					if (rect && (rect.width < 120 || rect.height < 120))
-						continue;
-					const host =
-						this.mediaHost(video, document.body) ||
-						video.parentElement;
-					if (!host) continue;
-					host.classList?.add("instagram-media-host");
-					this.mountVideoControls(video, host);
-				} catch (_) {}
-			}
-		},
+		...globalThis.appYaInstagramControls,
 
 		storyScopeFromNode(node) {
 			for (
@@ -2459,6 +1737,7 @@
 			if (!force && state.resolvePromise) return state.resolvePromise;
 
 			const resolveRevision = ++state.revision;
+			const routeRevision = this.activeReelRevision;
 			state.lastResolveAt = Date.now();
 			state.status = "resolving";
 
@@ -2534,7 +1813,8 @@
 				}
 
 				// Discard stale result if user scrolled / transitioned to another Reel
-				if (state.revision !== resolveRevision) {
+				if (state.revision !== resolveRevision || this.activeReelRevision !== routeRevision ||
+					reelStates.get(scope) !== state || (this.observedReelScope && scope !== this.observedReelScope)) {
 					return state;
 				}
 
@@ -2600,13 +1880,10 @@
 		},
 
 		closeQualityMenu() {
-			for (const menu of Array.from(
-				document.querySelectorAll?.(".instagram-quality-menu") || [],
-			))
-				menu.remove();
+			removeAll(".instagram-quality-menu");
 		},
 
-		openReelQualityMenu(anchor, reelState, entity, item) {
+		openReelQualityMenu(anchor, reelState, item) {
 			this.closeQualityMenu();
 			const formats = core.formatPlanner
 				.list(item)
@@ -2834,12 +2111,7 @@
 								liveEntity?.items?.find(
 									(candidate) => candidate.kind === "video",
 								) || item;
-							this.openReelQualityMenu(
-								quality,
-								liveState,
-								liveEntity,
-								liveItem,
-							);
+							this.openReelQualityMenu(quality, liveState, liveItem);
 						});
 						controls.appendChild(quality);
 					}
@@ -2905,7 +2177,7 @@
 			if (!heading?.parentElement) return null;
 			button = core.createActionButton({
 				className: "instagram-ui instagram-audio-download",
-				renderIcon: (button) => renderDownloadIcon(button, "Скачать аудио"),
+				renderIcon: (node) => renderDownloadIcon(node, "Скачать аудио"),
 				onClick: async () => {
 					try {
 						await this.downloadCurrent("audio");
@@ -3540,23 +2812,48 @@
 			}
 		},
 
+		observeReelScope(scope) {
+			const observer = this.reelIntersectionObserver;
+			if (!observer || scope === this.observedReelScope) return;
+			if (this.observedReelScope) observer.unobserve?.(this.observedReelScope);
+			this.observedReelScope = null;
+			if (!scope) return;
+			try {
+				observer.observe(scope);
+				this.observedReelScope = scope;
+			} catch (_) {}
+		},
+
+		stopReelListeners() {
+			if (this.reelIntersectionObserver) {
+				try {
+					this.reelIntersectionObserver.disconnect();
+				} catch (_) {}
+				this.reelIntersectionObserver = null;
+			}
+			removeEvents(
+				document,
+				["play", "loadedmetadata"],
+				this.onReelMediaEvent,
+				true,
+			);
+			this.onReelMediaEvent = null;
+			this.reelListenersInstalled = false;
+			this.activeReelScope = null;
+			this.activeReelKey = null;
+			this.observedReelScope = null;
+			this.activeReelRevision++;
+			this.closeQualityMenu();
+			removeAll(".instagram-reel-controls");
+		},
+
 		checkActiveReelChange() {
 			const pageRef = this.getPageRef();
 			if (!pageRef || !["reel", "reels_feed"].includes(pageRef.surface))
 				return;
 			const activeScope = this.findActiveReelScope();
+			this.observeReelScope(activeScope);
 			if (!activeScope) return;
-
-			if (
-				this.reelIntersectionObserver &&
-				activeScope &&
-				!activeScope._appyaObserved
-			) {
-				try {
-					this.reelIntersectionObserver.observe(activeScope);
-					activeScope._appyaObserved = true;
-				} catch (_) {}
-			}
 
 			const liveContext = this.getLiveReelContext(activeScope);
 			const currentKey = liveContext?.key || "";
@@ -3572,7 +2869,7 @@
 				this.resolveReelScope(activeScope, pageRef)
 					.then((state) => {
 						if (
-							this.activeReelScope === activeScope &&
+							this.activeReelScope === activeScope && this.activeReelKey === currentKey &&
 							state?.entity
 						) {
 							this.entity = state.entity;
@@ -3591,7 +2888,10 @@
 			this.installMenuHooks();
 			this.mountContextMenuDownloads();
 			const pageRef = this.getPageRef();
+			const isReel = ["reel", "reels_feed"].includes(pageRef?.surface);
+			if (!isReel && this.reelListenersInstalled) this.stopReelListeners();
 			if (pageRef?.surface === "story") {
+				this.clearVideoControls();
 				this.mountStoryToolbarButton();
 				const key = `${pageRef.surface}:${pageRef.id}`;
 				const scope =
@@ -3630,19 +2930,10 @@
 				this.storySignature = "";
 				this.resolveToken++;
 			}
-			if (pageRef && ["reel", "reels_feed"].includes(pageRef.surface)) {
+			if (isReel) {
 				this.installReelListeners();
 				const activeScope = this.findActiveReelScope() || document.body;
-				if (
-					this.reelIntersectionObserver &&
-					activeScope &&
-					!activeScope._appyaObserved
-				) {
-					try {
-						this.reelIntersectionObserver.observe(activeScope);
-						activeScope._appyaObserved = true;
-					} catch (_) {}
-				}
+				this.observeReelScope(activeScope);
 				this.mountReelControls(activeScope);
 				const existingState = reelStates.get(activeScope);
 				const liveContext = this.getLiveReelContext(activeScope);
@@ -3687,35 +2978,27 @@
 		},
 
 		cleanup() {
+			this.clearVideoControls();
 			removeAll(".instagram-ui");
 			if (this.menuObserver) {
 				try {
 					this.menuObserver.disconnect();
 				} catch (_) {}
 				this.menuObserver = null;
-				this.menuHooksInstalled = false;
 			}
+			this.menuHooksInstalled = false;
 			removeEvents(
 				document,
 				["pointerdown", "click"],
 				this.onMenuContextCapture,
+				true,
 			);
 			this.onMenuContextCapture = null;
-			if (this.reelIntersectionObserver) {
-				try {
-					this.reelIntersectionObserver.disconnect();
-				} catch (_) {}
-				this.reelIntersectionObserver = null;
-			}
-			removeEvents(
-				document,
-				["play", "loadedmetadata"],
-				this.onReelMediaEvent,
-			);
-			this.onReelMediaEvent = null;
-			this.reelListenersInstalled = false;
-			this.activeReelScope = null;
-			this.activeReelKey = null;
+			this.stopReelListeners();
+			this.lastMenuContext = null;
+			this.resolveToken++;
+			for (const card of trackedCards) cardStates.delete(card);
+			trackedCards.clear();
 			for (const host of document.querySelectorAll?.(
 				".instagram-media-host",
 			) || []) {

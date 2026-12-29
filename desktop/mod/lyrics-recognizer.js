@@ -3,11 +3,14 @@
 const path = require("node:path");
 const { Worker } = require("node:worker_threads");
 
-// One local decoder, at most one short, unqueued audio window. Never block playback.
+// One local decoder. A live window can overlap the model warmup or one
+// background window. Keep a single waiter instead of losing 15 s of playback.
 function createRecognizer() {
-    let worker, directory, idle, pending, ready;
+    let worker, directory, idle, pending, ready, queued;
     function close() {
         clearTimeout(idle);
+        queued?.resolve(null);
+        queued = null;
         pending?.(null);
         worker?.terminate();
         worker = directory = ready = null;
@@ -27,11 +30,26 @@ function createRecognizer() {
     }
     async function run(folder, frame) {
         if (!folder) return null;
-        // A click can coincide with preloading the next song or a background sample.
-        if (pending) return !frame && directory === folder ? ready : null;
         if (frame && (!["ru", "en", "uk"].includes(frame.language) ||
             !(frame.pcm instanceof ArrayBuffer) || frame.pcm.byteLength < 16000 ||
             frame.pcm.byteLength > 16000 * 4 * 8 || frame.pcm.byteLength % 4)) return null;
+        if (pending) {
+            if (directory !== folder) return null;
+            if (!frame) return ready;
+            if (queued) return null;
+            return new Promise(resolve => { queued = { frame, resolve }; });
+        }
+        try {
+            return await processFrame(folder, frame);
+        } finally {
+            if (queued && !pending && directory === folder) {
+                const next = queued;
+                queued = null;
+                run(folder, next.frame).then(next.resolve, () => next.resolve(null));
+            }
+        }
+    }
+    async function processFrame(folder, frame) {
         if (directory !== folder) {
             close();
             directory = folder;

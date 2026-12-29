@@ -1,4 +1,5 @@
 (() => {
+	const appYa = globalThis.appYa;
 	// --- Core State & Notifications ---
 
 	let isObserverInitialized = false;
@@ -212,7 +213,7 @@
 					.replace(/([{,]\s*)([a-zA-Z0-9_$]+)\s*:/g, '$1"$2":')
 					.replace(/,\s*([}\]])/g, "$1");
 				return JSON.parse(s);
-			} catch (_) {
+			} catch {
 				return null;
 			}
 		}

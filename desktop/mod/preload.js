@@ -5,6 +5,7 @@ try {
 const { contextBridge, ipcRenderer } = electron;
 
 const { isTrustedDesktopUrl } = require("./trusted-origin.js");
+const { createAudioAnalyzer } = require("./lyrics-audio.js");
 
 function isTrustedOrigin() {
     try {
@@ -15,6 +16,7 @@ function isTrustedOrigin() {
 }
 
 if (isTrustedOrigin()) {
+    const recognizeLyrics = frame => ipcRenderer.invoke("appya:lyrics:recognize", frame);
     const bridge = {
         getAuthStatus: () => ipcRenderer.invoke("appya:auth:status"),
         startOAuth: () => ipcRenderer.invoke("appya:auth:start"),
@@ -34,7 +36,14 @@ if (isTrustedOrigin()) {
                 ipcRenderer.send("appya:settings:navigation", false);
             };
         },
-        recognizeLyrics: frame => ipcRenderer.invoke("appya:lyrics:recognize", frame),
+        recognizeLyrics,
+        analyzeLyricsAudio: createAudioAnalyzer(id => ipcRenderer.invoke("appya:lyrics:audio", id), recognizeLyrics),
+        onLyricsAudioReady: callback => {
+            if (typeof callback !== "function") return () => {};
+            const listener = (_event, id) => callback(id);
+            ipcRenderer.on("appya:lyrics:available", listener);
+            return () => ipcRenderer.removeListener("appya:lyrics:available", listener);
+        },
         lookupLyrics: metadata => ipcRenderer.invoke("appya:lyrics:lookup", metadata),
         openGenius: metadata => ipcRenderer.invoke("appya:lyrics:genius", metadata),
         getWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:screens"),
@@ -109,7 +118,7 @@ if (isTrustedOrigin()) {
 
     try {
         contextBridge.exposeInMainWorld("appYaDesktop", bridge);
-    } catch (e) {
+    } catch {
         window.appYaDesktop = bridge;
     }
 } else {

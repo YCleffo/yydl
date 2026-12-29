@@ -772,7 +772,7 @@
 				const cleanUrl = url
 					.replace(
 						/([?&])(?:bytestart|byteend)=\d+(&|$)/gi,
-						(m, p1, p2) => (p2 === "&" ? p1 : ""),
+						(_match, p1, p2) => (p2 === "&" ? p1 : ""),
 					)
 					.replace(/[?&]$/, "");
 				bindings = [

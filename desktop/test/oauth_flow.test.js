@@ -10,7 +10,6 @@ const {
 	OAUTH_REDIRECT_URI,
 	OAUTH_URL,
 } = require("../mod/oauth.js");
-const { StorageManager } = require("../mod/storage.js");
 const { assertTrustedSender, collectionRequest } = require("../mod/main.js");
 const { isTrustedOrigin } = require("../mod/preload.js");
 

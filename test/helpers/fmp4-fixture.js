@@ -31,16 +31,6 @@ function concat(...arrays) {
 	return out;
 }
 
-function makeFullBox(type, version, flags, payload = new Uint8Array(0)) {
-	const body = new Uint8Array(4 + payload.length);
-	body[0] = version;
-	body[1] = (flags >>> 16) & 0xff;
-	body[2] = (flags >>> 8) & 0xff;
-	body[3] = flags & 0xff;
-	body.set(payload, 4);
-	return makeBox(type, body);
-}
-
 function makeSingleTrackFmp4(kind, options = {}) {
 	const isAudio = kind === "audio";
 	const trackId = options.trackId || 1;
@@ -160,7 +150,28 @@ function createMinimalFmp4Pair(options = {}) {
 	};
 }
 
+// The fallback timing path must also accept streams with no mdhd and
+// a minimal track header. Some fixtures intentionally omit the handler.
+function makeBareFmp4(kind, withHandler = true) {
+	const ftyp = makeBox("ftyp", new Uint8Array([0x69, 0x73, 0x6f, 0x6d, 0, 0, 2, 0]));
+	const mvhd = makeBox("mvhd", new Uint8Array(100));
+	const trex = makeBox("trex", new Uint8Array(24));
+	const tkhd = makeBox("tkhd", new Uint8Array(84));
+	const tfhd = makeBox("tfhd", new Uint8Array(20));
+	writeU32(trex, 12, 1);
+	writeU32(tkhd, 20, 1);
+	writeU32(tfhd, 12, 1);
+	const handler = new Uint8Array(22);
+	handler.set(new TextEncoder().encode(kind === "audio" ? "soun" : "vide"), 8);
+	const mdia = withHandler ? makeBox("mdia", makeBox("hdlr", handler)) : new Uint8Array();
+	const trak = makeBox("trak", concat(tkhd, mdia));
+	const moov = makeBox("moov", concat(mvhd, makeBox("mvex", trex), trak));
+	const moof = makeBox("moof", makeBox("traf", tfhd));
+	return concat(ftyp, moov, moof, makeBox("mdat", new Uint8Array(kind === "audio" ? 32 : 64)));
+}
+
 module.exports = {
+	makeBareFmp4, makeBox, concat, writeU32,
 	makeSingleTrackFmp4,
 	createMinimalFmp4Pair,
 };

@@ -185,12 +185,7 @@
 								.executeScript({
 									target: { tabId: sender.tab.id },
 									func: (settings) => {
-										if (
-											typeof appYa !== "undefined" &&
-											typeof appYa.init === "function"
-										) {
-											appYa.init(settings);
-										}
+										globalThis.appYa?.init?.(settings);
 									},
 									args: [store.app_setting ? { aiSuspicion: store.app_setting.aiSuspicion === true } : null],
 									world: "MAIN",

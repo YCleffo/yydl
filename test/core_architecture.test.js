@@ -16,7 +16,7 @@ function createTestCoreContext() {
 		removeEventListener(type, fn) {
 			listeners.get(type)?.delete(fn);
 		},
-		postMessage(data, targetOrigin) {
+		postMessage(data) {
 			// loopback to window listeners asynchronously
 			setTimeout(() => {
 				for (const fn of listeners.get("message") || []) {
@@ -145,8 +145,8 @@ function createTestCoreContext() {
 			scan(bodyChildren);
 			return matches;
 		},
-		addEventListener(type, fn) {},
-		removeEventListener(type, fn) {},
+		addEventListener() {},
+		removeEventListener() {},
 	};
 
 	const ctx = vm.createContext({
@@ -163,7 +163,7 @@ function createTestCoreContext() {
 		location: { href: "https://example.com" },
 		chrome: {
 			runtime: {
-				sendMessage(msg, cb) {
+				sendMessage(_msg, cb) {
 					if (cb) cb({ success: true });
 				},
 				lastError: null,

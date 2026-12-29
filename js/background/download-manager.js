@@ -36,6 +36,7 @@
 		"COVER_IMAGE_UNSUPPORTED",
 		"AUDIO_FORMAT_UNSUPPORTED",
 		"MEDIA_RESPONSE_NOT_AUDIO",
+		"MEDIA_RESPONSE_NOT_VIDEO",
 		"FLAC_STREAM_INVALID",
 		"FLAC_TAG_FAILED",
 		"ID3_TAG_FAILED",
@@ -46,6 +47,7 @@
 		"MEDIA_FETCH_FAILED",
 		"SITE_DOWNLOAD_TIMEOUT",
 		"PROCESSING_SIZE_LIMIT",
+		"PROCESSING_SIZE_UNKNOWN",
 	]);
 
 	const { TaskQueue, DownloadBatch } = globalThis.appYaCore;
@@ -342,13 +344,22 @@
 				const error = Object.assign(new Error(response?.error || "Не удалось обработать файл"), {
 					code: tabErrorCodes.has(response?.code) ? response.code : "TAB_DOWNLOAD_FAILED",
 				});
+				// A progressive video can arrive without a declared length. Once the
+				// size is known, apply the same direct-file policy as the planner.
+				if (["PROCESSING_SIZE_LIMIT", "PROCESSING_SIZE_UNKNOWN"].includes(error.code) &&
+					valid.kind === "video" && !valid.requiresMerge && valid.processors.length === 1 &&
+					valid.processors[0].type === "metadata" && !tasks.active.get(taskId)?.cancelled) {
+					const { completion } = await this.startBrowserDownload({ ...valid, processors: [] }, tabId);
+					return await completion;
+				}
 				if (error.code !== "MEDIA_FETCH_FAILED" || !valid.requiresMerge ||
 					!valid.fallbackUrl || !valid.fallbackFilename || this.batchByTask.has(taskId)) throw error;
 
 				const { requiresMerge, audioUrl, audioFormatId, audioMime, audioContainer, audioContentLength,
 					fallbackUrl, fallbackFilename, fallbackFormatId, fallbackContentLength, ...base } = valid;
-				const processInTab = !fallbackContentLength || fallbackContentLength <= 256 * 1024 * 1024;
 				const container = /\.webm$/i.test(fallbackFilename) ? "webm" : "mp4";
+				const processInTab = container === "mp4" &&
+					(!fallbackContentLength || fallbackContentLength <= (core.formatPlanner?.maxProcessedBytes || 256 * 1024 * 1024));
 				const fallbackTask = core.validateDownloadTask({
 					...base, formatId: fallbackFormatId || "fallback",
 					url: fallbackUrl, filename: fallbackFilename, contentLength: fallbackContentLength,

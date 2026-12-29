@@ -14,6 +14,8 @@
 		const entity = main.buildTrackMediaEntity(track, stream.streamUrl, {
 			pageUrl: request.pageUrl,
 			albumTitle: data.albumTitle,
+			albumCover: request.coverUrl,
+			albumArtist: request.metadata?.albumArtist,
 			trackNumber: data.trackNumber,
 			trackTotal: data.trackTotal,
 			ext: stream.ext,
@@ -27,10 +29,8 @@
 				item.metadata.artist = entity.author = meta.artist;
 			}
 			if (!track.title && meta.title) item.metadata.title = entity.title = meta.title;
-			item.metadata.genre ||= meta.genre;
-			item.metadata.year ||= meta.year;
-			item.coverUrl ||= request.coverUrl;
-			item.requireCover = Boolean(item.coverUrl);
+			for (const [field, value] of Object.entries(meta)) item.metadata[field] ||= value;
+			item.coverAlternatives.push(...(request.coverAlternatives || []));
 		}
 		const plan = core.downloadPlanner.plan({ entity, item: entity.items[0] });
 		if (!plan) throw new Error("Не удалось составить план загрузки трека");

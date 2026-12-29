@@ -119,7 +119,7 @@ function setup(url, pageContext, { usePort = false } = {}) {
 		},
 		runtime: {
 			...(usePort && { connect: (options) => { assert.equal(options.name, "appya.popup-updates"); return port; } }),
-			sendMessage: async (message) => {
+			sendMessage: async () => {
 				return { success: true };
 			},
 			openOptionsPage() {},

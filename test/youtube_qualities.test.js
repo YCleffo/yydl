@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
+const { makeBareFmp4 } = require("./helpers/fmp4-fixture");
 function runInContext(source, context, options) {
 	if (source.includes('"appYa_media_jobs"') && !context.appYaCore?.jobState) {
 		vm.runInContext(
@@ -75,7 +76,6 @@ function runInContext(source, context, options) {
 }
 
 test("YouTube adapter exposes all available qualities (including 1080p/4K adaptive) and audio for download", async () => {
-	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/watch?v=mkbhdvideo1");
 	const entity = {
 		source: "youtube",
@@ -367,7 +367,6 @@ test("YouTube adapter exposes all available qualities (including 1080p/4K adapti
 });
 
 test("Popup renders all available video qualities (including adaptive 1080p/4K) in quality-select dropdown", async () => {
-	const root = path.resolve(__dirname, "..");
 	class Element {
 		constructor(tag = "div") {
 			this.tagName = tag;
@@ -587,7 +586,6 @@ test("Popup renders all available video qualities (including adaptive 1080p/4K) 
 });
 
 test("YouTube popover closes on toggle click, Escape key, or outside click", async () => {
-	const root = path.resolve(__dirname, "..");
 	const listeners = {};
 	const bodyChildren = [];
 	const document = {
@@ -788,7 +786,6 @@ test("YouTube popover closes on toggle click, Escape key, or outside click", asy
 });
 
 test("YouTube resolvePageData resolves adaptive formats through the current Innertube fallback chain when web SABR is present", async () => {
-	const root = path.resolve(__dirname, "..");
 	const mockAndroidResponse = {
 		streamingData: {
 			formats: [
@@ -831,7 +828,7 @@ test("YouTube resolvePageData resolves adaptive formats through the current Inne
 	};
 
 	const requestedPayloads = [];
-	const fetchMock = async (url, options) => {
+	const fetchMock = async (_url, options) => {
 		const payload = JSON.parse(options.body);
 		requestedPayloads.push(payload);
 		return {
@@ -942,7 +939,6 @@ test("YouTube resolvePageData resolves adaptive formats through the current Inne
 });
 
 test("Regression: Shorts resolver falls back to Innertube even before page player metadata is populated", async () => {
-	const root = path.resolve(__dirname, "..");
 	let fetchCount = 0;
 	const context = vm.createContext({
 		location: new URL("https://www.youtube.com/shorts/5070Z85r-L0"),
@@ -1020,7 +1016,6 @@ test("Regression: Shorts resolver falls back to Innertube even before page playe
 });
 
 test("YouTube adapter allows selecting and downloading 144p, 240p, and higher resolutions without forcing 360p", async () => {
-	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/watch?v=mkbhdvideo1");
 	const entity = {
 		source: "youtube",
@@ -1187,7 +1182,6 @@ test("YouTube adapter allows selecting and downloading 144p, 240p, and higher re
 });
 
 test("YouTube adapter injects Shorts download button into reel-action-bar-view-model with quality options", async () => {
-	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/shorts/shorts12345");
 	const { MockElement } = require("./fixtures/yandex-player.js");
 	const reelBar = new MockElement("reel-action-bar-view-model");
@@ -1309,7 +1303,6 @@ test("YouTube adapter injects Shorts download button into reel-action-bar-view-m
 });
 
 test("Regression: repeated Shorts sync keeps the nested download button instead of deleting it", async () => {
-	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/shorts/5070Z85r-L0");
 	const actionRoot = {
 		children: [],
@@ -1433,7 +1426,6 @@ test("Regression: repeated Shorts sync keeps the nested download button instead 
 });
 
 test("mediaJobTracker onDeterminingFilename strictly enforces registered task filename over videoplayback default", () => {
-	const root = path.resolve(__dirname, "..");
 	let determiningListener = null;
 	const chrome = {
 		runtime: { onMessage: { addListener() {} } },
@@ -1496,7 +1488,6 @@ test("mediaJobTracker onDeterminingFilename strictly enforces registered task fi
 });
 
 test("YouTube Shorts button renders circular action button with SVG and handles audio+video muxing in tab", async () => {
-	const root = path.resolve(__dirname, "..");
 	let tabMessageListener = null;
 	const dummyDom = {
 		created: [],
@@ -1570,54 +1561,7 @@ test("YouTube Shorts button renders circular action button with SVG and handles 
 		Blob,
 		appYaYoutubeProgressive: { remux: (bytes) => bytes },
 		fetch: async (url) => {
-			const makeBox = (type, payload) => {
-				const size = 8 + payload.length;
-				const buf = new Uint8Array(size);
-				buf[0] = (size >>> 24) & 0xff;
-				buf[1] = (size >>> 16) & 0xff;
-				buf[2] = (size >>> 8) & 0xff;
-				buf[3] = size & 0xff;
-				for (let i = 0; i < 4; i++) buf[4 + i] = type.charCodeAt(i);
-				buf.set(payload, 8);
-				return buf;
-			};
-			const writeU32 = (buf, offset, val) => {
-				buf[offset] = (val >>> 24) & 0xff;
-				buf[offset + 1] = (val >>> 16) & 0xff;
-				buf[offset + 2] = (val >>> 8) & 0xff;
-				buf[offset + 3] = val & 0xff;
-			};
-			const concat = (...arrays) => {
-				const total = arrays.reduce((acc, a) => acc + a.length, 0);
-				const out = new Uint8Array(total);
-				let p = 0;
-				for (const a of arrays) {
-					out.set(a, p);
-					p += a.length;
-				}
-				return out;
-			};
-			const ftyp = makeBox(
-				"ftyp",
-				new Uint8Array([0x69, 0x73, 0x6f, 0x6d, 0, 0, 2, 0]),
-			);
-			const mvhd = makeBox("mvhd", new Uint8Array(100));
-			const trex = makeBox("trex", new Uint8Array(24));
-			writeU32(trex, 12, 1);
-			const mvex = makeBox("mvex", trex);
-			const tkhd = makeBox("tkhd", new Uint8Array(84));
-			writeU32(tkhd, 20, 1);
-			const trak = makeBox("trak", tkhd);
-			const moov = makeBox("moov", concat(mvhd, mvex, trak));
-			const tfhd = makeBox("tfhd", new Uint8Array(20));
-			writeU32(tfhd, 12, 1);
-			const traf = makeBox("traf", tfhd);
-			const moof = makeBox("moof", traf);
-			const mdat = makeBox(
-				"mdat",
-				new Uint8Array(url?.includes("itag=140") ? 32 : 64),
-			);
-			const file = concat(ftyp, moov, moof, mdat);
+			const file = makeBareFmp4(url?.includes("itag=140") ? "audio" : "video", false);
 			return {
 				ok: true,
 				status: 200,
@@ -1724,7 +1668,6 @@ test("YouTube Shorts button renders circular action button with SVG and handles 
 });
 
 test("Regression: regular watch quality menu only selects; primary button starts selected download", async () => {
-	const root = path.resolve(__dirname, "..");
 	const bodyChildren = [];
 	class Element {
 		constructor(tag = "div") {
@@ -1920,7 +1863,6 @@ test("Regression: regular watch quality menu only selects; primary button starts
 });
 
 test("Regression: Shorts shows one textual percentage without a nested progress ring", () => {
-	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/shorts/5070Z85r-L0");
 	const label = { textContent: "Скачать" };
 	const icon = { innerHTML: "<svg></svg>", dataset: {} };
@@ -2031,7 +1973,6 @@ test("Regression: Shorts shows one textual percentage without a nested progress 
 });
 
 test("Regression: watch button never falls back to 'Определяем' while usable formats already exist", () => {
-	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/watch?v=abcdefghijk");
 	let renderedState = null;
 	const button = {
@@ -2111,7 +2052,6 @@ test("Regression: watch button never falls back to 'Определяем' while 
 });
 
 test("Regression: one click survives resolver retries and uses a fresh audio selection before enqueueing", async () => {
-	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/watch?v=abcdefghijk");
 	const tasks = [];
 	let resolveCalls = 0;
@@ -2240,7 +2180,6 @@ test("Regression: one click survives resolver retries and uses a fresh audio sel
 });
 
 test("Regression: stale SPA button id is repaired on the same click instead of asking for another click", () => {
-	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/watch?v=newvideo123");
 	const context = vm.createContext({
 		location,
@@ -2267,7 +2206,6 @@ test("Regression: stale SPA button id is repaired on the same click instead of a
 });
 
 test("Regression: Shorts defaults to the highest ranked format until quality is explicitly selected", () => {
-	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/shorts/5070Z85r-L0");
 	const context = vm.createContext({
 		location,
@@ -2328,7 +2266,6 @@ test("Regression: Shorts defaults to the highest ranked format until quality is 
 });
 
 test("Regression: watch button renderer is idempotent and does not rebuild its SVG on every sync", () => {
-	const root = path.resolve(__dirname, "..");
 	let innerHtmlWrites = 0;
 	let iconReplacements = 0;
 	const textNode = { nodeType: 3, nodeValue: "Скачать 1080p" };
@@ -2407,7 +2344,6 @@ test("Regression: watch button renderer is idempotent and does not rebuild its S
 });
 
 test("Regression: rebuilt watch button keeps its label while the icon changes", () => {
-	const root = path.resolve(__dirname, "..");
 	const label = { textContent: "", childNodes: [] };
 	let rebuilt = false;
 	const button = {
@@ -2441,7 +2377,6 @@ test("Regression: rebuilt watch button keeps its label while the icon changes", 
 });
 
 test("Regression: ready watch download start is latched so repeated clicks cannot create parallel starts", async () => {
-	const root = path.resolve(__dirname, "..");
 	const location = new URL("https://www.youtube.com/watch?v=abcdefghijk");
 	const context = vm.createContext({
 		location,

@@ -1,6 +1,8 @@
 "use strict";
 
 (() => {
+    const local = typeof module !== "undefined" && module.exports
+        ? require("./lyrics-local.js") : globalThis.appYaLocalLyrics;
     const storageKey = "appya.lyricTimes.v1";
     const tokens = text => text.toLowerCase().replace(/ё/g, "е").match(/[\p{L}\d]+/gu) || [];
 
@@ -14,26 +16,29 @@
         return (hash >>> 0).toString(36);
     }
 
+    function interpolate(lines, duration, i, [a, t, , until], [b, u]) {
+        const base = lines[a].fromSec;
+        const span = (lines[b]?.fromSec ?? duration) - base;
+        const fraction = span > 0 ? (lines[i].fromSec - base) / span : (i - a) / (b - a);
+        const fromSec = t + fraction * (u - t);
+        // An estimated line cannot start while the previous phrase is still being sung.
+        return i > a && until > t && until < u
+            ? Math.max(fromSec, until + (u - until) * (i - a - 1) / (b - a - 1)) : fromSec;
+    }
+
+    function beforeFirst(lines, [first, start]) {
+        return [0, Math.max(0, start - lines[first].fromSec)];
+    }
+
     function retime(lines, marks, duration) {
         if (!marks.length) return lines;
-        const [first, start] = marks[0];
-        const from = lines[first].fromSec;
         // Translate before the first anchor, stretch only if this would go negative.
-        const points = first ? [[0, Math.max(0, start - from)], ...marks] : [...marks];
+        const points = marks[0][0] ? [beforeFirst(lines, marks[0]), ...marks] : [...marks];
         points.push([lines.length, duration]);
         let segment = 0;
         return lines.map((row, i) => {
             if (i === points[segment + 1][0]) segment++;
-            const [a, t, , until] = points[segment], [b, u] = points[segment + 1];
-            const base = lines[a].fromSec;
-            const span = (lines[b]?.fromSec ?? duration) - base;
-            const fraction = span > 0 ? (row.fromSec - base) / span : (i - a) / (b - a);
-            let fromSec = t + fraction * (u - t);
-            // An estimated line cannot start while the previous phrase is still
-            // being sung. Respect a later confirmed timestamp as a hard bound.
-            if (i > a && until > t && until < u) {
-                fromSec = Math.max(fromSec, until + (u - until) * (i - a - 1) / (b - a - 1));
-            }
+            const fromSec = interpolate(lines, duration, i, points[segment], points[segment + 1]);
             return { text: row.text, fromSec };
         });
     }
@@ -65,17 +70,38 @@
         const { duration } = track;
         const id = fingerprint(track, lyrics);
         const phrases = lyrics.lines.map(row => tokens(row.text));
-        const language = phrases.flat().join(" ");
+        const byStart = new Map();
+        phrases.forEach((line, i) => {
+            if (line.length < 2) return;
+            if (!byStart.has(line[0])) byStart.set(line[0], []);
+            byStart.get(line[0]).push(i);
+        });
         function read() {
             try {
                 const data = JSON.parse(storage?.getItem(storageKey) || "[]");
                 return Array.isArray(data) ? data.filter(Array.isArray).slice(-100) : [];
             } catch { return []; }
         }
-        let marks = [];
+        let marks = [], value = lyrics;
+        function insertionPoint(i) {
+            let lo = 0, hi = marks.length;
+            while (lo < hi) {
+                const mid = (lo + hi) >>> 1;
+                if (marks[mid][0] < i) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
         const timing = {
-            value: lyrics,
-            language: /[іїєґ]/i.test(language) ? "uk" : /[а-я]/i.test(language) ? "ru" : "en",
+            lineCount: phrases.length,
+            get value() {
+                if (!value) {
+                    const adjusted = marks.some(m => m[2] === "manual") ? "manual" : "voice";
+                    value = { ...lyrics, adjusted, lines: retime(lyrics.lines, marks, duration) };
+                }
+                return value;
+            },
+            language: local.languageOf(lyrics.lines.map(row => row.text).join(" ")),
             get marks() { return marks; },
             fork() { return createTiming(track, lyrics); },
             accept(pass, partial = false) {
@@ -89,30 +115,39 @@
                 }
                 apply();
             },
-            reset() { marks = []; apply(); },
+            reset() { timing.offline = null; timing.scanned = false; marks = []; apply(); },
             mark(index, time) { return insert(index, time, "manual"); },
             match(words, origin, length) {
                 if (!Array.isArray(words)) return;
-                const heard = words.flatMap(word => tokens(word.text).map(text => ({ text, start: word.start, end: word.end })));
+                const heard = words.flatMap(word => typeof word?.text === "string"
+                    ? tokens(word.text).map(text => ({ text, start: word.start, end: word.end })) : []);
+                let changed = false;
                 for (let j = 0; j < heard.length - 1; j++) {
                     const { start } = heard[j];
                     if (!Number.isFinite(start) || start < 0 || start >= length) continue;
                     const time = origin + start;
+                    const indices = byStart.get(heard[j].text);
+                    if (!indices) continue;
                     const candidates = [];
-                    for (const [i, line] of phrases.entries()) {
-                        const match = matchStart(line, heard, j);
+                    for (const i of indices) {
+                        const match = matchStart(phrases[i], heard, j);
                         if (!match) continue;
-                        const distance = Math.abs(timing.value.lines[i].fromSec - time);
-                        if (distance >= Math.min(35, duration / 3)) continue;
                         // Overlapping windows often contain the very same chorus.
-                        if (marks.some(([n, at]) => n === i || (n < i ? at >= time - .45 : at <= time + .45))) continue;
+                        const pos = insertionPoint(i), left = marks[pos - 1], right = marks[pos];
+                        if (right?.[0] === i || left?.[1] >= time - .45 || right?.[1] <= time + .45) continue;
+                        const expected = marks.length ? interpolate(lyrics.lines, duration, i,
+                            left || beforeFirst(lyrics.lines, right), right || [phrases.length, duration])
+                            : lyrics.lines[i].fromSec;
+                        const distance = Math.abs(expected - time);
+                        if (distance >= Math.min(35, duration / 3)) continue;
                         candidates.push({ i, distance, ...match });
                     }
                     candidates.sort((a, b) => b.score - a.score || a.distance - b.distance);
                     const [best, second] = candidates;
                     if (!best || (second?.score === best.score && second.distance - best.distance < 4)) continue;
-                    insert(best.i, time, "voice", false, origin + Math.min(length, best.end));
+                    if (insert(best.i, time, "voice", true, origin + Math.min(length, best.end))) changed = true;
                 }
+                if (changed) apply();
             },
         };
 
@@ -120,21 +155,23 @@
             if (!Number.isInteger(index) || index < 0 || index >= phrases.length ||
                 !Number.isFinite(time) || time < 0 || (index && !time) || time >= duration ||
                 !["manual", "voice"].includes(source)) return false;
-            const conflicts = ([i, t]) => i === index || (i < index ? t >= time : t <= time);
-            if (marks.some(m => conflicts(m) && (source === "voice" || (m[2] === "manual" && m[0] !== index)))) return false;
-            marks = marks.filter(m => !conflicts(m));
+            if (source === "manual") {
+                const conflicts = ([i, t]) => i === index || (i < index ? t >= time : t <= time);
+                if (marks.some(m => conflicts(m) && m[2] === "manual" && m[0] !== index)) return false;
+                marks = marks.filter(m => !conflicts(m));
+            }
+            const pos = insertionPoint(index);
+            if (marks[pos]?.[0] === index || marks[pos - 1]?.[1] >= time || marks[pos]?.[1] <= time) return false;
             const entry = [index, time, source];
             if (Number.isFinite(end) && end > time && end <= duration) entry.push(end);
-            marks.push(entry);
-            marks.sort((a, b) => a[0] - b[0]);
+            marks.splice(pos, 0, entry);
             if (!restoring) apply();
             return true;
         }
 
         function apply(save = true) {
-            const adjusted = marks.some(m => m[2] === "manual") ? "manual" : "voice";
-            timing.value = marks.length ? { ...lyrics, adjusted, lines: retime(lyrics.lines, marks, duration) } : lyrics;
-            if (!save) return;
+            value = marks.length ? null : lyrics;
+            if (!save || !storage) return;
             try {
                 const data = read().filter(item => item[0] !== id);
                 if (marks.length) data.push([id, marks]);
@@ -153,7 +190,7 @@
     // or microphone. Discard partial windows on a seek, pause or source change.
     function createSampler(bridge) {
         let source, tap, buffer, samples, timing, lastClock, lastPosition, factor, sampleRate;
-        let size = 0, pending = false, generation = 0, retryAt = 0;
+        let size = 0, pending = false, generation = 0, retryAt = 0, firstWindow;
         function stop() {
             if (!tap) return;
             try { source.disconnect(tap); } catch { }
@@ -178,7 +215,8 @@
                 // seconds of the original recording. Restore its time base before ASR.
                 factor = speed;
                 sampleRate = rate / speed;
-                samples = new Float32Array(Math.round(sampleRate * 5));
+                samples = new Float32Array(Math.round(sampleRate * (speed === 1 ? 5 : 8)));
+                firstWindow = true;
                 source.connect(tap);
                 lastClock = clock;
                 lastPosition = track.position;
@@ -192,6 +230,7 @@
             lastPosition = track.position;
             if (jump || count > buffer.length || count < 0) {
                 size = 0;
+                firstWindow = true;
                 generation++;
                 return;
             }
@@ -206,12 +245,16 @@
             // A passive pass cannot pause the player to drain the last window.
             // Submit its tail while this track is still the active source.
             const tail = speed === 1 && track.duration - track.position <= .65;
-            if (pending || size < (tail ? sampleRate : samples.length)) return;
-            submit();
+            const first = speed === 1 && !(track.duration - track.position < 1) ? 2.25 : 5;
+            const needed = tail ? sampleRate : firstWindow ? first * sampleRate : samples.length;
+            if (pending || size < needed) return;
+            // Give the first words a head start, then retain context across cuts.
+            submit(firstWindow ? (speed === 1 ? 0 : 3) : (speed === 1 ? 3 : 6));
+            firstWindow = false;
             if (tail) size = 0;
         }
 
-        function submit() {
+        function submit(step = 3) {
             const target = timing, rate = sampleRate;
             const length = size / rate;
             const pcm = new Float32Array(Math.floor(length * 16000));
@@ -224,7 +267,7 @@
                 pcm[i] = sum / Math.max(1, end - start);
                 peak = Math.max(peak, Math.abs(pcm[i]));
             }
-            const retain = Math.max(0, size - rate * 2);
+            const retain = Math.max(0, Math.round(size - rate * step));
             samples.copyWithin(0, size - retain, size);
             size = retain;
             if (peak < .003) return;
@@ -234,7 +277,9 @@
                     if (Array.isArray(words)) target.match(words, origin, length);
                     else retryAt = Date.now() + 15000;
                 }
-            }).catch(() => { retryAt = Date.now() + 15000; }).finally(() => { pending = false; });
+            }).catch(() => {
+                if (stamp === generation && target === timing) retryAt = Date.now() + 15000;
+            }).finally(() => { pending = false; });
         }
         function capture(...args) {
             try { sample(...args); }
@@ -349,7 +394,8 @@
             if (job && (target !== job.target || !valid(job))) end(job, "");
             if (!run) {
                 // Background alignment never calls playback controls or replaces existing anchors.
-                const missing = target && target.marks.length < target.value.lines.length;
+                const missing = target && !target.offline?.started && (target.draft
+                    ? !target.scanned : target.marks.length < target.lineCount);
                 return sample(track, audio, enabled && missing ? target : null);
             }
             if (job.stage === "rewinding") return;

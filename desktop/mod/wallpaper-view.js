@@ -9,20 +9,20 @@ function createProgram(canvas, fragment) {
     const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false });
     if (!gl) return null;
     const program = gl.createProgram();
-    function shader(type, source) {
+    function attachShader(type, source) {
         const shader = gl.createShader(type);
         gl.shaderSource(shader, source);
         gl.compileShader(shader);
         gl.attachShader(program, shader);
         gl.deleteShader(shader);
     }
-    shader(gl.VERTEX_SHADER, `#version 300 es
+    attachShader(gl.VERTEX_SHADER, `#version 300 es
 		out vec2 point;
 		void main() {
 			point = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0;
 			gl_Position = vec4(point, 0.0, 1.0);
 		}`);
-    shader(gl.FRAGMENT_SHADER, fragment);
+    attachShader(gl.FRAGMENT_SHADER, fragment);
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
         console.warn("[AppYa/wallpaper]", gl.getProgramInfoLog(program));
@@ -238,7 +238,7 @@ function createWave(canvas, motion = createMotion(canvas.ownerDocument)) {
         const ctx = canvas.getContext("2d");
         const center = canvas.width / 2;
         let lastDraw = -Infinity;
-        return (phase, [bass, mids, highs], beat) => {
+        return (angleOffset, [bass, mids, highs], pulse) => {
             if (!ctx || lastTime - lastDraw < 1000 / 30) return;
             lastDraw = lastTime;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -248,9 +248,9 @@ function createWave(canvas, motion = createMotion(canvas.ownerDocument)) {
                 ctx.beginPath();
                 for (let i = 0; i < 180; i++) {
                     const angle = i * Math.PI / 90;
-                    const radius = center * (0.715 + 0.025 * layer + 0.025 * (bass + beat)
-                        + (0.03 + 0.022 * mids) * Math.sin(3 * angle + phase + layer)
-                        + (0.015 + 0.015 * highs) * Math.cos(5 * angle - phase * 1.4 + layer));
+                    const radius = center * (0.715 + 0.025 * layer + 0.025 * (bass + pulse)
+                        + (0.03 + 0.022 * mids) * Math.sin(3 * angle + angleOffset + layer)
+                        + (0.015 + 0.015 * highs) * Math.cos(5 * angle - angleOffset * 1.4 + layer));
                     ctx.lineTo(center + radius * Math.cos(angle), center + radius * Math.sin(angle));
                 }
                 ctx.closePath();
@@ -854,9 +854,9 @@ function createLyricStrip(viewport, motion) {
         active = index;
         prepare(index);
         const countdown = index < 0 && motion.countdown !== false ? introTime(lines, position) : "";
-        const rows = lyricWindow(lines, index, countdown).map(({ number, text, active }) => {
+        const rows = lyricWindow(lines, index, countdown).map(({ number, text, active: isActive }) => {
             const row = prepared.get(number) || makeRow(number, text);
-            row.classList.toggle("active", active);
+            row.classList.toggle("active", isActive);
             return row;
         });
         intro = null;

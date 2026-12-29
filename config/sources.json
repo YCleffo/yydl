@@ -136,6 +136,7 @@
 			"mediaScript": "js/sites/instagram/media.js",
 			"contentScripts": [
 				"js/sites/instagram/video-target.js",
+				"js/sites/instagram/player-controls.js",
 				"js/sites/instagram/content.js"
 			],
 			"pageScripts": [

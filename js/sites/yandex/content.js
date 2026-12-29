@@ -96,7 +96,7 @@ function getYandexPageContext() {
 		const cover = track?.albums?.[0]?.coverUri || track?.coverUri;
 		const thumbnail = yandexRules.coverUrl(cover, 300) || playerImage || undefined;
 		const hdCover = yandexRules.coverUrl(cover, 1000) || undefined;
-		entity = appYaCore.normalizeMediaEntity({
+		entity = globalThis.appYaCore.normalizeMediaEntity({
 			source: "yandex",
 			type: "audio",
 			id,
@@ -172,7 +172,7 @@ function getYandexPageContext() {
 function yandexDeferredPlan(trackId, playlistName = "") {
 	const id = yandexRules.trackId(trackId);
 	if (!id) return null;
-	return appYaCore.downloadPlanner.defer({
+	return globalThis.appYaCore.downloadPlanner.defer({
 		source: "yandex",
 		entityId: id,
 		itemId: id,
@@ -185,7 +185,7 @@ function yandexDeferredPlan(trackId, playlistName = "") {
 	});
 }
 
-const yandexSession = appYaCore.createMediaSession({ source: "yandex", observe: false });
+const yandexSession = globalThis.appYaCore.createMediaSession({ source: "yandex", observe: false });
 
 async function submitYandexDownload(data) {
 	if (data.type === "track" || data.type === "audio") {
@@ -196,7 +196,7 @@ async function submitYandexDownload(data) {
 	if (!["album", "playlist", "chart", "artist"].includes(data.type))
 		throw new Error("Неизвестный тип коллекции");
 	const ids = Array.isArray(data.trackIds) ? data.trackIds : [];
-	const name = `${data.type}/${appYaCore.sanitizeFilename(data.title || "collection")}`;
+	const name = `${data.type}/${globalThis.appYaCore.sanitizeFilename(data.title || "collection")}`;
 	const plans = [];
 	const errors = [];
 	for (const id of new Set(ids.map(String))) {
@@ -346,7 +346,7 @@ function requestSite(type, trackId, settings = {}) {
 	});
 }
 
-appYaCore.registerContentAdapter({
+globalThis.appYaCore.registerContentAdapter({
 	id: "yandex",
 	onBatchUpdate: publishBatchUpdate,
 	getPageContext: getYandexPageContext,
@@ -356,7 +356,7 @@ appYaCore.registerContentAdapter({
 	downloadCurrent(kind) {
 		const { entity, collection } = getYandexPageContext();
 		if (kind === "thumbnail") {
-			const plan = appYaCore.downloadPlanner.thumbnail(entity);
+			const plan = globalThis.appYaCore.downloadPlanner.thumbnail(entity);
 			if (!plan) throw new Error("Обложка недоступна");
 			return yandexSession.enqueuePlan(plan);
 		}

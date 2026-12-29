@@ -5,210 +5,47 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
-function runInContext(source, context, options) {
-	if (
-		source.includes("globalThis.appYaYoutubeMedia = youtubeMedia") &&
-		!context.appYaSourceCatalog
-	)
-		vm.runInContext(
-			fs.readFileSync(
-				path.join(root, "js/generated/source-catalog.js"),
-				"utf8",
-			),
-			context,
-		);
-	if (
-		source.includes("globalThis.appYaYoutubeMedia = youtubeMedia") &&
-		!context.appYaCore?.sources
-	) {
-		vm.runInContext(
-			fs.readFileSync(path.join(root, "js/core/sources.js"), "utf8"),
-			context,
-			{ filename: "js/core/sources.js" },
-		);
+const { makeBareFmp4, makeBox, concat, writeU32 } = require("./helpers/fmp4-fixture");
+
+function load(files, globals = {}) {
+	const context = vm.createContext({ console, URL, ...globals });
+	for (const name of files) {
+		const filename = "js/" + name + ".js";
+		vm.runInContext(fs.readFileSync(path.join(root, filename), "utf8"), context, { filename });
 	}
-	if (source.includes('"appYa_media_jobs"') && !context.appYaCore?.jobState) {
-		vm.runInContext(
-			fs.readFileSync(path.join(root, "js/core/job-state.js"), "utf8"),
-			context,
-			{ filename: "js/core/job-state.js" },
-		);
-	}
-	if (
-		source.includes("globalThis.appYaYoutubeMedia = youtubeMedia") &&
-		!context.appYaCore?.urlPolicy
-	) {
-		vm.runInContext(
-			fs.readFileSync(path.join(root, "js/core/url-policy.js"), "utf8"),
-			context,
-			{ filename: "js/core/url-policy.js" },
-		);
-	}
-	return vm.runInContext(source, context, options);
+	return context;
+}
+
+function youtubeContext(chrome) {
+	const modules = ["core/sources", "generated/source-catalog", "core/url-policy", "core/media",
+		"core/format-planner", "sites/youtube/media"];
+	if (chrome) modules.push("core/job-state", "background/media-jobs", "core/download-queue", "background/download-manager");
+	return load(modules, { chrome, setTimeout, clearTimeout });
+}
+
+function background(reply) {
+	const tabMessages = [], downloads = [];
+	const chrome = {
+		downloads: {
+			download(options, cb) { downloads.push(options); cb?.(999); },
+			search(_query, cb) { cb([]); },
+		},
+		tabs: {
+			query(_query, cb) { cb([{ id: 101, url: "https://www.youtube.com/watch?v=mkbhdvideo1" }]); },
+			sendMessage(tabId, msg, cb) { tabMessages.push({ tabId, msg }); cb(reply); },
+		},
+		storage: { local: { get: async () => ({}), set: async () => {} } },
+		runtime: { sendMessage(_message, cb) { cb?.({ success: true }); }, lastError: null },
+	};
+	return { bgContext: youtubeContext(chrome), tabMessages, downloads };
 }
 
 function createMinimalFmp4() {
-	const makeBox = (type, payload) => {
-		const size = 8 + payload.length;
-		const buf = new Uint8Array(size);
-		buf[0] = (size >>> 24) & 0xff;
-		buf[1] = (size >>> 16) & 0xff;
-		buf[2] = (size >>> 8) & 0xff;
-		buf[3] = size & 0xff;
-		for (let i = 0; i < 4; i++) buf[4 + i] = type.charCodeAt(i);
-		buf.set(payload, 8);
-		return buf;
-	};
-	const writeU32 = (buf, offset, val) => {
-		buf[offset] = (val >>> 24) & 0xff;
-		buf[offset + 1] = (val >>> 16) & 0xff;
-		buf[offset + 2] = (val >>> 8) & 0xff;
-		buf[offset + 3] = val & 0xff;
-	};
-	const concat = (...arrays) => {
-		const total = arrays.reduce((acc, a) => acc + a.length, 0);
-		const out = new Uint8Array(total);
-		let p = 0;
-		for (const a of arrays) {
-			out.set(a, p);
-			p += a.length;
-		}
-		return out;
-	};
-
-	const ftyp = makeBox(
-		"ftyp",
-		new Uint8Array([0x69, 0x73, 0x6f, 0x6d, 0, 0, 2, 0]),
-	);
-
-	// Video moov + trak (track_id = 1)
-	const mvhd = makeBox("mvhd", new Uint8Array(100));
-	const vTrex = makeBox("trex", new Uint8Array(24));
-	writeU32(vTrex, 12, 1);
-	const vMvex = makeBox("mvex", vTrex);
-	const vTkhd = makeBox("tkhd", new Uint8Array(84));
-	writeU32(vTkhd, 20, 1);
-	const vHdlr = makeBox(
-		"hdlr",
-		new Uint8Array([
-			0, 0, 0, 0, 0, 0, 0, 0, 0x76, 0x69, 0x64, 0x65, 0, 0, 0, 0, 0, 0, 0,
-			0, 0,
-		]),
-	);
-	const vMdia = makeBox("mdia", vHdlr);
-	const vTrak = makeBox("trak", concat(vTkhd, vMdia));
-	const vMoov = makeBox("moov", concat(mvhd, vMvex, vTrak));
-
-	const vTfhd = makeBox("tfhd", new Uint8Array(20));
-	writeU32(vTfhd, 12, 1);
-	const vTraf = makeBox("traf", vTfhd);
-	const vMoof = makeBox("moof", vTraf);
-	const vMdat = makeBox("mdat", new Uint8Array(64));
-	const videoBytes = concat(ftyp, vMoov, vMoof, vMdat);
-
-	// Audio moov + trak (track_id = 1 initially, muxer renumbers to 2)
-	const aTrex = makeBox("trex", new Uint8Array(24));
-	writeU32(aTrex, 12, 1);
-	const aMvex = makeBox("mvex", aTrex);
-	const aTkhd = makeBox("tkhd", new Uint8Array(84));
-	writeU32(aTkhd, 20, 1);
-	const aHdlr = makeBox(
-		"hdlr",
-		new Uint8Array([
-			0, 0, 0, 0, 0, 0, 0, 0, 0x73, 0x6f, 0x75, 0x6e, 0, 0, 0, 0, 0, 0, 0,
-			0, 0,
-		]),
-	);
-	const aMdia = makeBox("mdia", aHdlr);
-	const aTrak = makeBox("trak", concat(aTkhd, aMdia));
-	const aMoov = makeBox("moov", concat(mvhd, aMvex, aTrak));
-
-	const aTfhd = makeBox("tfhd", new Uint8Array(20));
-	writeU32(aTfhd, 12, 1);
-	const aTraf = makeBox("traf", aTfhd);
-	const aMoof = makeBox("moof", aTraf);
-	const aMdat = makeBox("mdat", new Uint8Array(32));
-	const audioBytes = concat(ftyp, aMoov, aMoof, aMdat);
-
-	return { videoBytes, audioBytes };
+	return { videoBytes: makeBareFmp4("video"), audioBytes: makeBareFmp4("audio") };
 }
 
 test("Regression: Full YouTube production flow preserves merge contract and invokes tab muxing without video-only fallback", async () => {
-	let chromeDownloadsCalled = false;
-	const tabMessages = [];
-
-	const dummyChrome = {
-		downloads: {
-			download(opts, cb) {
-				chromeDownloadsCalled = true;
-				if (cb) cb(999);
-			},
-			search(q, cb) {
-				cb([]);
-			},
-		},
-		tabs: {
-			query(q, cb) {
-				cb([
-					{
-						id: 101,
-						url: "https://www.youtube.com/watch?v=mkbhdvideo1",
-					},
-				]);
-			},
-			sendMessage(tabId, msg, cb) {
-				tabMessages.push({ tabId, msg });
-				cb({ success: true });
-			},
-		},
-		storage: {
-			local: {
-				get: async () => ({}),
-				set: async () => {},
-			},
-		},
-		runtime: {
-			sendMessage(msg, cb) {
-				if (cb) cb({ success: true });
-			},
-			lastError: null,
-		},
-	};
-
-	const bgContext = vm.createContext({
-		chrome: dummyChrome,
-		console,
-		URL,
-		Date,
-		setTimeout,
-		clearTimeout,
-	});
-
-	// Load core modules into background context
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/media.js"), "utf8"),
-		bgContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/sources.js"), "utf8"),
-		bgContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/sites/youtube/media.js"), "utf8"),
-		bgContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/background/media-jobs.js"), "utf8"),
-		bgContext,
-	);
-	runInContext(fs.readFileSync(path.join(root, "js/core/download-queue.js"), "utf8"), bgContext);
-	runInContext(
-		fs.readFileSync(
-			path.join(root, "js/background/download-manager.js"),
-			"utf8",
-		),
-		bgContext,
-	);
+	const { bgContext, tabMessages, downloads } = background({ success: true });
 
 	// Validate task in core
 	const taskFromPage = {
@@ -258,88 +95,16 @@ test("Regression: Full YouTube production flow preserves merge contract and invo
 
 	// chrome.downloads.download must NOT have been called for adaptive video
 	assert.equal(
-		chromeDownloadsCalled,
-		false,
+		downloads.length,
+		0,
 		"Must not silently call chrome.downloads for adaptive merge",
 	);
 });
 
 test("Regression: Tab mux failure causes task failure and NEVER falls back to video-only download", async () => {
-	let chromeDownloadsCalled = false;
+	const { bgContext, downloads } = background({ success: false, error: "Muxer exploded" });
 	let failedError = null;
-
-	const dummyChrome = {
-		downloads: {
-			download(opts, cb) {
-				chromeDownloadsCalled = true;
-				if (cb) cb(999);
-			},
-			search(q, cb) {
-				cb([]);
-			},
-		},
-		tabs: {
-			query(q, cb) {
-				cb([
-					{
-						id: 101,
-						url: "https://www.youtube.com/watch?v=mkbhdvideo1",
-					},
-				]);
-			},
-			sendMessage(tabId, msg, cb) {
-				// Tab reports failure during merge
-				cb({ success: false, error: "Muxer exploded" });
-			},
-		},
-		storage: {
-			local: {
-				get: async () => ({}),
-				set: async () => {},
-			},
-		},
-		runtime: { sendMessage() {}, lastError: null },
-	};
-
-	const bgContext = vm.createContext({
-		chrome: dummyChrome,
-		console,
-		URL,
-		Date,
-		setTimeout,
-		clearTimeout,
-	});
-
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/sources.js"), "utf8"),
-		bgContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/url-policy.js"), "utf8"),
-		bgContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/media.js"), "utf8"),
-		bgContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/sites/youtube/media.js"), "utf8"),
-		bgContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/background/media-jobs.js"), "utf8"),
-		bgContext,
-	);
-	runInContext(fs.readFileSync(path.join(root, "js/core/download-queue.js"), "utf8"), bgContext);
-	runInContext(
-		fs.readFileSync(
-			path.join(root, "js/background/download-manager.js"),
-			"utf8",
-		),
-		bgContext,
-	);
-
-	bgContext.mediaJobTracker.fail = async (task, err) => {
+	bgContext.mediaJobTracker.fail = async (_task, err) => {
 		failedError = err;
 	};
 
@@ -361,32 +126,15 @@ test("Regression: Tab mux failure causes task failure and NEVER falls back to vi
 	}, /Muxer exploded/);
 
 	assert.equal(
-		chromeDownloadsCalled,
-		false,
+		downloads.length,
+		0,
 		"Must not silently fallback to chrome.downloads",
 	);
 	assert.ok(failedError, "mediaJobTracker.fail must have been called");
 });
 
 test("Regression: validateDownloadTask validates googlevideo audioUrl and rejects untrusted audioUrl", () => {
-	const coreContext = vm.createContext({ console, URL });
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/sources.js"), "utf8"),
-		coreContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/url-policy.js"), "utf8"),
-		coreContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/media.js"), "utf8"),
-		coreContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/sites/youtube/media.js"), "utf8"),
-		coreContext,
-	);
-
+	const coreContext = youtubeContext();
 	const valid = coreContext.appYaCore.validateDownloadTask({
 		source: "youtube",
 		entityId: "mkbhdvideo1",
@@ -434,15 +182,7 @@ test("Regression: validateDownloadTask validates googlevideo audioUrl and reject
 });
 
 test("Regression: MP4 video selects MP4 audio; WebM video never pairs with MP4 audio for mux", () => {
-	const ytContext = vm.createContext({ console, URL });
-	runInContext(
-		fs.readFileSync(path.join(root, "js/sites/youtube/media.js"), "utf8"),
-		ytContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/format-planner.js"), "utf8"),
-		ytContext,
-	);
+	const ytContext = youtubeContext();
 	const planner = ytContext.appYaCore.formatPlanner;
 
 	const audioList = [
@@ -516,12 +256,7 @@ test("Regression: MP4 video selects MP4 audio; WebM video never pairs with MP4 a
 });
 
 test("Regression: Missing moov or unsupported input throws explicit error instead of returning raw videoBytes", () => {
-	const muxContext = vm.createContext({ console, TextEncoder });
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/mp4-muxer.js"), "utf8"),
-		muxContext,
-	);
-	const muxer = muxContext.appYaMp4;
+	const muxer = load(["core/mp4-muxer"], { TextEncoder, Uint8Array }).appYaMp4;
 
 	// Non-ISO-BMFF
 	assert.throws(() => {
@@ -541,12 +276,7 @@ test("Regression: Missing moov or unsupported input throws explicit error instea
 });
 
 test("Regression: Output of fMP4 mux contains distinct video and audio tracks with valid IDs", () => {
-	const muxContext = vm.createContext({ console, TextEncoder, Uint8Array });
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/mp4-muxer.js"), "utf8"),
-		muxContext,
-	);
-	const muxer = muxContext.appYaMp4;
+	const muxer = load(["core/mp4-muxer"], { TextEncoder, Uint8Array }).appYaMp4;
 
 	const { videoBytes, audioBytes } = createMinimalFmp4();
 	const muxed = muxer.muxMp4(videoBytes.buffer, audioBytes.buffer, {
@@ -564,42 +294,13 @@ test("Regression: Output of fMP4 mux contains distinct video and audio tracks wi
 });
 
 test("Regression: long YouTube fragments become alternating video and audio runs", () => {
-	const muxContext = vm.createContext({ console, TextEncoder, Uint8Array });
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/mp4-muxer.js"), "utf8"),
-		muxContext,
-	);
-	const muxer = muxContext.appYaMp4;
-	const writeU32 = (bytes, offset, value) => {
-		bytes[offset] = value >>> 24;
-		bytes[offset + 1] = value >>> 16;
-		bytes[offset + 2] = value >>> 8;
-		bytes[offset + 3] = value;
-	};
+	const muxer = load(["core/mp4-muxer"], { TextEncoder, Uint8Array }).appYaMp4;
 	const readU32 = (bytes, offset) =>
 		((bytes[offset] << 24) |
 			(bytes[offset + 1] << 16) |
 			(bytes[offset + 2] << 8) |
 			bytes[offset + 3]) >>>
 		0;
-	const join = (...parts) => {
-		const out = new Uint8Array(
-			parts.reduce((size, part) => size + part.length, 0),
-		);
-		let offset = 0;
-		for (const part of parts) {
-			out.set(part, offset);
-			offset += part.length;
-		}
-		return out;
-	};
-	const box = (type, payload) => {
-		const out = new Uint8Array(payload.length + 8);
-		writeU32(out, 0, out.length);
-		for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-		out.set(payload, 8);
-		return out;
-	};
 	const { videoBytes, audioBytes } = createMinimalFmp4();
 	const makeLongInput = (source, marker) => {
 		const moof = muxer
@@ -614,13 +315,13 @@ test("Regression: long YouTube fragments become alternating video and audio runs
 		writeU32(trun, 0, 0x000201); // data offset and sample sizes
 		writeU32(trun, 4, 4);
 		for (let i = 0; i < 4; i++) writeU32(trun, 12 + i * 4, 2);
-		const traf = box(
+		const traf = makeBox(
 			"traf",
-			join(box("tfhd", tfhd), box("tfdt", tfdt), box("trun", trun)),
+			concat(makeBox("tfhd", tfhd), makeBox("tfdt", tfdt), makeBox("trun", trun)),
 		);
-		const fragment = box(
+		const fragment = makeBox(
 			"moof",
-			join(box("mfhd", new Uint8Array(8)), traf),
+			concat(makeBox("mfhd", new Uint8Array(8)), traf),
 		);
 		const trunBox = muxer
 			.parseBoxes(
@@ -631,10 +332,10 @@ test("Regression: long YouTube fragments become alternating video and audio runs
 			)
 			.find((item) => item.type === "trun");
 		writeU32(fragment, trunBox.payloadOffset + 8, fragment.length + 8);
-		return join(
+		return concat(
 			source.subarray(0, moof.offset),
 			fragment,
-			box(
+			makeBox(
 				"mdat",
 				new Uint8Array([marker, 1, marker, 2, marker, 3, marker, 4]),
 			),
@@ -679,11 +380,7 @@ test("Regression: long YouTube fragments become alternating video and audio runs
 });
 
 test("Regression: Thumbnail candidates are unified and fallback includes high-resolution candidates", () => {
-	const ytContext = vm.createContext({ console, URL });
-	runInContext(
-		fs.readFileSync(path.join(root, "js/sites/youtube/media.js"), "utf8"),
-		ytContext,
-	);
+	const ytContext = youtubeContext();
 	const yt = ytContext.appYaYoutubeMedia;
 
 	const candidates = yt.buildThumbnailCandidates("testVideo123");
@@ -702,15 +399,7 @@ test("Regression: Thumbnail candidates are unified and fallback includes high-re
 });
 
 test("Regression: supported MP4 4K outranks lower qualities and is paired with MP4 audio", () => {
-	const ytContext = vm.createContext({ console, URL });
-	runInContext(
-		fs.readFileSync(path.join(root, "js/sites/youtube/media.js"), "utf8"),
-		ytContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/format-planner.js"), "utf8"),
-		ytContext,
-	);
+	const ytContext = youtubeContext();
 	const planner = ytContext.appYaCore.formatPlanner;
 	const formats = [
 		{
@@ -759,15 +448,7 @@ test("Regression: supported MP4 4K outranks lower qualities and is paired with M
 });
 
 test("Regression: Popup and page adapter produce identical format ranking and labels", () => {
-	const ytContext = vm.createContext({ console, URL });
-	runInContext(
-		fs.readFileSync(path.join(root, "js/sites/youtube/media.js"), "utf8"),
-		ytContext,
-	);
-	runInContext(
-		fs.readFileSync(path.join(root, "js/core/format-planner.js"), "utf8"),
-		ytContext,
-	);
+	const ytContext = youtubeContext();
 	const planner = ytContext.appYaCore.formatPlanner;
 
 	const formats = [

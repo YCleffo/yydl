@@ -1,6 +1,6 @@
 (() => {
 	const core = (globalThis.appYaCore = globalThis.appYaCore || {});
-	const MAX_PROCESSED_BYTES = 256 * 1024 * 1024;
+	const MAX_PROCESSED_BYTES = core.formatPlanner?.maxProcessedBytes || 256 * 1024 * 1024;
 	const sizeLimit = () =>
 		Object.assign(
 			new Error(
@@ -102,6 +102,7 @@
 		targetUrl,
 		{
 			expectedLength = 0,
+			maxBytes = MAX_PROCESSED_BYTES,
 			onProgress,
 			onStatus,
 			idleTimeoutMs = 35000,
@@ -138,11 +139,12 @@
 				onProgress?.(loaded, total, complete, progressAttempt);
 			else onProgress?.(loaded, total, complete);
 		};
+		const limit = Number.isSafeInteger(maxBytes) && maxBytes > 0 ? Math.min(MAX_PROCESSED_BYTES, maxBytes) : MAX_PROCESSED_BYTES;
 		const knownLength = Number(expectedLength) || 0;
 		const diagnostic = (event, details = {}) => onDiagnostic?.({
 			event, ...details, at: Date.now(),
 		});
-		if (knownLength > MAX_PROCESSED_BYTES) throw sizeLimit();
+		if (knownLength > limit) throw sizeLimit();
 		const boundedRangeSize = Number.isSafeInteger(rangeChunkBytes) && rangeChunkBytes > 0;
 		const rangeLength = boundedRangeSize ? Math.min(rangeChunkBytes, 8 * 1024 * 1024) : 8 * 1024 * 1024;
 		const initialRangeEnd = Math.min(rangeLength, knownLength || rangeLength) - 1;
@@ -156,24 +158,26 @@
 				typeof AbortController === "function"
 					? new AbortController()
 					: null;
+			let requestSignal = controller?.signal || signal;
 			if (controller && signal) {
-				const onParentAbort = () => controller.abort();
-				signal.addEventListener("abort", onParentAbort, { once: true });
-				// Auto-remove when inner controller resolves so we never accumulate
-				// stale listeners on the parent signal across retries.
-				controller.signal.addEventListener("abort", () =>
-					signal.removeEventListener("abort", onParentAbort), { once: true });
+				if (globalThis.AbortSignal?.any) requestSignal = AbortSignal.any([signal, controller.signal]);
+				else {
+					const onAbort = () => controller.abort();
+					signal.addEventListener("abort", onAbort, { once: true });
+					controller.signal.addEventListener("abort", () => signal.removeEventListener("abort", onAbort), { once: true });
+				}
 			}
-			const reply = await withIdleTimeout(
-				() =>
-					fetch(targetUrl, {
-						...options,
-						...(controller ? { signal: controller.signal } : {}),
-					}),
-				controller,
-				timeoutMs,
-			);
-			return { reply, controller };
+			try {
+				const reply = await withIdleTimeout(() => fetch(targetUrl, {
+					...options, ...(requestSignal ? { signal: requestSignal } : {}),
+				}), controller, timeoutMs);
+				if (!reply.ok) controller?.abort();
+				else if (getResponseByteLength(reply) > limit || getContentRange(reply)?.total > limit) throw sizeLimit();
+				return { reply, controller };
+			} catch (error) {
+				controller?.abort();
+				throw error;
+			}
 		};
 		let useRange = boundedRangeSize || knownLength >= rangeLength;
 		let response;
@@ -196,11 +200,6 @@
 					contentLength: response.headers?.get?.("content-length") || null,
 					contentRange: response.headers?.get?.("content-range") || null });
 				if (!response.ok) throw new Error(`HTTP ${response.status}`);
-				if (
-					getResponseByteLength(response, knownLength) >
-					MAX_PROCESSED_BYTES
-				)
-					throw sizeLimit();
 				break;
 			} catch (error) {
 				if (signal?.aborted || error?.name === "AbortError")
@@ -250,8 +249,10 @@
 			const fetched = await fetchResponse(fetchOptions);
 			response = fetched.reply;
 			initialController = fetched.controller;
-			if (!response.ok || response.status === 206)
+			if (!response.ok || response.status === 206) {
+				initialController?.abort();
 				throw new Error("Invalid media byte range");
+			}
 		}
 		if (
 			useRange &&
@@ -263,7 +264,7 @@
 				const total = firstRange.total;
 				const initialVersion = response.headers?.get?.("etag") ||
 					response.headers?.get?.("last-modified") || null;
-				if (total > MAX_PROCESSED_BYTES) throw sizeLimit();
+				if (total > limit) throw sizeLimit();
 				const out = new Uint8Array(total);
 				let loaded = 0;
 				let lastByteAt = Date.now();
@@ -379,6 +380,7 @@
 							}
 							if (offset <= responseEnd)
 								throw new Error("Incomplete media byte range");
+							controller?.abort();
 							attempts = 0;
 						} catch (error) {
 							if (signal?.aborted || error?.name === "AbortError")
@@ -390,7 +392,7 @@
 								reason: /^HTTP \d{3}$/.test(error?.message || "")
 									? error.message : error?.name || "network_error" });
 							if (
-								error.message === "Invalid media byte range" ||
+								error.code === "PROCESSING_SIZE_LIMIT" || error.message === "Invalid media byte range" ||
 								(/^HTTP 4\d\d$/.test(error.message) &&
 									!/^HTTP (408|429)$/.test(error.message))
 							)
@@ -453,18 +455,26 @@
 				const fetched = await fetchResponse(fetchOptions);
 				response = fetched.reply;
 				initialController = fetched.controller;
-				if (!response.ok) throw rangeErr;
+				if (!response.ok || response.status === 206) {
+					initialController?.abort();
+					throw rangeErr;
+				}
 			}
 		}
 
 		// When a server ignores Range, read its full response safely.
-		let total = getResponseByteLength(response, expectedLength);
-		if (total > MAX_PROCESSED_BYTES) throw sizeLimit();
 		let attempts = 0;
 		while (true) {
 			const chunks = [];
 			let received = 0;
 			try {
+				if (!response) {
+					const fetched = await fetchResponse(fetchOptions);
+					initialController = fetched.controller;
+					if (!fetched.reply.ok || fetched.reply.status === 206) throw new Error("HTTP " + fetched.reply.status);
+					response = fetched.reply;
+				}
+				const total = getResponseByteLength(response, expectedLength);
 				const reader = response.body?.getReader?.();
 				if (!reader) {
 					if (total <= 0)
@@ -479,13 +489,13 @@
 						initialController,
 						timeoutMs,
 					);
+					if (buffer.byteLength > limit) throw sizeLimit();
 					progress(
 						buffer.byteLength,
 						total || buffer.byteLength,
 						true,
 					);
-					if (buffer.byteLength > MAX_PROCESSED_BYTES)
-						throw sizeLimit();
+					initialController?.abort();
 					return buffer;
 				}
 				progress(0, total, false);
@@ -499,7 +509,7 @@
 					if (!value?.byteLength) continue;
 					chunks.push(value);
 					received += value.byteLength;
-					if (received > MAX_PROCESSED_BYTES) throw sizeLimit();
+					if (received > limit) throw sizeLimit();
 					progress(received, total, false);
 				}
 				if (total > 0 && received !== total)
@@ -511,18 +521,14 @@
 					offset += chunk.byteLength;
 				}
 				progress(received, total || received, true);
+				initialController?.abort();
 				return out.buffer;
 			} catch (error) {
-				if (signal?.aborted || error?.name === "AbortError")
-					throw error;
-				if (
-					[
-						"PROCESSING_SIZE_LIMIT",
-						"PROCESSING_SIZE_UNKNOWN",
-					].includes(error?.code)
-				)
-					throw error;
 				initialController?.abort();
+				response = null;
+				if (signal?.aborted || error?.name === "AbortError" ||
+					["PROCESSING_SIZE_LIMIT", "PROCESSING_SIZE_UNKNOWN"].includes(error?.code) ||
+					(/^HTTP 4\d\d$/.test(error.message) && !/^HTTP (408|429)$/.test(error.message))) throw error;
 				progressAttempt++;
 				if (++attempts > maxRetries) throw error;
 				const waited = await waitForConnection(onStatus, signal, !ignoreOfflineStatus);
@@ -533,22 +539,6 @@
 						signal,
 					);
 					onStatus?.("downloading");
-				}
-				try {
-					const fetched = await fetchResponse(fetchOptions);
-					response = fetched.reply;
-					initialController = fetched.controller;
-					if (!response.ok)
-						throw new Error(`HTTP ${response.status}`);
-					total = getResponseByteLength(response, expectedLength);
-				} catch (retryError) {
-					if (
-						/^HTTP 4\d\d$/.test(retryError.message) &&
-						!/^HTTP (408|429)$/.test(retryError.message)
-					)
-						throw retryError;
-					if (attempts >= maxRetries) throw retryError;
-					continue;
 				}
 			}
 		}
@@ -576,6 +566,68 @@
 				done();
 			});
 		});
+	}
+
+	// Pick the first usable image, regardless of the server's Content-Type.
+	// MP4 covr supports JPEG/PNG. Convert modern artwork locally when possible.
+	async function compatibleCover(bytes, mp4) {
+		const mime = core.coverMime?.(bytes);
+		if (!mime) return;
+		if (mime === "image/jpeg" || mime === "image/png") {
+			// A truncated CDN response can still start with a valid signature.
+			// Check decodability without re-encoding the original artwork.
+			if (globalThis.createImageBitmap) {
+				const preview = await createImageBitmap(new Blob([bytes], { type: mime }), { resizeWidth: 1, resizeHeight: 1 });
+				preview.close();
+			}
+			return bytes;
+		}
+		if (globalThis.createImageBitmap && globalThis.OffscreenCanvas) {
+			const image = await createImageBitmap(new Blob([bytes], { type: mime }));
+			try {
+				const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+				const canvas = new OffscreenCanvas(Math.max(1, Math.round(image.width * scale)),
+					Math.max(1, Math.round(image.height * scale)));
+				canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+				const blob = await canvas.convertToBlob({ type: "image/png" });
+				if (blob.size <= 8 * 1024 * 1024) return new Uint8Array(await blob.arrayBuffer());
+			} finally { image.close(); }
+		}
+		if (!mp4) return bytes;
+	}
+
+	async function fetchCover(job, signal, mp4 = false) {
+		if (!job.coverUrl) {
+			if (job.requireCover) throw Object.assign(new Error("Track cover is unavailable"), { code: "COVER_UNAVAILABLE" });
+			return;
+		}
+		const controller = new AbortController();
+		const abort = () => controller.abort();
+		signal?.addEventListener?.("abort", abort, { once: true });
+		const timeout = setTimeout(abort, 10000);
+		try {
+			const urls = [job.coverUrl, ...(job.coverAlternatives || [])];
+			for (const url of urls) {
+				if (signal?.aborted) throw cancelled();
+				if (controller.signal.aborted) break;
+				try {
+					const bytes = await fetchBinaryWithProgress(url, {
+						credentials: "omit", signal: controller.signal, maxRetries: 0,
+						idleTimeoutMs: urls.length > 1 ? 3000 : 5000, maxBytes: 8 * 1024 * 1024,
+					});
+					if (!bytes.byteLength) continue;
+					const cover = await compatibleCover(new Uint8Array(bytes), mp4);
+					if (cover) return cover;
+				} catch {
+					if (signal?.aborted) throw cancelled();
+				}
+			}
+			if (job.requireCover) throw Object.assign(new Error("Track cover could not be loaded"), { code: "COVER_FETCH_FAILED" });
+		} finally {
+			clearTimeout(timeout);
+			signal?.removeEventListener?.("abort", abort);
+			abort();
+		}
 	}
 
 	async function executeTabDownload(
@@ -772,8 +824,9 @@
 				(p) => p.type === "audio-tag",
 			);
 			const isAudioExtract = job.processors?.some((p) => p.type === "audio-extract");
-			const phase = isMux ? "muxing" : isAudioTag ? "tagging" : isAudioExtract ? "processing" : "saving";
-			currentJob.state = isMux || isAudioTag || isAudioExtract ? "processing" : "saving";
+			const isMetadata = job.processors?.some((p) => p.type === "metadata");
+			const phase = isMux ? "muxing" : isAudioTag || isMetadata ? "tagging" : isAudioExtract ? "processing" : "saving";
+			currentJob.state = isMux || isAudioTag || isAudioExtract || isMetadata ? "processing" : "saving";
 			currentJob.phase = phase;
 			currentJob.percent = null;
 			diagnostic("processing_start", { received: videoBytes.byteLength + (audioBytes?.byteLength || 0) });
@@ -797,11 +850,19 @@
 			await yieldToUi();
 
 			const metadata = {
-				title: job.title,
+				...job.metadata,
+				title: job.metadata?.title || job.title,
+				artist: job.metadata?.artist || job.author,
 				author: job.author,
 				publishDate: job.publishDate,
 				description: job.description,
+				sourceUrl: core.sources?.get?.(job.source)?.publicMediaUrl?.(job),
 			};
+			const tagVideo = isMetadata && !isMux && job.container === "mp4";
+			if (tagVideo && !globalThis.appYaMp4?.containsVideo?.(videoBytes)) {
+				throw Object.assign(new Error("Missing or incomplete MP4 video"), { code: "MEDIA_RESPONSE_NOT_VIDEO" });
+			}
+			if (isMux || tagVideo) metadata.coverData = await fetchCover(job, signal, true);
 
 			let finalBytes;
 			let outputTask = job;
@@ -817,8 +878,11 @@
 				const backend = core.muxerRegistry.resolve(videoRep, audioRep);
 				if (!backend)
 					throw new Error("Совместимый MP4 muxer не загружен");
-				finalBytes = await backend.mux({ videoBytes, audioBytes }, metadata);
+				// Finalizers may rebuild moov. Write tags exactly once to the last container.
+				const inject = postprocessMux && globalThis.appYaMp4?.injectMetadata;
+				finalBytes = await backend.mux({ videoBytes, audioBytes }, inject ? {} : metadata);
 				if (postprocessMux) finalBytes = await postprocessMux(finalBytes, job);
+				if (inject) finalBytes = inject(finalBytes, metadata);
 				if (!finalBytes?.byteLength)
 					throw new Error("Muxer returned an empty file");
 				diagnostic("mux_complete", { received: finalBytes.byteLength });
@@ -829,7 +893,7 @@
 				const prepareAudio = core.sources?.get?.(job.source)?.prepareAudioBytes;
 				if (prepareAudio) {
 					videoBytes = await prepareAudio(videoBytes, {
-						signal,
+						signal, consume: true,
 						onProgress: (value) => {
 							currentJob.phase = "processing";
 							currentJob.percent = Math.min(99, Math.max(0, Math.floor(value)));
@@ -851,75 +915,25 @@
 					(offset, length) => audio.subarray(offset, offset + length));
 				// ID3Writer removes only one tag. Keep all FLAC blocks for the Vorbis editor.
 				if (actualContainer === "mp3" && start) videoBytes = audio.subarray(start);
-				if (actualContainer !== job.container) {
+				const mime = actualContainer === "flac" ? "audio/flac" : "audio/mpeg";
+				if (actualContainer !== job.container || job.mime !== mime) {
 					outputTask = {
 						...job,
 						container: actualContainer,
-						mime: actualContainer === "flac" ? "audio/flac" : "audio/mpeg",
+						mime,
 						filename: String(job.filename || "media.bin").replace(/\.(?:mp3|flac)$/i, `.${actualContainer}`),
 					};
 				}
-				let coverData = null;
-				if (job.requireCover && !job.coverUrl)
-					throw Object.assign(new Error("Track cover is unavailable"), {
-						code: "COVER_UNAVAILABLE",
-					});
-				if (job.coverUrl) {
-					const coverController = new AbortController();
-					const abortCover = () => coverController.abort();
-					signal?.addEventListener?.("abort", abortCover, { once: true });
-					if (signal?.aborted) abortCover();
-					const coverTimeout = setTimeout(abortCover, 10000);
-					try {
-						coverData = await fetchBinaryWithProgress(job.coverUrl, {
-							// Covers are public assets; credentials make wildcard CORS fail.
-							credentials: "omit",
-							signal: coverController.signal,
-							idleTimeoutMs: 5000,
-						});
-					} catch (error) {
-						if (signal?.aborted) throw error;
-						if (job.requireCover)
-							throw Object.assign(new Error("Track cover could not be loaded"), {
-								code: "COVER_FETCH_FAILED",
-							});
-					} finally {
-						clearTimeout(coverTimeout);
-						signal?.removeEventListener?.("abort", abortCover);
-					}
-				}
-				if (job.requireCover && !coverData?.byteLength)
-					throw Object.assign(new Error("Track cover is empty"), {
-						code: "COVER_FETCH_FAILED",
-					});
+				const coverData = await fetchCover(job, signal);
+				if (coverData) metadata.coverData = coverData;
 				try {
-					finalBytes = core.tagAudioBuffer(
-						videoBytes,
-						{
-							...job.metadata,
-							...(coverData
-								? { coverData: new Uint8Array(coverData) }
-								: {}),
-						},
-						actualContainer,
-					);
+					finalBytes = core.tagAudioBuffer(videoBytes, metadata, actualContainer);
 				} catch (error) {
-					if (!job.requireCover && coverData && error?.code === "COVER_IMAGE_UNSUPPORTED") {
-						finalBytes = core.tagAudioBuffer(videoBytes, job.metadata, actualContainer);
-					} else {
-						if (!error?.code)
-							error.code = actualContainer === "flac" ? "FLAC_TAG_FAILED" : "ID3_TAG_FAILED";
-						throw error;
-					}
+					error.code ||= actualContainer === "flac" ? "FLAC_TAG_FAILED" : "ID3_TAG_FAILED";
+					throw error;
 				}
-			} else if (
-				globalThis.appYaMp4?.injectMetadata &&
-				(job.container === "mp4" || !job.container)
-			) {
-				finalBytes = globalThis.appYaMp4.injectMetadata(
-					videoBytes,
-					metadata,
-				);
+			} else if (tagVideo) {
+				finalBytes = globalThis.appYaMp4.injectMetadata(videoBytes, metadata);
 			} else {
 				finalBytes = videoBytes;
 			}
@@ -939,7 +953,7 @@
 			const handoff = await saveOutput(finalBytes, {
 				task: outputTask,
 				filename: outputTask.filename || "media.bin",
-				mimeType: outputTask.mime,
+				mimeType: isAudioExtract ? "audio/mp4" : isMux || tagVideo ? "video/mp4" : outputTask.mime,
 				signal,
 				runId,
 			});

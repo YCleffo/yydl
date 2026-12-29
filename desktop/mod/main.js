@@ -146,6 +146,7 @@ function initAppYa() {
 
     const wallpaper = createWallpaper(electron, storage, broadcast);
     const downloadManager = new DownloadManager(api, storage, {
+        onAudioReady: id => broadcast("appya:lyrics:available", id),
         onProgress: (progress) => {
             broadcast("appya:download:progress-event", progress);
         },
@@ -220,13 +221,20 @@ function initAppYa() {
     const recognizer = createRecognizer();
     app.once("before-quit", recognizer.close);
     const modelArchive = path.join(modDir, "tinyasr.asar");
+    ipcMain.handle("appya:lyrics:audio", async (event, id) => {
+        assertTrustedSender(event);
+        const settings = storage.getSettings();
+        const key = trackId(id);
+        if (!settings.externalLyrics || !settings.lyricsAnalysis || !key) return null;
+        return downloadManager.readLyricsAudio(key);
+    });
     ipcMain.handle("appya:lyrics:recognize", (event, frame) => {
         assertTrustedSender(event);
         const settings = storage.getSettings();
         return settings.externalLyrics && settings.lyricsAnalysis
             ? recognizer.run(modelArchive, frame) : null;
     });
-    const lookupLyrics = createLyricsLookup();
+    const lookupLyrics = createLyricsLookup(globalThis.fetch, { reportInstrumental: true });
     ipcMain.handle("appya:lyrics:lookup", async (event, metadata) => {
         assertTrustedSender(event);
         if (!storage.getSettings().externalLyrics) return null;

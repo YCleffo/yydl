@@ -26,7 +26,7 @@ function prepareCleanFixture(sourcePath, targetPath, backupDir) {
 	if (isPatched) {
 		clean = null;
 		const names = fs.existsSync(backupDir) ? fs.readdirSync(backupDir) : [];
-		for (const name of names.filter((name) => name.endsWith(".bak"))) {
+		for (const name of names.filter(file => file.endsWith(".bak"))) {
 			const backup = fs.readFileSync(path.join(backupDir, name));
 			if (
 				backup.length < BACKUP_HEADER_SIZE ||

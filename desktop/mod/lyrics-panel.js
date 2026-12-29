@@ -5,7 +5,7 @@
     function createLyricsPanel(doc) {
         let panel, caption, toggle, rows, details, timer, start, base, last;
         let current, active, trackId, button, timeout, clock, mode = "hidden";
-        let leaving, search, restoreFull, genius;
+        let leaving, search, restoreFull, genius, retry, retryLookup;
         function stopSlide() {
             leaving?.remove();
             leaving = null;
@@ -88,8 +88,14 @@
             toggle.hidden = details.hidden = find;
             genius.hidden = !find || !search?.openGenius;
         }
+        function searchStatus() {
+            if (search.instrumental) return "Инструментальная композиция";
+            if (search.draft?.offline?.started) return "Локальный анализ · " + search.draft.progress + "%";
+            if (search.pending) return "Ищу текст…";
+            return search.draft?.listening ? "Распознаю слова…" : "Текст не найден";
+        }
         function showSearch() {
-            caption.textContent = search.pending ? "Ищу текст…" : "Текст не найден";
+            caption.textContent = searchStatus();
             select("search");
         }
         function mount() {
@@ -102,7 +108,7 @@
                 event.stopPropagation();
                 if (search) {
                     if (mode === "search" && search.pending) return select("hidden");
-                    search.run();
+                    if (!search.instrumental && !search.draft?.offline) search.run();
                     showSearch();
                     return;
                 }
@@ -131,6 +137,12 @@
                 if (opened) select("hidden");
                 else caption.textContent = "Не удалось открыть Genius";
             };
+            retry = append("button", header);
+            retry.type = "button";
+            retry.className = "appYa-lyrics-retry";
+            retry.onclick = () => retryLookup?.run();
+            retry.hidden = true;
+            retry.textContent = "Искать текст";
             edit = append("button", header);
             edit.type = "button";
             edit.className = "appYa-lyrics-edit";
@@ -234,7 +246,7 @@
                     clearTimeout(timer);
                     panel.remove();
                     button.remove();
-                    panel = button = current = active = last = timing = search = null;
+                    panel = button = current = active = last = timing = search = retryLookup = null;
                     restoreFull = false;
                     if (mode !== "full") mode = "hidden";
                 }
@@ -242,7 +254,13 @@
             }
             if (!panel) mount();
             attachButton();
-            if (lookup) {
+            retryLookup = lyrics?.draft ? lookup : null;
+            if (retry.hidden !== !retryLookup) retry.hidden = !retryLookup;
+            if (retryLookup && retry.disabled !== Boolean(retryLookup.pending)) {
+                retry.disabled = Boolean(retryLookup.pending);
+                retry.textContent = retry.disabled ? "Ищу…" : "Искать текст";
+            }
+            if (lookup && !lyrics?.draft) {
                 if (search !== lookup) {
                     restoreFull = mode === "full" || restoreFull;
                     search = lookup;
@@ -252,6 +270,10 @@
                     setAction(true);
                     select("hidden");
                 } else if (mode === "search" && !lookup.pending && !timeout) showSearch();
+                else if (mode === "search" && lookup.draft?.offline?.started) {
+                    const message = searchStatus();
+                    if (caption.textContent !== message) caption.textContent = message;
+                }
                 return;
             }
             if (current !== lyrics || track.id !== trackId) {
@@ -271,12 +293,15 @@
                 if (requested) select("full");
                 else if (found || changed || !panel.dataset.mode) select(changed && mode !== "full" ? "compact" : mode);
             }
-            analysisBar.hidden = !timing;
+            if (analysisBar.hidden !== !timing) analysisBar.hidden = !timing;
             if (timing) {
-                edit.disabled = Boolean(timing.running);
+                const busy = Boolean(timing.running || timing.offline);
+                if (edit.disabled !== busy) edit.disabled = busy;
+                if (analyze.disabled !== Boolean(timing.offline)) analyze.disabled = Boolean(timing.offline);
                 const title = timing.running ? "Отменить" : "Анализировать";
                 if (analyze.textContent !== title) analyze.textContent = title;
-                const line = timing.status || (timing.listening ? timing.marks.length + " / " + current.lines.length : "");
+                const line = timing.offline ? "Локальный анализ · " + (timing.progress || 0) + "%" :
+                    timing.status || (timing.listening ? timing.marks.length + " / " + current.lines.length : "");
                 if (status.textContent !== line) status.textContent = line;
             }
             if (!track.seek && last?.position === track.position && last.playing === track.playing && last.speed === track.speed) return;

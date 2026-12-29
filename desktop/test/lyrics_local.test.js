@@ -1,0 +1,259 @@
+"use strict";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const { setImmediate: flush } = require("node:timers/promises");
+const { createLyricsLookup } = require("../mod/lyrics");
+const { createTranscript, createLocalAnalyzer } = require("../mod/lyrics-local");
+const { createAudioAnalyzer } = require("../mod/lyrics-audio");
+const { observePlayer } = require("../mod/wallpaper-player");
+const { normalizeUpdate } = require("../mod/wallpaper");
+const { DownloadManager } = require("../mod/downloader");
+
+const row = "Первое учебное предложение";
+const words = row.split(" ").map((text, i) => ({ text, start: 1 + .4 * i, end: 1.3 + .4 * i }));
+const plain = { provider: "Песни.net", estimated: true, lines: [{ text: row, fromSec: 0 }] };
+const track = { id: "2", title: "Тест", artist: "Студия", duration: 16 };
+const audio = { sampleRate: 16000, numberOfChannels: 2, duration: track.duration,
+    getChannelData: ch => new Float32Array(16000 * track.duration).fill(ch ? .25 : .5) };
+
+test("offline pass mixes stereo, keeps a short tail and invalidates a late reply", async t => {
+    mockAudio(t);
+    const target = createTranscript(track);
+    const lengths = [];
+    let active = true;
+    const analyzeLyricsAudio = createAudioAnalyzer(async () => new ArrayBuffer(16), async frame => {
+        assert.equal(frame.language, "ru");
+        assert.equal(new Float32Array(frame.pcm)[0], .375);
+        lengths.push(frame.pcm.byteLength / 64000);
+        if (lengths.length === 3) active = false;
+        return words;
+    });
+    await createLocalAnalyzer({ analyzeLyricsAudio })(track, target, () => active);
+    assert.deepEqual(lengths, [8, 8, 4]);
+    assert.deepEqual(target.value.lines.map(line => line.fromSec), [1, 7]);
+    assert.equal(target.scanned, undefined);
+    target.match(words, 0, 3);
+    assert.equal(target.value.lines.length, 2);
+    assert.equal(normalizeUpdate({ ...track, lyrics: target.value }).lyricsProvider, "TinyASR · черновик");
+});
+
+function mockAudio(t) {
+    const old = globalThis.OfflineAudioContext;
+    t.after(() => { if (old) globalThis.OfflineAudioContext = old; else delete globalThis.OfflineAudioContext; });
+    globalThis.OfflineAudioContext = class {
+        async decodeAudioData() { return audio; }
+    };
+}
+
+function queueFixture() {
+    const data = [1, 2, 3].map(id => ({
+        id, title: "Тест " + id, artists: [{ name: track.artist }], durationMs: 16000, isLyricsAvailable: id !== 2,
+    }));
+    const queueState = { index: { value: 0 }, order: { value: [0, 1, 2] },
+        entityList: { value: data.map(meta => ({ entity: { data: { meta } } })) } };
+    const root = { isRootModel: true, sonataState: { isPlaying: true, duration: 16, entityMeta: data[0] } };
+    const bar = { __reactFiber$test: { memoizedProps: { value: root },
+        return: { memoizedProps: { value: { state: { queueState } } } } } };
+    const doc = { querySelector: () => bar, addEventListener() {}, removeEventListener() {} };
+    return { data, queueState, root, doc };
+}
+
+for (const missing of [true, false]) {
+    test("queued audio is analyzed before playback and handed off once " + (missing ? "without any text" : "with plain lyrics"), async t => {
+        t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
+        mockAudio(t);
+        const { data, queueState, root, doc } = queueFixture();
+        const queries = [], reads = [], updates = [];
+        let change, finish, frames = 0;
+        const recognizeLyrics = async frame => {
+            if (!frame) return true;
+            frames++;
+            if (frames === 1) return new Promise(resolve => { finish = resolve; });
+            return [];
+        };
+        observePlayer({
+            getSettings: async () => ({ wallpaper: true }),
+            onSettingsChanged(fn) { change = fn; },
+            lookupLyrics: async q => { queries.push(q); return missing ? null : plain; },
+            analyzeLyricsAudio: createAudioAnalyzer(async id => { reads.push(id); return new ArrayBuffer(16); }, recognizeLyrics),
+            recognizeLyrics,
+            sendWallpaper: x => updates.push(x),
+        }, doc);
+        await flush();
+        assert.equal(frames, 1);
+        assert.deepEqual(reads, ["2"]);
+        assert.ok(!updates.some(update => update.lyrics));
+        root.sonataState.entityMeta = data[1];
+        queueState.index.value = 1;
+        t.mock.timers.tick(250);
+        finish(words);
+        await flush();
+        t.mock.timers.tick(500);
+        const result = updates.findLast(update => update.lyrics).lyrics;
+        assert.equal(result.lines[0].fromSec, 1);
+        assert.equal(result.lines[0].text, row);
+        assert.equal(result.provider, missing ? "TinyASR · черновик" : plain.provider);
+        assert.equal(frames, missing ? 3 : 1);
+        assert.deepEqual(reads, ["2"]);
+        assert.deepEqual(queries, [{ title: "Тест 2", artist: track.artist, duration: 16 }]);
+        if (missing) {
+            root.sonataState.entityMeta = data[0];
+            queueState.index.value = 0;
+            t.mock.timers.tick(250);
+            await flush();
+            root.sonataState.entityMeta = data[1];
+            queueState.index.value = 1;
+            t.mock.timers.tick(250);
+            assert.equal(updates.findLast(item => item.lyrics).lyrics, result);
+            assert.equal(frames, 3, "a completed local draft is reused on repeat");
+            assert.deepEqual(reads, ["2"]);
+        }
+        root.fullscreenPlayer = { syncLyrics: { currentTrackId: 2, isResolved: true, lines: [{ text: "Родной", fromSec: 3 }] } };
+        t.mock.timers.tick(250);
+        assert.equal(updates.at(-1).lyrics.lines[0].text, "Родной");
+        change({ wallpaper: false, externalLyrics: false });
+    });
+}
+
+test("a slow catalog response transfers a running background pass to plain lyrics", async t => {
+    t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
+    const { data, queueState, root, doc } = queueFixture();
+    const reads = [], updates = [];
+    let lookup, deliver, settings;
+    observePlayer({
+        getSettings: async () => ({ wallpaper: true }),
+        onSettingsChanged(fn) { settings = fn; },
+        lookupLyrics: () => new Promise(resolve => { lookup = resolve; }),
+        recognizeLyrics: async () => true,
+        analyzeLyricsAudio: async (request, report) => {
+            reads.push(request.id);
+            assert.ok(report(words, 0, 8, 50));
+            await new Promise(resolve => { deliver = resolve; });
+            report(words, 6, 8, 100);
+            return true;
+        },
+        sendWallpaper: update => updates.push(update),
+    }, doc);
+    await flush();
+    assert.deepEqual(reads, ["2"], "local analysis starts before a catalog response");
+    lookup({ ...plain, lines: [...plain.lines, { text: row, fromSec: 7 }] });
+    await flush();
+    root.sonataState.entityMeta = data[1];
+    queueState.index.value = 1;
+    t.mock.timers.tick(250);
+    deliver();
+    await flush();
+    t.mock.timers.tick(250);
+    const result = updates.findLast(item => item.lyrics).lyrics;
+    assert.equal(result.provider, plain.provider);
+    assert.equal(result.adjusted, "voice");
+    assert.deepEqual(result.lines.map(line => line.fromSec), [1, 7]);
+    assert.deepEqual(reads, ["2"]);
+    settings({ externalLyrics: false });
+});
+
+test("the first live window runs during a slow lookup and aligns a late text without replay", async t => {
+    t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
+    const ctx = { sampleRate: 48000, state: "running", currentTime: 0,
+        createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.1) }) };
+    const element = { currentTime: 0, readyState: 4, playbackRate: 1,
+        __appYaSourceNode: { context: ctx, connect() {}, disconnect() {} } };
+    const meta = { id: 2, title: track.title, artists: [{ name: track.artist }] };
+    const root = { isRootModel: true, sonataState: { isPlaying: true, duration: 16, entityMeta: meta } };
+    const controller = { state: { queueState: {}, currentMediaPlayer: { value: { currentAudioElement: { value: element } } } } };
+    const bar = { __reactFiber$test: { memoizedProps: { value: root }, return: { memoizedProps: { value: controller } } } };
+    const doc = { querySelector: () => bar, addEventListener() {}, removeEventListener() {} };
+    const updates = [], frames = [];
+    let finish, settings;
+    observePlayer({
+        getSettings: async () => ({ wallpaper: true }),
+        onSettingsChanged(fn) { settings = fn; },
+        onWallpaperSpectrum(fn) { fn(false); },
+        lookupLyrics: () => new Promise(resolve => { finish = resolve; }),
+        recognizeLyrics: async frame => { frames.push(frame.pcm.byteLength / 64000); return words; },
+        sendWallpaper: update => updates.push(update),
+    }, doc);
+    await flush();
+    for (let i = 0; i < 10; i++) {
+        ctx.currentTime += .25;
+        element.currentTime = ctx.currentTime;
+        t.mock.timers.tick(250);
+        await flush();
+    }
+    assert.deepEqual(frames, [2.25]);
+    assert.equal(updates.findLast(item => item.lyrics).lyrics.draft, true);
+    finish(plain);
+    await flush();
+    const approved = updates.findLast(item => item.lyrics).lyrics;
+    assert.equal(approved.provider, plain.provider);
+    assert.equal(approved.adjusted, "voice");
+    assert.equal(approved.lines[0].fromSec, 1);
+    assert.equal(element.currentTime, 2.5);
+    assert.equal(element.playbackRate, 1);
+    settings({ wallpaper: false, lyricsAnalysis: false });
+});
+
+test("a completed download can supply the next track after an earlier miss and a changed queue invalidates it", async t => {
+    t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
+    const { queueState, doc } = queueFixture();
+    let ready, report, settings;
+    const reads = [];
+    observePlayer({
+        getSettings: async () => ({}), onSettingsChanged(fn) { settings = fn; },
+        onLyricsAudioReady(fn) { ready = fn; },
+        lookupLyrics: async () => null, recognizeLyrics: async () => true,
+        analyzeLyricsAudio: async (request, callback) => {
+            reads.push(request.id);
+            report = callback;
+            if (reads.length === 2) await flush();
+            return false;
+        },
+    }, doc);
+    await flush();
+    ready("3");
+    ready("2");
+    await Promise.resolve();
+    assert.deepEqual(reads, ["2", "2"]);
+    assert.equal(report(), true);
+    queueState.order.value = [0, 2, 1];
+    t.mock.timers.tick(250);
+    assert.equal(report(words, 0, 8, 50), false);
+    settings({ lyricsAnalysis: false, externalLyrics: false });
+});
+
+test("instrumental classification survives lookup and slow catalog requests are cancelled", async () => {
+    const instrumental = createLyricsLookup(async () => Response.json([{
+        id: 8, trackName: track.title, artistName: track.artist, duration: 16, instrumental: true,
+    }]), { reportInstrumental: true });
+    assert.deepEqual(await instrumental(track), { instrumental: true });
+    let slow;
+    const lookup = createLyricsLookup(async (url, { signal }) => {
+        const host = new URL(url).hostname;
+        if (host === "www.pesni.net") {
+            slow = signal;
+            return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+        }
+        if (host === "api.lyrics.ovh") return Response.json({ lyrics: row });
+        return new Response(null, { status: 404 });
+    });
+    assert.equal((await lookup(track)).provider, "lyrics.ovh");
+    assert.equal(slow.aborted, true);
+});
+
+test("only an unchanged file for an exact completed track ID is readable", async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appya-local-test-"));
+    const file = path.join(dir, "test.mp3");
+    t.after(() => { fs.unlinkSync(file); fs.rmdirSync(dir); });
+    fs.writeFileSync(file, "sample");
+    const manager = new DownloadManager({}, { getSettings: () => ({}) });
+    const { dev, ino, mtimeMs, size } = fs.statSync(file);
+    manager.localAudio.set("2", { path: file, dev, ino, mtimeMs, size });
+    assert.equal(await manager.readLyricsAudio(file), null);
+    assert.equal(Buffer.from(await manager.readLyricsAudio("2")).toString(), "sample");
+    fs.writeFileSync(file, "changed");
+    assert.equal(await manager.readLyricsAudio("2"), null);
+});

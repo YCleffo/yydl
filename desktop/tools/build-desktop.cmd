@@ -48,7 +48,7 @@ if errorlevel 1 (
     goto :fail
 )
 
-call node --test --test-concurrency=1 test/wallpaper.test.js test/lyrics.test.js test/lyrics_timing.test.js
+call node --test --test-concurrency=1 test/wallpaper.test.js test/lyrics.test.js test/lyrics_timing.test.js test/lyrics_local.test.js
 if errorlevel 1 (
     echo [ERROR] Desktop wallpaper or lyric tests failed!
     goto :fail

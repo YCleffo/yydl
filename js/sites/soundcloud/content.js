@@ -11,7 +11,6 @@
 	const sites = (globalThis.appYaSites = globalThis.appYaSites || {});
 	const main = globalThis.appYaSoundcloudMain;
 	const LOG_PREFIX = "[yydl/SoundCloud:Content]";
-	console.info(`${LOG_PREFIX} SoundCloud content script loaded on`, globalThis.location?.href);
 
 	core.assertCapabilities(
 		[
@@ -203,7 +202,6 @@
 		},
 
 		async downloadTrack(trackUrlOrId, button = null, options = {}) {
-			console.info(`${LOG_PREFIX} downloadTrack started for:`, trackUrlOrId);
 			const key = this.trackKey(trackUrlOrId);
 			if (this.pendingTracks.get(key)?.state === "resolving") return { success: true, pending: true };
 			const known = this.jobsByTrack.get(String(this.trackIdsByUrl.get(key)));
@@ -213,24 +211,15 @@
 				if (button) core.setDownloadButtonState(button, "loading");
 				this.updateButtons();
 				const clientId = await main.getClientId();
-				console.info(`${LOG_PREFIX} Using client_id:`, clientId);
 				const track = await main.resolveTrack(trackUrlOrId, clientId);
 				if (!track)
 					throw new Error(
 						"Не удалось получить данные трека SoundCloud",
 					);
-				console.info(
-					`${LOG_PREFIX} Track resolved: #${track.id} "${track.title}" by ${track.user?.username}`,
-				);
 
 				const stream = await main.resolveMediaStream(track, clientId);
 				if (!stream?.streamUrl)
 					throw new Error("Не удалось получить аудиопоток трека");
-				console.info(
-					`${LOG_PREFIX} Media stream resolved: ${stream.container} (${stream.ext}), isBlob: ${Boolean(
-						stream.blob,
-					)}`,
-				);
 
 				const entity = main.buildTrackMediaEntity(
 					track,
@@ -254,15 +243,10 @@
 				if (!task)
 					throw new Error("Не удалось составить план загрузки трека");
 
-				console.info(`${LOG_PREFIX} Download task planned: "${task.filename}"`);
-
 				if (button) {
 					core.showToast?.("Скачивание трека начато…");
 				}
 
-				console.info(
-					`${LOG_PREFIX} Enqueuing download task to Core background queue...`,
-				);
 				const session = this.getSession();
 				if (core.jobState.isTerminal(session.getJob?.())) {
 					session.setJob(null);
@@ -270,7 +254,6 @@
 				this.jobsByTrack.delete(String(track.id));
 				const result = await session.enqueuePlan(task);
 				this.pendingTracks.delete(key);
-				console.info(`${LOG_PREFIX} Task accepted by Core session:`, result);
 				if (button && !button.classList.contains("yyidl-sc-player-button")) {
 					core.setDownloadButtonState(button, "loading");
 				}
@@ -278,7 +261,7 @@
 				return result;
 			} catch (err) {
 				this.pendingTracks.set(key, { state: "failed", phase: "failed" });
-				console.error(`${LOG_PREFIX} downloadTrack error:`, err);
+				console.error(`${LOG_PREFIX} downloadTrack error:`, err?.code || err?.name);
 				if (button && !button.classList.contains("yyidl-sc-player-button")) {
 					core.setDownloadButtonState(button, "error");
 					setTimeout(() => {
@@ -327,7 +310,8 @@
 							source: this.id, title, author, kind: "audio", ext: "mp3",
 							outputFolder: collection.outputFolder, index: item.index, numberingTracks: true,
 						}),
-						metadata: item.metadata, coverUrl: item.coverUrl, requireCover: item.requireCover,
+						metadata: item.metadata, coverUrl: item.coverUrl, coverAlternatives: item.coverAlternatives,
+						requireCover: item.requireCover,
 						processors: [{ type: "audio-tag" }],
 					});
 					if (task) plans.push(task);
@@ -387,10 +371,6 @@
 					e.stopPropagation();
 					if (playerBtn.disabled) return;
 					const playingHref = this.getPlayingTrackHref();
-					console.info(
-						`${LOG_PREFIX} Player download button clicked. Track URL:`,
-						playingHref,
-					);
 					if (!playingHref) {
 						console.warn(
 							`${LOG_PREFIX} Player download button clicked, but playing track link was not found in DOM`,

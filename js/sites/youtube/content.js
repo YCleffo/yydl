@@ -1198,7 +1198,6 @@
 					...original,
 					kind,
 					metadata: entity.metadata,
-					embedVideoMetadata: false,
 				};
 				task = core.downloadPlanner.plan({
 					entity,
@@ -1235,7 +1234,7 @@
 			let button = matches.shift();
 			for (const extra of matches) extra.remove();
 			if (!button) {
-				button = appYaCore.createActionButton({
+				button = core.createActionButton({
 					downloadType: name,
 					className: `yyidl-download-button youtube-${kind}-button`,
 					ariaLabel:
@@ -1244,13 +1243,13 @@
 							: "Скачать видео",
 					title:
 						kind === "thumbnail" ? "Форматы и обложка" : "Скачать",
-					icons: appYa.icons,
+					icons: globalThis.appYa.icons,
 				});
 				button.type = "button";
 				const reference = actionRoot.querySelector?.(
 					"button.yt-spec-button-shape-next, yt-button-view-model button, ytd-button-renderer button",
 				);
-				appYaCore.copyNativeButtonClasses(button, reference, {
+				core.copyNativeButtonClasses(button, reference, {
 					exclude: ["disabled", "selected", "active", "focused"],
 				});
 				button.setAttribute("data-appya-source", "youtube");

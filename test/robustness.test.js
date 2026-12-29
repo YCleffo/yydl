@@ -148,7 +148,7 @@ describe("download-manager processQueue reentrance", () => {
 			mediaJobTracker: {
 				async queue() {},
 				async updateProgress() {},
-				async fail(t, e) { manager.recordBatchTerminal(t.taskId, "failed"); },
+				async fail(t) { manager.recordBatchTerminal(t.taskId, "failed"); },
 			},
 			chrome: {
 				action: { setBadgeText() {}, setBadgeBackgroundColor() {} },

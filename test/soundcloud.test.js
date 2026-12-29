@@ -11,6 +11,7 @@ function createTestContext(overrides = {}) {
 	const context = vm.createContext({
 		messageListeners,
 		URL,
+		URLSearchParams,
 		console,
 		setTimeout,
 		clearTimeout,
@@ -72,6 +73,37 @@ function createTestContext(overrides = {}) {
 }
 
 describe("SoundCloud Integration Tests", () => {
+	test("captured playlists hydrate missing IDs once and preserve richer metadata in feed order", async () => {
+		const requests = [];
+		const ctx = createTestContext({
+			fetch: async url => {
+				requests.push(new URL(url).searchParams.get("ids"));
+				return { ok: true, json: async () => [{ id: 2, title: "Two", media: { transcodings: [] } }] };
+			},
+		});
+		vm.runInContext("globalThis.addEventListener = (name, fn) => { if (name === 'message') globalThis.receive = fn; }", ctx);
+		vm.runInContext(fs.readFileSync(path.join(root, "js/sites/soundcloud/main.js"), "utf8"), ctx);
+		const main = ctx.appYaSoundcloudMain;
+		const send = (type, data) => {
+			ctx.event = { source: "yyidl-sc-capture", type, data };
+			vm.runInContext("receive({ source: globalThis, data: event })", ctx);
+		};
+		send("track", { id: 1, title: "One", media: { transcodings: [{}] }, release_year: 1998,
+			created_at: "2026-10-12", publisher_metadata: { artist: "Original" }, permalink_url: "https://soundcloud.com/user/one" });
+		send("playlist", { id: 8, tracks: [{ id: 1 }, { id: 2 }, { id: "2" }] });
+		const playlist = await main.resolvePlaylist("8", "test");
+		assert.deepEqual(Array.from(playlist.tracks, track => track.title), ["One", "Two", "Two"]);
+		const full = await main.resolveTrack("https://soundcloud.com/user/one?source=test", "test");
+		assert.equal(full, playlist.tracks[0]);
+		assert.equal(full.publisher_metadata.artist, "Original");
+		assert.equal(main.buildTrackMediaEntity(full).items[0].metadata.year, "1998");
+		await main.resolvePlaylist("8", "test");
+		assert.deepEqual(requests, ["2"]);
+		for (let i = 3; i < 1100; i++) send("track", { id: i, title: "T" + i });
+		assert.ok(main.trackCache.size <= 1024);
+		assert.equal(main.trackCache.has("1"), false);
+	});
+
 	test("SoundCloud URL Policy: validates supported URLs and rejects invalid ones", () => {
 		const ctx = createTestContext();
 		const policy = ctx.appYaSoundcloudMedia.policy;
@@ -235,6 +267,8 @@ describe("SoundCloud Integration Tests", () => {
 				"https://i1.sndcdn.com/artworks-000245852005-6xcqfj-large.jpg",
 			release_date: "2017-09-25T00:00:00.000Z",
 			genre: "Hip-hop & Rap",
+			duration: 172320, bpm: 105, label_name: "Test Label", description: "Notes",
+			publisher_metadata: { isrc: "XXABC2400001", writer_composer: "Composer", album_title: "Test Album" },
 			permalink_url: "https://soundcloud.com/artist/bonni",
 			media: {
 				transcodings: [
@@ -259,16 +293,8 @@ describe("SoundCloud Integration Tests", () => {
 			"https://i1.sndcdn.com/artworks-000245852005-6xcqfj-t500x500.jpg",
 		);
 
-		// Augmented item carrying metadata and cover for audio-tagging planner
-		const item = {
-			...entity.items[0],
-			coverUrl: rawEntity.items[0].coverUrl,
-			metadata: rawEntity.items[0].metadata,
-		};
-
 		const task = core.downloadPlanner.plan({
-			entity,
-			item,
+			entity, item: entity.items[0],
 			kind: "audio",
 		});
 
@@ -286,6 +312,16 @@ describe("SoundCloud Integration Tests", () => {
 		assert.equal(task.metadata.artist, "MiyaGi");
 		assert.equal(task.metadata.year, "2017");
 		assert.equal(task.metadata.genre, "Hip-hop & Rap");
+		assert.equal(task.mime, "audio/mpeg");
+		assert.equal(task.metadata.album, "Test Album");
+		assert.equal(task.metadata.isrc, "XXABC2400001");
+		assert.equal(task.metadata.composer, "Composer");
+		assert.equal(task.metadata.publisher, "Test Label");
+		assert.equal(task.metadata.durationMs, "172320");
+		assert.equal(task.metadata.bpm, "105");
+		assert.equal(task.metadata.comment, "Notes");
+		assert.equal(task.coverAlternatives[0], mockTrack.artwork_url);
+		assert.equal(core.sources.get("soundcloud").publicMediaUrl({ pageUrl: mockTrack.permalink_url + "?secret=skip" }), mockTrack.permalink_url);
 	});
 
 	test("SoundCloud Playlist/Album Batch Planning: generates numbered tracks in subfolder", () => {
@@ -348,7 +384,7 @@ describe("SoundCloud Integration Tests", () => {
 		);
 
 		// Plan both tracks
-		const tasks = playlistEntity.items.map((item, idx) => {
+		const tasks = playlistEntity.items.map(({ index: idx }) => {
 			const trackEntity = main.buildTrackMediaEntity(
 				mockPlaylist.tracks[idx],
 				`https://cf-media.sndcdn.com/audio/track_${idx + 1}.mp3`,
@@ -990,7 +1026,7 @@ describe("SoundCloud Integration Tests", () => {
 			return encoder.encode(url.slice(-1)).buffer;
 		};
 		const result = ctx.appYaSoundcloudAudio.fetchDownloadBytes("https://cf-media.sndcdn.com/list", {
-			onProgress: (loaded, total, complete, attempt, transfer) => updates.push({ loaded, total, complete, percent: transfer?.percent }),
+			onProgress: (loaded, total, complete, _attempt, transfer) => updates.push({ loaded, total, complete, percent: transfer?.percent }),
 		});
 		while (pending.length < 4) await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(active, 4);
@@ -1005,6 +1041,29 @@ describe("SoundCloud Integration Tests", () => {
 		assert.equal(updates.at(-1).complete, true);
 	});
 
+	test("HLS removes per-segment ID3 timestamps, retains AAC and counts retries only once", async () => {
+		const { id3, id3v4, adts } = require("./fixtures/audio");
+		const ctx = createTestContext();
+		const total = id3.length + id3v4.length + 2 * adts.length;
+		const list = "https://cf-media.sndcdn.com/list";
+		ctx.appYaCore.fetchBinaryWithProgress = async (url, options) => {
+			if (url === list) return new TextEncoder().encode("#EXTM3U\na\nb\n#EXT-X-ENDLIST").buffer;
+			const chunk = Buffer.concat([url.endsWith("a") ? id3 : id3v4, adts]);
+			options.onProgress(chunk.length - 1);
+			options.onProgress(0);
+			options.onProgress(chunk.length);
+			return Uint8Array.from(chunk).buffer;
+		};
+		let final;
+		const bytes = await ctx.appYaSoundcloudAudio.fetchDownloadBytes(list, {
+			maxBytes: total, onProgress: (received, _total, complete) => { if (complete) final = received; },
+		});
+		assert.equal(final, total);
+		assert.deepEqual(Buffer.from(bytes), Buffer.concat([adts, adts]));
+		await assert.rejects(ctx.appYaSoundcloudAudio.fetchDownloadBytes(list, { maxBytes: total - 1 }),
+			{ code: "PROCESSING_SIZE_LIMIT" });
+	});
+
 	test("SoundCloud cancellation aborts every in-flight HLS segment and stops scheduling", async () => {
 		const ctx = createTestContext();
 		const signal = new AbortController();
@@ -1012,7 +1071,7 @@ describe("SoundCloud Integration Tests", () => {
 		ctx.appYaCore.fetchBinaryWithProgress = async (url, options) => {
 			if (url.endsWith("list")) return new TextEncoder().encode(`#EXTM3U\n${Array.from({ length: 8 }, (_, i) => `part-${i}`).join("\n")}\n#EXT-X-ENDLIST`).buffer;
 			started.push(options.signal);
-			await new Promise((resolve, reject) => options.signal.addEventListener("abort", () => reject(Object.assign(new Error("Cancelled"), { name: "AbortError" })), { once: true }));
+			await new Promise((_resolve, reject) => options.signal.addEventListener("abort", () => reject(Object.assign(new Error("Cancelled"), { name: "AbortError" })), { once: true }));
 		};
 		const download = ctx.appYaSoundcloudAudio.fetchDownloadBytes("https://cf-media.sndcdn.com/list", { signal: signal.signal });
 		const rejected = assert.rejects(download, { name: "AbortError" });

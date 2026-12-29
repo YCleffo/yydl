@@ -160,7 +160,7 @@ async function lyricsnetLines(fetcher, { title, artist, duration }) {
 async function requestText(fetcher, url, accept) {
     const response = await fetcher(url, {
         headers: { Accept: accept, "User-Agent": userAgent },
-        credentials: "omit", redirect: "error", signal: AbortSignal.timeout(5500),
+        credentials: "omit", redirect: "error", signal: AbortSignal.timeout(3000),
     });
     if (!response.ok || !response.body) {
         await response.body?.cancel();
@@ -188,7 +188,53 @@ async function json(fetcher, url) {
     return text ? JSON.parse(text) : null;
 }
 
-async function findLyrics(fetcher, track) {
+// A fast hit still contacts one provider. If a plain-text catalog is slow,
+// start the next one after a short head start and stop outstanding requests
+// as soon as a verified result is available.
+async function findPlain(fetcher, track) {
+    const { artist, title, duration } = track;
+    const providers = [];
+    if (/[а-яё]/i.test(artist + title)) providers.push(["Песни.net", pesniLines], ["Lyricsnet", lyricsnetLines]);
+    providers.push(["lyrics.ovh", async request => {
+        const url = "https://api.lyrics.ovh/v1/" + encodeURIComponent(artist) + "/" + encodeURIComponent(title);
+        const data = await json(request, url);
+        return estimatedLines(data?.lyrics, duration);
+    }]);
+    const stop = new AbortController();
+    const deadline = AbortSignal.timeout(4000);
+    const request = (url, options) => {
+        const signal = AbortSignal.any([options.signal, stop.signal, deadline]);
+        signal.throwIfAborted();
+        return fetcher(url, { ...options, signal });
+    };
+    return new Promise(resolve => {
+        let next = 0, active = 0, timer;
+        function finish(value) {
+            clearTimeout(timer);
+            stop.abort();
+            resolve(value);
+        }
+        function start() {
+            clearTimeout(timer);
+            if (stop.signal.aborted) return;
+            if (next === providers.length) {
+                if (!active) finish(null);
+                return;
+            }
+            const [provider, search] = providers[next++];
+            active++;
+            if (next < providers.length) timer = setTimeout(start, 300);
+            search(request, track).catch(() => []).then(lines => {
+                active--;
+                if (lines.length) finish({ lines, provider, estimated: true });
+                else start();
+            });
+        }
+        start();
+    });
+}
+
+async function findLyrics(fetcher, track, instrumental) {
     const { artist, title, duration } = track;
     const search = new URL("https://lrclib.net/api/v2/search");
     search.searchParams.set("track_name", title);
@@ -198,7 +244,8 @@ async function findLyrics(fetcher, track) {
         const candidates = records.filter(record => Number.isSafeInteger(record?.id) && matches(record, track))
             .sort((a, b) => Number(!!b.hasSyncedLyrics) - Number(!!a.hasSyncedLyrics) ||
                 Math.abs(a.duration - duration) - Math.abs(b.duration - duration));
-        if (candidates[0]?.instrumental) return null;
+        if (candidates[0]?.instrumental) return instrumental;
+        let fallback;
         for (const candidate of candidates.slice(0, 2)) {
             if (!candidate.hasSyncedLyrics && !candidate.hasPlainLyrics) continue;
             const record = await json(fetcher, "https://lrclib.net/api/get/" + candidate.id).catch(() => null);
@@ -206,23 +253,16 @@ async function findLyrics(fetcher, track) {
             const lines = parseLrc(record.syncedLyrics, duration);
             if (lines.length) return { lines, provider: "LRCLIB", estimated: false };
             const plain = estimatedLines(record.plainLyrics, duration);
-            if (plain.length) return { lines: plain, provider: "LRCLIB", estimated: true };
+            if (plain.length) fallback ||= { lines: plain, provider: "LRCLIB", estimated: true };
+            if (fallback && !candidates[1]?.hasSyncedLyrics) break;
         }
+        if (fallback) return fallback;
     }
-    if (/(?:\binstrumental\b|инструментал|минусовка)/i.test(title)) return null;
-    if (/[а-яё]/i.test(artist + title)) {
-        const lines = await pesniLines(fetcher, track).catch(() => []);
-        if (lines.length) return { lines, provider: "Песни.net", estimated: true };
-        const catalog = await lyricsnetLines(fetcher, track).catch(() => []);
-        if (catalog.length) return { lines: catalog, provider: "Lyricsnet", estimated: true };
-    }
-    const url = "https://api.lyrics.ovh/v1/" + encodeURIComponent(artist) + "/" + encodeURIComponent(title);
-    const data = await json(fetcher, url).catch(() => null);
-    const lines = estimatedLines(data?.lyrics, duration);
-    return lines.length ? { lines, provider: "lyrics.ovh", estimated: true } : null;
+    if (/(?:\binstrumental\b|инструментал|минусовка)/i.test(title)) return instrumental;
+    return findPlain(fetcher, track);
 }
 
-function createLyricsLookup(fetcher = globalThis.fetch) {
+function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = false } = {}) {
     const cache = new Map();
     const pending = new Map();
     return async input => {
@@ -234,7 +274,8 @@ function createLyricsLookup(fetcher = globalThis.fetch) {
         const entry = cache.get(id);
         if (entry?.expires > Date.now() && (entry.value || input.retry !== true)) return entry.value;
         if (pending.size >= 3) return null;
-        const task = findLyrics(fetcher, { artist, title, duration }).catch(() => null).then(value => {
+        const result = findLyrics(fetcher, { artist, title, duration }, reportInstrumental ? { instrumental: true } : null);
+        const task = result.catch(() => null).then(value => {
             pending.delete(id);
             if (cache.size >= 64) cache.delete(cache.keys().next().value);
             cache.set(id, { value, expires: Date.now() + (value ? 3600000 : 120000) });

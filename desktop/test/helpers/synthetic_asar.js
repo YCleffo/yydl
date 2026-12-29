@@ -55,7 +55,6 @@ function buildSyntheticAsar({
 			hash: indexHash,
 		},
 	};
-	currentOffset += indexBuf.length;
 
 	const headerObj = { files };
 	const jsonBuf = Buffer.from(JSON.stringify(headerObj), "utf8");

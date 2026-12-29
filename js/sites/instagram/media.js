@@ -674,7 +674,7 @@
 			}
 		}
 		for (const rep of parseDashManifest(item?.video_dash_manifest).filter(
-			(rep) => rep.kind === "audio",
+			(candidate) => candidate.kind === "audio",
 		)) {
 			if (seen.has(rep.url)) continue;
 			seen.add(rep.url);

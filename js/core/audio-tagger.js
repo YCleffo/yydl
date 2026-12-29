@@ -51,6 +51,14 @@
 			["GENRE", metadata.genre],
 			["TRACKNUMBER", metadata.trackNumber],
 			["TRACKTOTAL", metadata.trackTotal],
+			["ALBUMARTIST", metadata.albumArtist],
+			["COMPOSER", metadata.composer],
+			["ORGANIZATION", metadata.publisher],
+			["COPYRIGHT", metadata.copyright],
+			["ISRC", metadata.isrc],
+			["BPM", metadata.bpm],
+			["COMMENT", metadata.comment],
+			["URL", metadata.sourceUrl],
 		]
 			.filter(
 				([, value]) =>
@@ -131,8 +139,17 @@
 
 		if (Writer) {
 			const writer = new Writer(uint8Data);
-			if (metadata.title) {
-				writer.setFrame("TIT2", String(metadata.title));
+			for (const [frame, value] of [
+				["TIT2", metadata.title], ["TALB", metadata.album], ["TPE2", metadata.albumArtist],
+				["TPUB", metadata.publisher], ["TCOP", metadata.copyright], ["WOAS", metadata.sourceUrl],
+			]) if (value) writer.setFrame(frame, String(value));
+			if (metadata.composer) writer.setFrame("TCOM", [String(metadata.composer)]);
+			if (metadata.comment) writer.setFrame("COMM", { language: "und", description: "", text: String(metadata.comment) });
+			const isrc = String(metadata.isrc || "").replace(/[-\s]/g, "").toUpperCase();
+			if (/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc)) writer.setFrame("TSRC", isrc);
+			for (const [frame, value] of [["TLEN", metadata.durationMs], ["TBPM", metadata.bpm]]) {
+				const n = Math.round(Number(value));
+				if (Number.isSafeInteger(n) && n > 0) writer.setFrame(frame, n);
 			}
 			if (metadata.artist) {
 				const artists = Array.isArray(metadata.artist)
@@ -140,12 +157,7 @@
 					: [String(metadata.artist)];
 				writer.setFrame("TPE1", artists);
 			}
-			if (metadata.album) {
-				writer.setFrame("TALB", String(metadata.album));
-			}
-			if (metadata.year != null && metadata.year !== "") {
-				writer.setFrame("TYER", Number(metadata.year) || metadata.year);
-			}
+			if (/^[1-9]\d{3}$/.test(metadata.year)) writer.setFrame("TYER", Number(metadata.year));
 			if (metadata.genre) {
 				const genres = Array.isArray(metadata.genre)
 					? metadata.genre.map(String)
@@ -157,9 +169,9 @@
 					writer.setFrame("TCON", genres);
 				}
 			}
-			if (metadata.trackNumber != null && String(metadata.trackNumber).trim() !== "") {
+			if (/^[1-9]\d*$/.test(metadata.trackNumber)) {
 				const trackStr =
-					metadata.trackTotal != null && String(metadata.trackTotal).trim() !== ""
+					/^[1-9]\d*$/.test(metadata.trackTotal) && Number(metadata.trackTotal) >= Number(metadata.trackNumber)
 						? `${metadata.trackNumber}/${metadata.trackTotal}`
 						: String(metadata.trackNumber);
 				writer.setFrame("TRCK", trackStr);
@@ -199,6 +211,7 @@
 		return new Blob([finalBuffer], { type: mimeType });
 	}
 
+	core.coverMime = coverMime;
 	core.tagAudioBuffer = tagAudioBuffer;
 	core.tagFlacBuffer = tagFlacBuffer;
 	core.createTaggedAudioBlob = createTaggedAudioBlob;

@@ -140,7 +140,7 @@ function replacePopupScripts(popup, sources) {
 
 function generate(config = JSON.parse(read("config/sources.json"))) {
     const { sources, background, content, hosts, offscreen } = buildPlan(config);
-    const popup = replacePopupScripts(read("html/popup.html"), sources);
+    const popupHtml = replacePopupScripts(read("html/popup.html"), sources);
     const processing = replaceScriptBlock(read("html/media-offscreen.html"), "Offscreen", offscreen);
     for (const file of ["manifest.json", "manifest_Firefox.json"]) {
         const manifest = JSON.parse(read(file));
@@ -199,7 +199,7 @@ function generate(config = JSON.parse(read("config/sources.json"))) {
         `globalThis.appYaSourceCatalog = ${JSON.stringify(catalog, null, 2)};\n`,
     );
 
-    write("html/popup.html", popup);
+    write("html/popup.html", popupHtml);
     write("html/media-offscreen.html", processing);
     return {
         sources: sources.length,

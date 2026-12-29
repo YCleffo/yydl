@@ -91,7 +91,7 @@ test("bundled content scripts start for all four services without changing globa
 	const pkg = result.packages[0];
 	const manifest = JSON.parse(pkg.files.get("manifest.json"));
 	for (const id of ["yandex", "youtube", "instagram", "soundcloud"]) {
-		const entry = manifest.content_scripts.find((entry) => entry.world !== "MAIN" && entry.js.includes(`assets/content-${id}.js`));
+		const entry = manifest.content_scripts.find((script) => script.world !== "MAIN" && script.js.includes(`assets/content-${id}.js`));
 		const href = { yandex: "https://music.yandex.ru/", youtube: "https://www.youtube.com/watch?v=abcdefghijk", instagram: "https://www.instagram.com/p/fixture/", soundcloud: "https://soundcloud.com/artist/track" }[id];
 		const { context, listeners } = makeContext(manifest, href);
 		run(pkg, context, entry.js);

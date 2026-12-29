@@ -190,6 +190,7 @@
         "js/core/page-bridge.js",
         "js/sites/instagram/media.js",
         "js/sites/instagram/video-target.js",
+        "js/sites/instagram/player-controls.js",
         "js/sites/instagram/content.js",
         "js/extension/download-client.js"
       ],

@@ -5,7 +5,7 @@
  * Все тесты работают с реальным кодом через vm.runInContext — никаких моков логики.
  */
 
-const { test, describe } = require("node:test");
+const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -23,7 +23,7 @@ function makeManagerCtx({ concurrency = 4, tracker = null, sources = null, log =
 	const defaultTracker = {
 		async queue() {},
 		async updateProgress() {},
-		async fail(task) {},
+		async fail() {},
 	};
 	const defaultSources = new Map([
 		["yandex", { resolveRequest: async (task) => ({ ...task, deferred: false, processors: [] }) }],
@@ -164,7 +164,7 @@ test("load: 500 tasks with chaotic cancellations leave no ID leaks", async () =>
 	await tick();
 	await tick();
 	await manager.cancelBatch(batch.batchId);
-	slowRelease && slowRelease();
+	slowRelease?.();
 	const tasks2 = Array.from({ length: 100 }, (_, i) => ({
 		taskId: "load2b:" + i,
 		source: "yandex",

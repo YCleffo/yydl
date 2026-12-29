@@ -165,6 +165,7 @@ globalThis.appYaSourceCatalog = [
     "contentScripts": [
       "js/sites/instagram/media.js",
       "js/sites/instagram/video-target.js",
+      "js/sites/instagram/player-controls.js",
       "js/sites/instagram/content.js"
     ],
     "pageScripts": [

@@ -17,6 +17,36 @@
 		};
 	}
 
+	// Keep the same bounded set of public tags through page → queue → processor.
+	const tagLimits = {
+		title: 300, artist: 160, album: 160, year: 8, genre: 80, trackNumber: 10, trackTotal: 10,
+		albumArtist: 160, composer: 300, publisher: 160, copyright: 300, isrc: 20,
+		bpm: 6, durationMs: 12, comment: 5000,
+	};
+	function cleanTags(input, complete = false) {
+		const tags = {};
+		for (const [field, limit] of Object.entries(tagLimits)) {
+			const raw = input[field];
+			const value = typeof raw === "string" || Number.isFinite(raw)
+				? String(raw).replace(/\0/g, "").trim().slice(0, limit) : "";
+			if (value || (complete && ["title", "artist", "album", "year", "genre", "trackNumber", "trackTotal"].includes(field)))
+				tags[field] = value;
+		}
+		return tags;
+	}
+
+	function coverFields(input, policy) {
+		const valid = url => typeof url === "string" && url.length <= 4096 &&
+			url.startsWith("https://") && policy?.validateThumbnailUrl?.(url);
+		const urls = [input.coverUrl, ...(Array.isArray(input.coverAlternatives) ? input.coverAlternatives.slice(0, 4) : [])];
+		const [coverUrl, ...coverAlternatives] = [...new Set(urls.filter(valid))];
+		return {
+			...(coverUrl ? { coverUrl } : {}),
+			...(coverAlternatives.length ? { coverAlternatives } : {}),
+			...(input.requireCover === true ? { requireCover: true } : {}),
+		};
+	}
+
 	const TYPES = new Set(["audio", "video", "image", "gallery", "playlist"]);
 	const KINDS = new Set(["audio", "video", "image"]);
 	const ROLES = new Set(["audio", "video", "image", "muxed"]);
@@ -125,10 +155,12 @@
 		)
 			return null;
 		const id = cleanFormatId(input.id) || null;
+		const audioTrackId = cleanAudioTrackId(input.audioTrackId);
 		return {
 			role,
 			kind,
 			...(id ? { id } : {}),
+			...(audioTrackId ? { audioTrackId } : {}),
 			...(input.url ? { url: String(input.url) } : {}),
 			...(input.mime ? { mime: String(input.mime).slice(0, 120) } : {}),
 			...(input.ext
@@ -202,7 +234,7 @@
 			const seenIds = new Set();
 			for (
 				let index = 0;
-				index < input.items.slice(0, 100).length;
+				index < Math.min(input.items.length, 100);
 				index++
 			) {
 				const raw = input.items[index];
@@ -213,7 +245,7 @@
 					.trim()
 					.slice(0, 160);
 				if (!itemId || seenIds.has(itemId)) continue;
-				const representations = (raw.representations || [])
+				const representations = (Array.isArray(raw.representations) ? raw.representations : [])
 					.slice(0, 60)
 					.map((rep) => normalizeRepresentation(rep, source))
 					.filter(Boolean);
@@ -228,6 +260,8 @@
 					kind,
 					...(raw.embedVideoMetadata === false ? { embedVideoMetadata: false } : {}),
 					representations,
+					...coverFields(raw, policy),
+					...(raw.metadata && typeof raw.metadata === "object" ? { metadata: cleanTags(raw.metadata) } : {}),
 					thumbnails: Array.isArray(raw.thumbnails)
 						? raw.thumbnails
 								.slice(0, 20)
@@ -288,20 +322,8 @@
 			!Array.isArray(input.metadata)
 				? {
 						metadata: {
-							...(input.metadata.publishDate
-								? {
-										publishDate: String(
-											input.metadata.publishDate,
-										).slice(0, 32),
-									}
-								: {}),
-							...(input.metadata.description
-								? {
-										description: String(
-											input.metadata.description,
-										).slice(0, 5000),
-									}
-								: {}),
+							...cleanTags(input.metadata),
+							...textFields(input.metadata),
 							adaptiveFormats,
 							...(audioTrackId ? { audioTrackId } : {}),
 						},
@@ -444,39 +466,8 @@
 						)
 						.map((p) => ({ type: p.type }))
 				: [],
-			...(input.coverUrl && policy.validateThumbnailUrl?.(input.coverUrl)
-				? { coverUrl: String(input.coverUrl) }
-				: {}),
-			...(input.requireCover === true ? { requireCover: true } : {}),
-			...(input.metadata && typeof input.metadata === "object"
-				? {
-						metadata: {
-							title: String(input.metadata.title || "").slice(
-								0,
-								300,
-							),
-							artist: String(input.metadata.artist || "").slice(
-								0,
-								160,
-							),
-							album: String(input.metadata.album || "").slice(
-								0,
-								160,
-							),
-							year: String(input.metadata.year || "").slice(0, 8),
-							genre: String(input.metadata.genre || "").slice(
-								0,
-								80,
-							),
-							trackNumber: String(
-								input.metadata.trackNumber || "",
-							).slice(0, 10),
-							trackTotal: String(
-								input.metadata.trackTotal || "",
-							).slice(0, 10),
-						},
-					}
-				: {}),
+			...coverFields(input, policy),
+			...(input.metadata && typeof input.metadata === "object" ? { metadata: cleanTags(input.metadata, true) } : {}),
 			...(requiresMerge
 				? {
 						requiresMerge: true,

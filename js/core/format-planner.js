@@ -172,7 +172,7 @@
 			);
 		return formats[0] || null;
 	}
-	function options(item) {
+	function formatOptions(item) {
 		return list(item).map((rep) => ({
 			id: rep.id,
 			label: label(rep),
@@ -185,9 +185,10 @@
 		return /^\d{3,4}$/.test(String(value)) || value === "best" ? String(value) : fallback;
 	}
 	core.formatPlanner = {
+		maxProcessedBytes: MAX_PROCESSED_BYTES,
 		list,
 		select,
-		options,
+		options: formatOptions,
 		capability,
 		selectAudio,
 		label,

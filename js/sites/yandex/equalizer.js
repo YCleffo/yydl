@@ -361,8 +361,7 @@
 			typeof BaseAudioContext !== "undefined" &&
 				BaseAudioContext.prototype,
 			typeof AudioContext !== "undefined" && AudioContext.prototype,
-			typeof webkitAudioContext !== "undefined" &&
-				webkitAudioContext.prototype,
+			globalThis.webkitAudioContext?.prototype,
 		].filter(Boolean),
 	)) {
 		if (proto.createBiquadFilter) {

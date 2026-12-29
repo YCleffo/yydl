@@ -207,6 +207,7 @@
 						},
 					],
 					metadata: {
+						...ytMedia.recordingTags(details, microformat),
 						adaptiveFormats,
 						audioTrackId: preferredAudioTrack(),
 						publishDate,
@@ -266,9 +267,9 @@
 					return null;
 				}
 				const data = await response.json();
-				const status = data?.playabilityStatus?.status || "OK";
-				profileResults.push(`${profile.id}:${status}`);
-				return status === "OK" ? data : null;
+				const playability = data?.playabilityStatus?.status || "OK";
+				profileResults.push(`${profile.id}:${playability}`);
+				return playability === "OK" ? data : null;
 			} catch (error) {
 				profileResults.push(`${profile.id}:${error?.name || "error"}`);
 				return null;

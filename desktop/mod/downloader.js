@@ -7,6 +7,7 @@ const { pipeline } = require("node:stream/promises");
 const { randomUUID } = require("node:crypto");
 const { tagAudioBuffer, coverMime } = require("../../js/core/audio-tagger.js");
 const { inspectAudio } = require("../../js/core/audio-format.js");
+const { maxBytes: maxLyricsBytes } = require("./lyrics-audio.js");
 const ID3Writer = require("../../js/vendor/browser-id3-writer.6.0.0.js");
 const rules = require("../../js/sites/yandex/download-common.js");
 const { TaskQueue, DownloadBatch } = require("../../js/core/download-queue.js");
@@ -161,7 +162,7 @@ class DownloadQueue {
     cancelJob(jobId) {
         const job = this.jobs.get(jobId);
         if (!job?.pending) return false;
-        for (const item of this.tasks.removePending((item) => item.job === job)) {
+        for (const item of this.tasks.removePending(candidate => candidate.job === job)) {
             this.tasks.release(item);
             job.finish(item.taskId, "cancelled");
             item.reject(cancellationError());
@@ -257,6 +258,8 @@ class DownloadManager {
         this.metadataTimeoutMs = options.metadataTimeoutMs || 35000;
         this.singleTracks = new Map();
         this.collections = new Map();
+        this.localAudio = new Map();
+        this.onAudioReady = options.onAudioReady;
         this.defaultMusicDir =
             options.defaultMusicDir ||
             path.join(process.env.USERPROFILE || ".", "Music");
@@ -264,6 +267,34 @@ class DownloadManager {
             concurrency: this.storage.getSettings().downloadCount || 4,
             onProgress: options.onProgress,
         });
+    }
+
+    // The renderer can ask for a track ID only. Never read a renderer-supplied path,
+    // an incomplete download or a different file that has replaced our recording.
+    async readLyricsAudio(id) {
+        const entry = this.localAudio.get(id);
+        if (!entry || this.readingAudio || entry.size > maxLyricsBytes) return null;
+        this.readingAudio = true;
+        let file;
+        try {
+            file = await fs.promises.open(entry.path, "r");
+            const stat = await file.stat();
+            if (!stat.isFile() || stat.dev !== entry.dev || stat.ino !== entry.ino ||
+                stat.size !== entry.size || stat.mtimeMs !== entry.mtimeMs) return null;
+            const bytes = new Uint8Array(stat.size);
+            let offset = 0;
+            while (offset < stat.size) {
+                const { bytesRead } = await file.read(bytes, offset, stat.size - offset, offset);
+                if (!bytesRead) return null;
+                offset += bytesRead;
+            }
+            const after = await file.stat();
+            return after.size === stat.size && after.mtimeMs === stat.mtimeMs ? bytes.buffer : null;
+        } catch { return null; }
+        finally {
+            this.readingAudio = false;
+            await file?.close().catch(() => {});
+        }
     }
 
     getDownloadFolder(overrideFolder) {
@@ -514,6 +545,14 @@ class DownloadManager {
             signal?.throwIfAborted();
             const targetPath = resolveCollision(path.join(normalizedTargetDir, finalFilename));
             fs.renameSync(output, targetPath);
+            this.localAudio.delete(trackId);
+            if (written.size <= maxLyricsBytes) {
+                const { size, dev, ino, mtimeMs } = written;
+                this.localAudio.set(trackId, { path: targetPath, size, dev, ino, mtimeMs });
+                if (this.localAudio.size > 256) this.localAudio.delete(this.localAudio.keys().next().value);
+                // A notification failure must never turn a completed save into a failed download.
+                try { this.onAudioReady?.(trackId); } catch { }
+            }
             return {
                 success: true, trackId, filePath: targetPath, fileBytes: written.size,
                 codec, mime: file.mime, warning, bytesTotal: totalBytes || receivedBytes,

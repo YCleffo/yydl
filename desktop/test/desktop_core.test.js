@@ -10,7 +10,6 @@ const { mp3Frame, id3v4, adts, flacHeader, flacFrame, invalidAudio } = require("
 
 const {
 	StorageManager,
-	DEFAULT_SETTINGS,
 } = require("../mod/storage.js");
 const { parseOAuthHash } = require("../mod/oauth.js");
 const {
@@ -650,7 +649,7 @@ describe("AppYa Desktop Streaming & Memory Verification (Req 1, 6, 54)", () => {
 		// Intercept fs.readFileSync to ensure no whole audio track readFileSync
 		const origReadFileSync = fs.readFileSync;
 		let audioReadFileSyncAttempted = false;
-		fs.readFileSync = function (targetPath, options) {
+		fs.readFileSync = function (targetPath) {
 			const strPath = String(targetPath);
 			if (strPath.includes("appya-part") || strPath.endsWith(".mp3")) {
 				audioReadFileSyncAttempted = true;
@@ -744,7 +743,7 @@ describe("AppYa Desktop Streaming & Memory Verification (Req 1, 6, 54)", () => {
 		});
 
 		const origFetch = global.fetch;
-		global.fetch = async (url) => {
+		global.fetch = async () => {
 			return {
 				ok: true,
 				status: 200,

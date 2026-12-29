@@ -58,7 +58,7 @@
 	function normalizeArtworkUrl(url, size = "t500x500") {
 		if (!url || typeof url !== "string") return null;
 		// Typical SC artwork: ...-large.jpg or ...-t50x50.jpg -> ...-t500x500.jpg
-		return url.replace(/-(?:large|t\d+x\d+)\.([a-z0-9]+)$/i, `-${size}.$1`);
+		return url.replace(/-(?:large|t\d+x\d+)\.([a-z0-9]+)(?=[?#]|$)/i, `-${size}.$1`);
 	}
 
 	function rankTranscodings(transcodings) {
@@ -102,6 +102,11 @@
 			validateDeferredRequest: (data) =>
 				Boolean(data?.trackId || data?.url),
 			urlPolicy: soundcloudPolicy,
+			publicMediaUrl({ pageUrl }) {
+				if (!soundcloudPolicy.validatePageUrl(pageUrl)) return;
+				const { pathname } = new URL(pageUrl);
+				if (/^\/[\w-]+\/[\w-]+\/?$/.test(pathname)) return "https://soundcloud.com" + pathname;
+			},
 			filenameStrategy(params, { sanitize }) {
 				const { author, title, kind } = params;
 				const prefix = author ? `${sanitize(author, 60)} - ` : "";

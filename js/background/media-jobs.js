@@ -1,5 +1,6 @@
 (() => {
-	const stateMachine = globalThis.appYaCore.jobState;
+	const core = globalThis.appYaCore;
+	const stateMachine = core.jobState;
 	const popupPorts = new Set();
 	let lastGeneration = 0;
 	globalThis.chrome?.runtime?.onConnect?.addListener((port) => {
@@ -16,6 +17,7 @@
 			COVER_IMAGE_UNSUPPORTED: "Формат обложки не поддерживается. Файл без обложки не сохранён.",
 			AUDIO_FORMAT_UNSUPPORTED: "Сайт вернул неподдерживаемый формат аудио.",
 			MEDIA_RESPONSE_NOT_AUDIO: "Сайт не вернул аудиоданные или передал неполный файл.",
+			MEDIA_RESPONSE_NOT_VIDEO: "Сайт не вернул видео MP4 или передал неполный файл.",
 			FLAC_STREAM_INVALID: "Полученный FLAC-файл повреждён или имеет другой формат.",
 			FLAC_TAG_FAILED: "Не удалось добавить теги и обложку в FLAC-файл.",
 			ID3_TAG_FAILED: "Не удалось добавить ID3-теги и обложку в MP3-файл.",
@@ -30,7 +32,7 @@
 			NETWORK_FAILED: "Сетевая ошибка при сохранении файла браузером.",
 		};
 		const code = error?.code || (typeof error === "string" ? error : null);
-		const siteMessages = globalThis.appYaCore.sources?.get(source)?.errorMessages;
+		const siteMessages = core.sources?.get(source)?.errorMessages;
 		if (siteMessages && Object.hasOwn(siteMessages, code)) return siteMessages[code];
 		if (Object.hasOwn(messages, code)) return messages[code];
 		const message = String(error?.message || error || "");
@@ -67,7 +69,7 @@
 		blobUrlByTask: new Map(),
 
 		reserveBlob(task, tabId, blobUrl) {
-			const taskId = appYaCore.createMediaTaskId(task);
+			const taskId = core.createMediaTaskId(task);
 			if (!taskId || !blobUrl || this.blobReservations.has(blobUrl))
 				return false;
 			const timer = setTimeout(async () => {
@@ -99,7 +101,7 @@
 		},
 
 		async waitForCompletion(task) {
-			const taskId = appYaCore.createMediaTaskId(task);
+			const taskId = core.createMediaTaskId(task);
 			await this.load();
 			const job = this.jobs[taskId];
 			if (job?.state === "completed") return job;
@@ -202,13 +204,13 @@
 				} catch (_) {}
 			}
 			if (stateMachine.isTerminal(job))
-				globalThis.appYaCore.sources.get(job.source)?.onJobTerminal?.(job);
+				core.sources.get(job.source)?.onJobTerminal?.(job);
 			this.notifyPopup(job);
 			return job;
 		},
 
 		async updateProgress(task, data = {}) {
-			const taskId = appYaCore.createMediaTaskId(task);
+			const taskId = core.createMediaTaskId(task);
 			if (!taskId) return null;
 			await this.load();
 			const job = this.jobs[taskId];
@@ -233,7 +235,7 @@
 		},
 
 		async queue(task, tabId, generation = this.reserveGeneration()) {
-			const taskId = appYaCore.createMediaTaskId(task);
+			const taskId = core.createMediaTaskId(task);
 			if (!taskId) return null;
 			const job = stateMachine.transition({ taskId }, "queued", {
 				taskId,
@@ -264,7 +266,7 @@
 		},
 
 		async start(task, downloadId, tabId) {
-			const taskId = appYaCore.createMediaTaskId(task);
+			const taskId = core.createMediaTaskId(task);
 			await this.load();
 			const job = this.jobs[taskId] || (await this.queue(task, tabId));
 			if (!stateMachine.isActive(job))
@@ -292,7 +294,7 @@
 
 		async fail(task, error, options = {}) {
 			await this.load();
-			const job = this.jobs[appYaCore.createMediaTaskId(task)];
+			const job = this.jobs[core.createMediaTaskId(task)];
 			if (!job || !stateMachine.isActive(job) ||
 				(options.generation != null && job.generation !== options.generation)) return;
 			Object.assign(
@@ -568,7 +570,7 @@
 					.filter(
 						(job) =>
 						job.tabId === tabId &&
-						!globalThis.appYaCore.sources.get(job.source)?.survivesTabClose &&
+						!core.sources.get(job.source)?.survivesTabClose &&
 							stateMachine.isActive(job) &&
 							job.downloadId == null,
 					)

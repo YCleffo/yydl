@@ -7,7 +7,38 @@
 	const trackCache = new Map();
 	const playlistCache = new Map();
 
-	// Listen for messages from capture script
+	// Both IDs and public permalinks point to one object. Keep these indexes bounded on long feeds.
+	function remember(cache, item, key) {
+		if (!item?.id) return item;
+		const limit = cache === trackCache ? 1024 : 128;
+		for (const alias of new Set([String(item.id), normalizeUrlOrId(item.permalink_url), key])) {
+			if (!alias) continue;
+			cache.delete(alias);
+			cache.set(alias, item);
+			if (cache.size > limit) cache.delete(cache.keys().next().value);
+		}
+		return item;
+	}
+
+	function completeTrack(track) {
+		return Boolean(track?.title && Array.isArray(track.media?.transcodings));
+	}
+
+	function rememberTrack(track, key) {
+		if (!track?.id) return track;
+		const old = trackCache.get(String(track.id));
+		// Playlists often include only an ID. Do not lose the title, publisher or media already received.
+		const item = old && !completeTrack(track) && completeTrack(old) ? { ...track, ...old } : track;
+		return remember(trackCache, item, key);
+	}
+
+	function rememberPlaylist(playlist, key) {
+		if (Array.isArray(playlist?.tracks)) {
+			playlist.tracks = playlist.tracks.map(track => rememberTrack(track));
+		}
+		return remember(playlistCache, playlist, key);
+	}
+
 	if (typeof globalThis.addEventListener === "function") {
 		globalThis.addEventListener("message", (event) => {
 			if (
@@ -22,14 +53,9 @@
 						});
 					} catch (_) {}
 				} else if (event.data.type === "track" && event.data.data) {
-					const t = event.data.data;
-					if (t.id) trackCache.set(String(t.id), t);
-					if (t.permalink_url) trackCache.set(t.permalink_url, t);
+					rememberTrack(event.data.data);
 				} else if (event.data.type === "playlist" && event.data.data) {
-					const p = event.data.data;
-					if (p.id) playlistCache.set(String(p.id), p);
-					if (p.permalink_url)
-						playlistCache.set(p.permalink_url, p);
+					rememberPlaylist(event.data.data);
 				}
 			}
 		});
@@ -142,7 +168,9 @@
 				throw new Error(`Указанный адрес не является страницей ${playlist ? "плейлиста" : "трека"} SoundCloud`);
 			key = parsed.origin + parsed.pathname;
 		}
-		if (cache.has(key)) return cache.get(key);
+		const hit = cache.get(key);
+		if (playlist && Array.isArray(hit?.tracks)) return hydratePlaylist(hit, clientId);
+		if (!playlist && completeTrack(hit)) return hit;
 		const endpoint = numeric ? `${kind}s/${key}?` : `resolve?url=${encodeURIComponent(key)}&`;
 		const request = cid => fetch(`https://api-v2.soundcloud.com/${endpoint}client_id=${encodeURIComponent(cid)}`);
 		let cid = clientId || await getClientId();
@@ -153,60 +181,43 @@
 		}
 		if (!response.ok) throw new Error(`SoundCloud ${kind} resolution failed with HTTP ${response.status}`);
 		const item = await response.json();
-		if (playlist && item) await hydratePlaylist(item, cid);
-		if (item?.id) {
-			cache.set(key, item);
-			cache.set(String(item.id), item);
-			if (item.permalink_url) cache.set(normalizeUrlOrId(item.permalink_url), item);
-		}
-		return item;
+		return playlist ? hydratePlaylist(rememberPlaylist(item, key), cid) : rememberTrack(item, key);
 	}
 
-	async function hydratePlaylist(playlist, cid) {
-		// Check for stub tracks (tracks that only contain { id: 12345 } without title/media)
-		if (Array.isArray(playlist.tracks)) {
-			const missingIds = [];
-			for (const t of playlist.tracks) {
-				if (t && t.id && (!t.title || !t.media)) {
-					missingIds.push(t.id);
-				}
-			}
+	async function hydratePlaylist(playlist, clientId) {
+		if (!Array.isArray(playlist?.tracks)) return playlist;
+		const missing = new Set();
+		playlist.tracks = playlist.tracks.map(track => {
+			if (!track?.id || completeTrack(track)) return track;
+			const id = String(track.id);
+			const cached = trackCache.get(id);
+			if (completeTrack(cached)) return cached;
+			if (/^\d+$/.test(id)) missing.add(id);
+			return track;
+		});
+		if (!missing.size) return playlist;
 
-			if (missingIds.length > 0) {
-				// Batch fetch full track data in chunks of 50
-				const fullTracksMap = new Map();
-				for (let i = 0; i < missingIds.length; i += 50) {
-					const chunk = missingIds.slice(i, i + 50);
-					const tracksApiUrl = `https://api-v2.soundcloud.com/tracks?ids=${chunk.join(
-						"%2C",
-					)}&client_id=${cid}`;
-					try {
-						const chunkRes = await fetch(tracksApiUrl);
-						if (chunkRes.ok) {
-							const tracksList = await chunkRes.json();
-							if (Array.isArray(tracksList)) {
-								for (const t of tracksList) {
-									if (t && t.id) {
-										fullTracksMap.set(t.id, t);
-										trackCache.set(String(t.id), t);
-										if (t.permalink_url)
-											trackCache.set(t.permalink_url, t);
-									}
-								}
-							}
-						}
-					} catch (_) {}
+		const cid = clientId || await getClientId();
+		const ids = Array.from(missing);
+		const resolved = new Map();
+		for (let i = 0; i < ids.length; i += 50) {
+			const params = new URLSearchParams({ ids: ids.slice(i, i + 50).join(","), client_id: cid });
+			try {
+				const response = await fetch("https://api-v2.soundcloud.com/tracks?" + params);
+				if (!response.ok) continue;
+				const tracks = await response.json();
+				if (!Array.isArray(tracks)) continue;
+				for (const track of tracks) {
+					if (track?.id) resolved.set(String(track.id), rememberTrack(track));
 				}
-
-				playlist.tracks = playlist.tracks.map((t) => {
-					if (t && t.id && fullTracksMap.has(t.id)) {
-						return fullTracksMap.get(t.id);
-					}
-					return t;
-				});
-			}
+			} catch (_) { /* A missing entry can still be resolved separately by the queue. */ }
 		}
+		playlist.tracks = playlist.tracks.map(track => resolved.get(String(track?.id)) || track);
+		return playlist;
+	}
 
+	function thumbnail(url) {
+		return url ? { url, width: 500, height: 500, verified: true } : null;
 	}
 
 	async function resolveMediaStream(track, clientId = null) {
@@ -264,8 +275,9 @@
 	function buildTrackMediaEntity(track, streamUrl, options = {}) {
 		if (!track) return null;
 		const id = String(track.id);
+		const publisher = track.publisher_metadata || {};
 		const artist =
-			track.publisher_metadata?.artist ||
+			publisher.artist ||
 			track.user?.username ||
 			"SoundCloud Artist";
 		const title = track.title || "Track";
@@ -273,7 +285,7 @@
 			track.permalink_url ||
 			options.pageUrl ||
 			`https://soundcloud.com/${id}`;
-		const rawCover = track.artwork_url || track.user?.avatar_url || null;
+		const rawCover = track.artwork_url || options.albumCover || track.user?.avatar_url || null;
 		const coverUrl = media.normalizeArtworkUrl(rawCover, "t500x500");
 
 		const container = options.container || "mp3";
@@ -298,18 +310,21 @@
 			  ]
 			: [];
 
-		const releaseDate = track.release_date || track.created_at || "";
-		let year;
-		if (releaseDate) {
-			try {
-				year = new Date(releaseDate).getFullYear();
-			} catch (_) {}
-		}
+		const releaseDate = track.release_date || (/^\d{4}$/.test(track.release_year) && String(track.release_year)) || track.display_date || track.created_at || "";
+		const year = String(releaseDate).match(/^\d{4}/)?.[0];
 
 		const metadata = {
 			title,
 			artist,
-			album: options.albumTitle || title,
+			album: options.albumTitle || publisher.album_title || publisher.release_title || title,
+			albumArtist: options.albumArtist || publisher.album_artist,
+			publisher: track.label_name || publisher.publisher,
+			composer: publisher.writer_composer,
+			isrc: publisher.isrc,
+			copyright: publisher.p_line || publisher.c_line,
+			bpm: track.bpm,
+			durationMs: track.duration,
+			comment: track.description,
 			year,
 			genre: track.genre || undefined,
 			trackNumber: options.trackNumber != null ? Number(options.trackNumber) : undefined,
@@ -322,6 +337,7 @@
 			kind: "audio",
 			representations,
 			coverUrl,
+			coverAlternatives: [rawCover, options.albumCover].filter(Boolean),
 			requireCover: Boolean(coverUrl),
 			metadata,
 			resolverData: {
@@ -344,14 +360,7 @@
 			publishDate: releaseDate,
 			description: track.description || "",
 			thumbnail: coverUrl,
-			bestThumbnail: coverUrl
-				? {
-						url: coverUrl,
-						width: 500,
-						height: 500,
-						verified: true,
-				  }
-				: null,
+			bestThumbnail: thumbnail(coverUrl),
 			items: [item],
 		};
 	}
@@ -380,10 +389,12 @@
 				id: track.id,
 				title: track?.title || `Track ${index + 1}`,
 				user: track.user?.username ? track.user : playlist.user,
-				artwork_url: track?.artwork_url || track?.user?.avatar_url || rawCover,
-				release_date: track?.release_date || track?.created_at || playlist.release_date || playlist.created_at,
+				artwork_url: track?.artwork_url || playlist.artwork_url || track?.user?.avatar_url || rawCover,
+				release_date: track.release_date || (isAlbum && !track.release_year && playlist.release_date),
+				created_at: track.created_at || playlist.created_at,
 				genre: track?.genre || playlist.genre,
-			}, null, { albumTitle: title, index, trackNumber: index + 1, trackTotal: totalTracks, pageUrl });
+			}, null, { albumTitle: title, albumArtist: isAlbum ? artist : null, albumCover: playlist.artwork_url,
+				index, trackNumber: index + 1, trackTotal: totalTracks, pageUrl });
 			return entity.items[0];
 		});
 
@@ -398,14 +409,7 @@
 			publishDate: playlist.release_date || playlist.created_at || "",
 			description: playlist.description || "",
 			thumbnail: coverUrl,
-			bestThumbnail: coverUrl
-				? {
-						url: coverUrl,
-						width: 500,
-						height: 500,
-						verified: true,
-				  }
-				: null,
+			bestThumbnail: thumbnail(coverUrl),
 			items,
 			outputFolder: `${artist} - ${title}`,
 			numberingTracks: true,

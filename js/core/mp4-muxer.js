@@ -78,72 +78,47 @@
 					);
 				}
 			};
-		const textBytes = new Encoder().encode(text || "");
-		const dataSize = 16 + textBytes.length;
-		const itemSize = 8 + dataSize;
-		const out = new Uint8Array(itemSize);
-		writeUint32(out, 0, itemSize);
+		return metadataData(tag, new Encoder().encode(text || ""), 1);
+	}
+
+	function metadataData(tag, bytes, type) {
+		const out = new Uint8Array(24 + bytes.length);
+		writeUint32(out, 0, out.length);
 		for (let i = 0; i < 4; i++) out[4 + i] = tag.charCodeAt(i);
-		writeUint32(out, 8, dataSize);
-		out[12] = 0x64;
-		out[13] = 0x61;
-		out[14] = 0x74;
-		out[15] = 0x61;
-		writeUint32(out, 16, 1);
-		writeUint32(out, 20, 0);
-		out.set(textBytes, 24);
+		writeUint32(out, 8, 16 + bytes.length);
+		out.set([0x64, 0x61, 0x74, 0x61], 12); // data
+		writeUint32(out, 16, type);
+		out.set(bytes, 24);
 		return out;
 	}
 
 	function createImageMetadataItem(bytes) {
-		if (!bytes || !bytes.byteLength) return null;
-		const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-		// Check PNG signature: 0x89 0x50 0x4E 0x47
-		const isPng =
-			u8.length > 4 &&
-			u8[0] === 0x89 &&
-			u8[1] === 0x50 &&
-			u8[2] === 0x4e &&
-			u8[3] === 0x47;
-		const typeCode = isPng ? 14 : 13; // 14: PNG, 13: JPEG
-		const dataSize = 16 + u8.length;
-		const itemSize = 8 + dataSize;
-		const out = new Uint8Array(itemSize);
-		writeUint32(out, 0, itemSize);
-		out[4] = 0x63; // 'c'
-		out[5] = 0x6f; // 'o'
-		out[6] = 0x76; // 'v'
-		out[7] = 0x72; // 'r'
-		writeUint32(out, 8, dataSize);
-		out[12] = 0x64; // 'd'
-		out[13] = 0x61; // 'a'
-		out[14] = 0x74; // 't'
-		out[15] = 0x61; // 'a'
-		writeUint32(out, 16, typeCode);
-		writeUint32(out, 20, 0);
-		out.set(u8, 24);
-		return out;
+		const image = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+		const signature = readUint32(image, 0);
+		const type = signature === 0x89504e47 ? 14 : (signature >>> 8) === 0xffd8ff ? 13 : 0;
+		return type ? metadataData("covr", image, type) : null;
 	}
 
-	function buildUdta(metadata = {}) {
+	function buildUdta(metadata = {}, source, children = []) {
 		const items = [];
-		if (metadata.title)
-			items.push(createMetadataItem("\xa9nam", metadata.title));
-		if (metadata.author || metadata.artist)
-			items.push(
-				createMetadataItem("\xa9ART", metadata.author || metadata.artist),
-			);
-		if (metadata.album)
-			items.push(createMetadataItem("\xa9alb", metadata.album));
-		if (metadata.publishDate || metadata.year)
-			items.push(
-				createMetadataItem(
-					"\xa9day",
-					String(metadata.publishDate || metadata.year),
-				),
-			);
-		if (metadata.genre)
-			items.push(createMetadataItem("\xa9gen", metadata.genre));
+		const year = /^\d{4}$/.test(metadata.year) ? String(metadata.year) : "";
+		const date = year && !String(metadata.publishDate).startsWith(year) ? year : metadata.publishDate;
+		for (const [tag, value] of [
+			["\xa9nam", metadata.title], ["\xa9ART", metadata.artist || metadata.author],
+			["\xa9alb", metadata.album], ["aART", metadata.albumArtist],
+			["\xa9day", date], ["\xa9gen", metadata.genre],
+			["\xa9wrt", metadata.composer], ["cprt", metadata.copyright], ["purl", metadata.sourceUrl],
+		]) if (value) items.push(createMetadataItem(tag, String(value)));
+		const track = Number(metadata.trackNumber), total = Number(metadata.trackTotal);
+		if (Number.isInteger(track) && track > 0 && track <= 65535) {
+			const bytes = new Uint8Array(8);
+			const view = new DataView(bytes.buffer);
+			view.setUint16(2, track);
+			if (Number.isInteger(total) && total >= track && total <= 65535) view.setUint16(4, total);
+			items.push(metadataData("trkn", bytes, 0));
+		}
+		const bpm = Math.round(Number(metadata.bpm));
+		if (bpm > 0 && bpm <= 65535) items.push(metadataData("tmpo", new Uint8Array([bpm >>> 8, bpm & 255]), 21));
 		if (metadata.description || metadata.comment) {
 			const desc = metadata.description || metadata.comment;
 			items.push(createMetadataItem("\xa9cmt", desc));
@@ -157,45 +132,38 @@
 		}
 		if (!items.length) return new Uint8Array(0);
 
-		const ilstPayloadSize = items.reduce(
-			(sum, item) => sum + item.length,
-			0,
-		);
-		const ilst = new Uint8Array(8 + ilstPayloadSize);
-		writeUint32(ilst, 0, ilst.length);
-		ilst[4] = 0x69;
-		ilst[5] = 0x6c;
-		ilst[6] = 0x73;
-		ilst[7] = 0x74;
-		let offset = 8;
-		for (const item of items) {
-			ilst.set(item, offset);
-			offset += item.length;
+		// Merge only the iTunes fields we write. Keep chapters, custom atoms, and separate mdta metadata.
+		const replaced = new Set(items.map(item => readString(item, 4, 4)));
+		const extras = [], metaExtras = [];
+		const slice = box => source.subarray(box.offset, box.offset + box.size);
+		for (const udta of children) {
+			if (udta.type !== "udta") continue;
+			for (const child of parseBoxes(source, udta.payloadOffset, udta.offset + udta.size)) {
+				if (child.type !== "meta") {
+					extras.push(slice(child));
+					continue;
+				}
+				const fields = parseBoxes(source, child.payloadOffset + 4, child.offset + child.size);
+				const handler = fields.find(box => box.type === "hdlr");
+				const list = fields.find(box => box.type === "ilst");
+				if (!list || !handler || handler.payloadSize < 12 || readString(source, handler.payloadOffset + 8, 4) !== "mdir") {
+					extras.push(slice(child));
+					continue;
+				}
+				for (const field of fields) if (field !== list && field !== handler) metaExtras.push(slice(field));
+				for (const atom of parseBoxes(source, list.payloadOffset, list.offset + list.size)) {
+					if (!replaced.has(atom.type)) items.push(slice(atom));
+				}
+			}
 		}
-
+		const ilst = serializeBox("ilst", items);
 		const hdlr = new Uint8Array([
 			0x00, 0x00, 0x00, 0x21, 0x68, 0x64, 0x6c, 0x72, 0x00, 0x00, 0x00,
 			0x00, 0x00, 0x00, 0x00, 0x00, 0x6d, 0x64, 0x69, 0x72, 0x61, 0x70,
 			0x70, 0x6c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 		]);
-		const meta = new Uint8Array(12 + hdlr.length + ilst.length);
-		writeUint32(meta, 0, meta.length);
-		meta[4] = 0x6d;
-		meta[5] = 0x65;
-		meta[6] = 0x74;
-		meta[7] = 0x61;
-		writeUint32(meta, 8, 0);
-		meta.set(hdlr, 12);
-		meta.set(ilst, 12 + hdlr.length);
-
-		const udta = new Uint8Array(8 + meta.length);
-		writeUint32(udta, 0, udta.length);
-		udta[4] = 0x75;
-		udta[5] = 0x64;
-		udta[6] = 0x74;
-		udta[7] = 0x61;
-		udta.set(meta, 8);
-		return udta;
+		const meta = serializeBox("meta", [new Uint8Array(4), hdlr, ilst, ...metaExtras]);
+		return serializeBox("udta", [meta, ...extras]);
 	}
 
 	function isIsoBmff(bytes) {
@@ -238,6 +206,17 @@
 			if (children.some((box) => box.type === "smhd")) return "audio";
 		}
 		return "unknown";
+	}
+
+	function containsVideo(input) {
+		const bytes = ArrayBuffer.isView(input)
+			? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+			: new Uint8Array(input);
+		const boxes = parseBoxes(bytes);
+		const moov = boxes.find(box => box.type === "moov");
+		if (!moov || !boxes.some(box => box.type === "mdat" && box.payloadSize)) return false;
+		return parseBoxes(bytes, moov.payloadOffset, moov.offset + moov.size)
+			.some(box => box.type === "trak" && getTrackKind(bytes, box) === "video");
 	}
 
 	function getTrackId(trakBytes, trakBox) {
@@ -854,10 +833,10 @@
 		return result;
 	}
 
-	function serializeMoov(children) {
+	function serializeBox(name, children) {
 		const box = new Uint8Array(8 + children.reduce((size, child) => size + child.length, 0));
 		writeUint32(box, 0, box.length);
-		box.set([0x6d, 0x6f, 0x6f, 0x76], 4);
+		for (let i = 0; i < 4; i++) box[4 + i] = name.charCodeAt(i);
 		let offset = 8;
 		for (const child of children) {
 			box.set(child, offset);
@@ -965,9 +944,10 @@
 			videoMvex,
 			audioTrex,
 		);
-		const metadataBox = buildUdta(metadata);
+		const metadataBox = buildUdta(metadata, videoBytes, videoChildren);
 		const children = [];
 		for (const child of videoChildren) {
+			if (metadataBox.length && child.type === "udta") continue;
 			if (child.type === "mvex") {
 				children.push(mergedMvex);
 				continue;
@@ -1003,7 +983,7 @@
 		children.push(audioTrak);
 		if (metadataBox.length) children.push(metadataBox);
 
-		const moov = serializeMoov(children);
+		const moov = serializeBox("moov", children);
 		return {
 			moov,
 			originalVideoTrackId,
@@ -1325,14 +1305,13 @@
 		const boxes = parseBoxes(bytes, 0, bytes.length);
 		const moov = boxes.find((box) => box.type === "moov");
 		if (!moov) return bytes;
-		const udta = buildUdta(metadata);
-		if (!udta.length) return bytes;
-
 		const moovChildren = parseBoxes(
 			bytes,
 			moov.payloadOffset,
 			moov.offset + moov.size,
 		);
+		const udta = buildUdta(metadata, bytes, moovChildren);
+		if (!udta.length) return bytes;
 		const keepChildren = [];
 		for (const child of moovChildren) {
 			if (child.type === "udta") continue;
@@ -1342,7 +1321,7 @@
 		}
 		keepChildren.push(udta);
 
-		const newMoov = serializeMoov(keepChildren);
+		const newMoov = serializeBox("moov", keepChildren);
 		const delta = newMoov.length - moov.size;
 		const mdat = boxes.find((box) => box.type === "mdat");
 		const moovPrecedesMdat = mdat && moov.offset < mdat.offset;
@@ -1368,6 +1347,7 @@
 		parseBoxes,
 		verifyMuxedStructure,
 		isIsoBmff,
+		containsVideo,
 		getTrackKind,
 		getTrackId,
 	};

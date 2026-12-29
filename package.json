@@ -2,6 +2,7 @@
 	"private": true,
 	"scripts": {
 		"build": "npm run build:all",
+		"lint:vars": "eslint js desktop/mod desktop/tools scripts test desktop/test eslint.config.js",
 		"build:release": "node scripts/build-progressive.js && node scripts/generate-loaders.js && node scripts/build-release.js",
 		"lint:firefox": "npm exec --yes --package=web-ext@10.10.0 -- web-ext lint --source-dir dist/firefox --warnings-as-errors",
 		"build:desktop": "desktop\\tools\\build-desktop.cmd --no-pause",
@@ -13,7 +14,9 @@
 	"devDependencies": {
 		"@breezystack/lamejs": "1.2.7",
 		"esbuild": "0.25.12",
+		"eslint": "10.17.0",
 		"fflate": "0.8.3",
+		"globals": "17.15.1",
 		"html-minifier-terser": "7.2.0",
 		"mediabunny": "1.62.0"
 	}

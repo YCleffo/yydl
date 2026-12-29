@@ -251,16 +251,7 @@ class MockElement {
 	async click() {
 		const handlers = this.eventListeners["click"] || [];
 		for (const h of handlers) {
-			let stopped = false;
-			let prevented = false;
-			await h({
-				stopPropagation: () => {
-					stopped = true;
-				},
-				preventDefault: () => {
-					prevented = true;
-				},
-			});
+			await h({ stopPropagation() {}, preventDefault() {} });
 		}
 	}
 
@@ -416,7 +407,7 @@ function parseHtmlInto(html, parent) {
 		/<(\/)?([a-zA-Z0-9_\-:]+)((?:\s+[^=>\s\/]+(?:=(?:"[^"]*"|'[^']*'|[^>\s]+))?)*)\s*(\/?)>|([^<]+)/g;
 	let match;
 	while ((match = tagRegex.exec(html)) !== null) {
-		const [full, isClosing, tagName, attrString, isSelfClosing, text] =
+		const [, isClosing, tagName, attrString, isSelfClosing, text] =
 			match;
 		if (text) {
 			const trimmed = text.trim();

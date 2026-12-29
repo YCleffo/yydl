@@ -71,7 +71,7 @@ async function makeWindow(view, partition) {
     await win.loadURL(url.href);
     return {
         resize: (width, height) => win.setContentSize(width, height),
-        backdrop: url => wc.send("appya:wallpaper:backdrop", url),
+        backdrop: image => wc.send("appya:wallpaper:backdrop", image),
         settings(paused, patch) {
             wc.send("appya:wallpaper:options", {
                 view, paused, fps: 60, background: "bokeh", animation: view === "player" ? "wave" : "drift",
@@ -124,11 +124,11 @@ async function verifyClock(clock) {
             time: rect("clock-time"), date: rect("clock-date"), source: rect("clock-source"),
             portrait: rect("clock-heading"), digits: document.querySelectorAll("#clock-time .digit").length };
     })()`);
-    const queue = [-1, 1, 2].map(offset => ({ id: String(offset), title: "Трек " + (offset + 2),
+    const neighbors = [-1, 1, 2].map(offset => ({ id: String(offset), title: "Трек " + (offset + 2),
         artist: track.artist, cover: track.cover, offset }));
     const show = async options => {
         clock.settings(false, { animation: "static", ...options });
-        clock.draw(11, false, { queue });
+        clock.draw(11, false, { queue: neighbors });
         return measure();
     };
     let count = 0;
@@ -363,6 +363,36 @@ async function verifySettings(bundle, player, clock) {
     assert.equal(scrollTest.scroll, 100);
     assert.deepEqual(scrollTest.style, scrollbar);
     console.log("OK: scoped scrollbars, lyric slide and immediate seek");
+    const draftTest = await run('(' + (() => {
+        const { document } = globalThis;
+        const show = globalThis.appYaCreateLyricsPanel(document);
+        const draftTrack = { id: "draft", position: 1, duration: 20, playing: false, speed: 1 };
+        const draft = { draft: true, provider: "TinyASR · черновик", lines: [{ text: "Проверка", fromSec: 0 }] };
+        let attempts = 0;
+        const search = { run() { attempts++; search.pending = true; } };
+        const draw = () => show(draftTrack, draft, null, null, null, search);
+        draw();
+        document.querySelector(".appYa-lyrics-trigger").click();
+        const panel = document.querySelector(".appYa-lyrics");
+        const retry = panel.querySelector(".appYa-lyrics-retry");
+        const observer = new globalThis.MutationObserver(() => {});
+        observer.observe(panel, { childList: true, subtree: true, attributes: true });
+        for (let i = 0; i < 10; i++) draw();
+        const mutations = observer.takeRecords().length;
+        observer.disconnect();
+        retry.click();
+        draw();
+        retry.click();
+        const result = { attempts, pending: retry.disabled, mutations, mode: panel.dataset.mode,
+            caption: panel.querySelector("[role=status]").textContent, line: panel.querySelector("p[aria-current]").textContent };
+        show(draftTrack, { ...draft, draft: false, provider: "LRCLIB" });
+        result.hidden = retry.hidden;
+        show(null, null);
+        return result;
+    }).toString() + ')()');
+    assert.deepEqual(draftTest, { attempts: 1, pending: true, mutations: 0, mode: "full",
+        caption: "TinyASR · черновик", line: "Проверка", hidden: true });
+    console.log("OK: local draft, single retry, late text and no repeated mutations");
     // Only the station changes. The same paused track must publish its new source.
     clock.settings(false, { source: true });
     await run('trackModel.sonataState.contextType = "vibe"; trackModel.vibe = {meta: {title:"Obrigado",stationType:"track"}}; true');

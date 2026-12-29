@@ -48,7 +48,7 @@ class DesktopOAuthFlow {
     }
 
     startOAuth(parentWindow) {
-        return new Promise((resolve, reject) => {
+        return new Promise(resolve => {
             if (this.activeAuthWin) {
                 try {
                     this.activeAuthWin.focus();
@@ -126,22 +126,15 @@ class DesktopOAuthFlow {
                             } catch (_) { }
                         }, 100);
                     }
-                } catch (e) {
+                } catch {
                     // Ignore invalid URLs
                 }
             };
 
-            authWin.webContents.on("will-navigate", (event, navigationUrl) => {
-                handleUrl(navigationUrl);
-            });
-
-            authWin.webContents.on("will-redirect", (event, redirectUrl) => {
-                handleUrl(redirectUrl);
-            });
-
-            authWin.webContents.on("did-navigate", (event, navigatedUrl) => {
-                handleUrl(navigatedUrl);
-            });
+            const followNavigation = (_event, url) => handleUrl(url);
+            for (const type of ["will-navigate", "will-redirect", "did-navigate"]) {
+                authWin.webContents.on(type, followNavigation);
+            }
 
             authWin.on("closed", () => {
                 cleanup();

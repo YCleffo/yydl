@@ -170,16 +170,16 @@ describe("Universal Native Download UI Tests", () => {
 		window.location.pathname = "/album/5";
 		window.appYaDesktop.downloadCollection = async ({ id }) => ({ accepted: true, jobId: id, total: 1 });
 		appYa.syncCollectionHeader();
-		const button = header.querySelector('[data-appya-download="album"]');
-		await button.click();
+		const albumButton = header.querySelector('[data-appya-download="album"]');
+		await albumButton.click();
 		window.location.pathname = "/album/6";
 		appYa.syncCollectionHeader();
-		await button.click();
+		await albumButton.click();
 		downloadProgress({ jobId: "5", type: "album", status: "completed", completed: 1, total: 1 });
-		assert.equal(button.dataset.state, "pending");
+		assert.equal(albumButton.dataset.state, "pending");
 		downloadProgress({ jobId: "6", type: "album", status: "cancelled", cancelled: 1, total: 1 });
-		assert.equal(button.dataset.state, "cancelled");
-		assert.equal(button.disabled, false);
+		assert.equal(albumButton.dataset.state, "cancelled");
+		assert.equal(albumButton.disabled, false);
 	});
 
 	});

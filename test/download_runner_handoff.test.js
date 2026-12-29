@@ -41,7 +41,7 @@ function setup({ stalledCover = false, reserveSuccess = true, audioBytes = mp3Fr
 					coverAborted = true;
 					reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
 				}, { once: true }));
-			const bytes = url.includes("cover")
+			const bytes = url.includes("broken-cover") ? new TextEncoder().encode("<html>Not an image</html>") : url.includes("cover")
 				? new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])
 				: audioBytes;
 			let read = false;
@@ -69,6 +69,7 @@ function setup({ stalledCover = false, reserveSuccess = true, audioBytes = mp3Fr
 		},
 		appYaCore: {
 			createMediaTaskId: () => "media:yandex:track:mp3",
+			coverMime: require("../js/core/audio-tagger").coverMime,
 			tagAudioBuffer: (bytes, metadata, container) => {
 				tags.push({ metadata, container });
 				return bytes;
@@ -76,6 +77,7 @@ function setup({ stalledCover = false, reserveSuccess = true, audioBytes = mp3Fr
 		},
 	});
 	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/core/audio-format.js"), "utf8"), context);
+	vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/core/mp4-muxer.js"), "utf8"), context);
 	if (realTags) {
 		for (const file of ["vendor/browser-id3-writer.6.0.0.js", "core/audio-tagger.js"])
 			vm.runInContext(fs.readFileSync(path.join(__dirname, "../js", file), "utf8"), context);
@@ -96,6 +98,26 @@ function setup({ stalledCover = false, reserveSuccess = true, audioBytes = mp3Fr
 	}, { onJobUpdate: (job) => updates.push(job.state), ...options });
 	return { run, clicks, updates, tags, requests, messages, get coverAborted() { return coverAborted; } };
 }
+
+test("a successful HTTP response with HTML is never handed off as a tagged MP4", async () => {
+	const h = setup({ audioBytes: new TextEncoder().encode("<html>not a movie</html>") });
+	await assert.rejects(h.run({
+		source: "youtube", kind: "video", mime: "video/mp4", container: "mp4",
+		filename: "video.mp4", processors: [{ type: "metadata" }],
+	}), { code: "MEDIA_RESPONSE_NOT_VIDEO" });
+	assert.equal(h.requests.length, 1, "invalid media is rejected before fetching the cover");
+	assert.equal(h.clicks.length, 0);
+});
+
+test("an invalid cover cannot replace a fallback image or become an APIC frame", async () => {
+	const h = setup();
+	const coverUrl = "https://avatars.yandex.net/broken-cover.jpg";
+	await h.run({ coverUrl, coverAlternatives: ["https://avatars.yandex.net/cover.png"] });
+	assert.equal(h.requests.length, 3);
+	assert.equal(h.tags[0].metadata.coverData[0], 0x89);
+	await assert.rejects(h.run({ coverUrl }), { code: "COVER_FETCH_FAILED" });
+	assert.equal(h.clicks.length, 1);
+});
 
 test("Yandex audio embeds cover and tags before browser handoff", async () => {
 	const h = setup();
