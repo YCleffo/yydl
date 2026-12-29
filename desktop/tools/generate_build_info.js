@@ -63,6 +63,7 @@ fs.writeFileSync(path.join(distDir, "BUILD_INFO.txt"), buildInfo, "utf8");
 const intermediateDir = path.resolve(rootDir, "../build/desktop");
 for (const name of [
 	"main.js", "preload.js", "renderer.js", "styles.css", "tinyasr.asar", "resources.res", "AppYa.exe.manifest",
+	"lyrics-engine.exe", "lyrics-engine.pdb", "lyrics-worker.js",
 	"main.obj", "mod_extractor.obj", "patcher.obj", "wallpaper.obj",
 ]) {
 	fs.rmSync(path.join(intermediateDir, name), { force: true });

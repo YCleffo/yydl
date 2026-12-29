@@ -1,4 +1,5 @@
 import { onBeforeUnmount, ref, shallowRef } from "vue";
+import { formatTime } from "./formatTime.js";
 
 const highlightLead = .18;
 
@@ -43,7 +44,7 @@ export function useLyricClock(visible) {
         active.value = lo - 1;
         if (!lo) {
             const left = Math.ceil(lines[0].fromSec - position);
-            intro.value = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+            intro.value = formatTime(left);
         }
         if (anchor.playing && lo < lines.length) {
             const until = (lines[lo].fromSec - position) / anchor.speed - (instant ? lead : 0);

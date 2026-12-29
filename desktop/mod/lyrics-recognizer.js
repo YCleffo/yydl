@@ -6,15 +6,15 @@ const { models, assets, validLanguage } = require("./lyrics-models");
 
 // One local decoder. A live window can overlap the model warmup or one
 // background window. Keep a single waiter instead of losing 15 s of playback.
-function createRecognizer() {
-    let worker, directory, idle, pending, ready, queued;
+function createRecognizer({ modDir = __dirname, executable = process.platform === "win32" ? path.join(modDir, "lyrics-engine.exe") : null } = {}) {
+    let worker, directory, idle, pending, ready, queued, backend;
     function close() {
         clearTimeout(idle);
         queued?.resolve(null);
         queued = null;
         pending?.(null);
         worker?.terminate();
-        worker = directory = ready = null;
+        worker = directory = ready = backend = null;
     }
     function wait(active) {
         return new Promise(resolve => {
@@ -29,7 +29,7 @@ function createRecognizer() {
             active.once("message", finish);
         });
     }
-    async function run(folder, frame) {
+    async function run(folder, frame, warm) {
         if (!folder) return null;
         if (frame && (!validLanguage(frame.language, frame.detect) ||
             !(frame.pcm instanceof ArrayBuffer) || frame.pcm.byteLength < 16000 ||
@@ -41,7 +41,7 @@ function createRecognizer() {
             return new Promise(resolve => { queued = { frame, resolve }; });
         }
         try {
-            return await processFrame(folder, frame);
+            return await processFrame(folder, frame, warm);
         } finally {
             if (queued && !pending && directory === folder) {
                 const next = queued;
@@ -50,18 +50,22 @@ function createRecognizer() {
             }
         }
     }
-    async function processFrame(folder, frame) {
+    async function processFrame(folder, frame, warm) {
         if (directory !== folder) {
             close();
             directory = folder;
-            const active = new Worker(path.join(__dirname, "lyrics-worker.js"), {
-                workerData: { folder, models, assets },
+            const active = new Worker(path.join(modDir, "lyrics-worker.js"), {
+                workerData: { folder, models, assets, executable, warm: validLanguage(warm) ? warm : null },
             });
             worker = active;
             const failed = () => { if (worker === active) close(); };
             active.once("error", failed);
             active.once("exit", failed);
-            ready = wait(active).then(ok => ok && worker === active);
+            ready = wait(active).then(mode => {
+                if (worker !== active || !mode) return false;
+                backend = mode;
+                return true;
+            });
             if (!await ready || worker !== active) return null;
         }
         clearTimeout(idle);
@@ -69,10 +73,14 @@ function createRecognizer() {
         if (!frame) return true;
         const samples = new Float32Array(frame.pcm);
         if (!samples.every(Number.isFinite)) return null;
-        worker.postMessage({ samples, language: frame.language, detect: frame.detect === true }, [samples.buffer]);
-        return wait(worker);
+        const active = worker;
+        active.postMessage({ samples, language: frame.language, detect: frame.detect === true }, [samples.buffer]);
+        const message = await wait(active);
+        if (!message || worker !== active) return null;
+        backend = message.backend;
+        return message.result;
     }
-    return { run, close };
+    return { run, close, get backend() { return backend; } };
 }
 
 module.exports = { createRecognizer };

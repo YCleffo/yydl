@@ -105,6 +105,8 @@ if errorlevel 1 (
 )
 call node tools/prepare-tinyasr.js
 if errorlevel 1 goto :fail
+call node tools/build-lyrics-engine.js
+if errorlevel 1 goto :fail
 call node tools/configure_clangd.js
 if errorlevel 1 echo [WARN] Clangd configuration could not be generated.
 if not exist ..\dist\desktop mkdir ..\dist\desktop

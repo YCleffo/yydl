@@ -61,4 +61,4 @@ async function prepare() {
 }
 if (require.main === module) prepare().catch(e => { console.error(e); process.exitCode = 1; });
 
-module.exports = { files, output };
+module.exports = { files, output, runtime };

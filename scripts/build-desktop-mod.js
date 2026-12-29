@@ -38,6 +38,7 @@ async function buildDesktopModules() {
     return {
         "main.js": bundleDesktopEntry("main.js"),
         "preload.js": bundleDesktopEntry("preload.js"),
+        "lyrics-worker.js": bundleDesktopEntry("lyrics-worker.js"),
         "renderer.js": ";(() => {\n" + ui.factory + "\n" + assemble([
             ...playerScripts(yandex),
             "js/sites/yandex/keyboard.js",

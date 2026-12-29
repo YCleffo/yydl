@@ -396,6 +396,36 @@ test("the first word of the next window can begin just inside the previous long 
     assert.deepEqual(draft.value.lines, [{ text: "Четвёртая учебная строка.", fromSec: 8.3 }]);
 });
 
+test("a window cut inside a word cannot splice a guessed prefix into a complete phrase", () => {
+    const draft = createTranscript(track, "ru");
+    const heard = [];
+    draft.align({ match: row => heard.push(row.map(word => word.text)) });
+    draft.match([{ text: "Утром", start: .88, end: 1.16 }, { text: "открыли", start: 1.44, end: 1.8 },
+        { text: "большое", start: 2.08, end: 2.28 }, { text: "окно.", start: 2.44, end: 2.92 }], 10.36, 3.25);
+    draft.match([{ text: "Вчера", start: 0, end: .32 }, { text: "мы", start: .32, end: .48 },
+        { text: "открыли", start: .48, end: .96 }, { text: "большое", start: .96, end: 1.16 },
+        { text: "окно.", start: 1.4, end: 1.88 }, { text: "Завтра", start: 2.72, end: 3 }], 11.4, 3.25);
+    assert.deepEqual(draft.value.lines.map(row => row.text), ["Утром открыли большое окно.", "Завтра"]);
+    assert.deepEqual(heard[1], [...heard[0], "Завтра"]);
+    for (const start of [0, .08, .16, .24, .32]) {
+        draft.match([{ text: "Нам", start, end: .4 }, { text: "открыли", start: .4, end: .6 },
+            { text: "большое", start: .88, end: 1.08 }, { text: "окно.", start: 1.24, end: 1.72 }], 11.51, 3.25);
+        assert.equal(draft.value.lines[0].text, "Утром открыли большое окно.");
+    }
+});
+
+test("two matching words resolve an onset shifted by a clipped head without hiding new repeats", () => {
+    const draft = createTranscript(track, "ru");
+    draft.match([{ text: "Сейчас", start: 1.13, end: 1.17 }, { text: "проверяем", start: 1.73, end: 2.53 },
+        { text: "скорость", start: 2.53, end: 3.05 }], 16, 3.25);
+    draft.match([{ text: "Сейчас", start: 0, end: .04 }, { text: "проверяем", start: .48, end: 1.12 },
+        { text: "скорость", start: 1.12, end: 1.48 }, { text: "работы.", start: 1.76, end: 2.28 }], 17.39, 3.25);
+    assert.equal(draft.value.lines[0].text, "Сейчас проверяем скорость работы.");
+    draft.match([{ text: "Да", start: 0, end: .06 }], 21, 2);
+    draft.match([{ text: "да", start: 0, end: .12 }, { text: "точно.", start: .25, end: .7 }], 21.3, 2);
+    assert.equal(draft.value.lines[1].text, "Да да точно.");
+});
+
 test("a short Armenian word on either side of a boundary is replaced once, preserving its original case", () => {
     const draft = createTranscript(track, "hy");
     draft.match([{ text: "Այսօր", start: 0, end: .3 }, { text: "լավ", start: .5, end: .54 },
@@ -403,6 +433,72 @@ test("a short Armenian word on either side of a boundary is replaced once, prese
     draft.match([{ text: "Լավ", start: .03, end: .18 }, { text: "եղանակ", start: .31, end: .78 },
         { text: "է։", start: .91, end: .95 }], .5, 2);
     assert.deepEqual(draft.value.lines, [{ text: "Այսօր լավ եղանակ է։", fromSec: 0 }]);
+});
+
+test("an inconclusive language gets an early retry, then a manual choice reuses the live audio", async () => {
+    const ctx = { sampleRate: 48000, currentTime: 0, state: "running",
+        createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.1) }) };
+    const audio = { __appYaSourceNode: { context: ctx, connect() {}, disconnect() {} } };
+    const automatic = createTranscript({ ...track, title: "Пример" });
+    const frames = [], warm = [];
+    let release;
+    const sample = createSampler({
+        warmLyrics(language) { warm.push(language); },
+        async recognizeLyrics(frame) {
+            frames.push([frame.detect, frame.language, frame.pcm.byteLength / 64000]);
+            if (!frame.detect) return words(correct);
+            if (frames.length === 2) return new Promise(resolve => { release = resolve; });
+            return { words: [], language: null, speech: false };
+        },
+    });
+    const tick = async (target, i, seek = false) => {
+        ctx.currentTime = i / 4;
+        sample({ ...track, playing: true, position: ctx.currentTime, seek }, audio, target);
+        await flush();
+    };
+    for (let i = 0; i <= 13; i++) await tick(automatic, i);
+    assert.deepEqual(warm, ["ru"]);
+    assert.deepEqual(frames, [[true, "ru", 2], [true, "ru", 3.25]]);
+    assert.equal(automatic.speech, false);
+    assert.equal(automatic.checked, 2);
+    const manual = createTranscript(track, "ru");
+    await tick(manual, 14);
+    release({ language: "ru", words: words("Неактуальная поздняя фраза") });
+    await flush();
+    await tick(manual, 15);
+    assert.equal(automatic.value, null);
+    assert.deepEqual(frames[2], [false, "ru", 3.75]);
+    assert.equal(manual.value.lines[0].text, correct);
+    assert.equal(manual.checked, 3.75);
+    const next = createTranscript(track, "hy");
+    await tick(next, 16, true);
+    await tick(next, 17);
+    assert.equal(frames.length, 3, "a seek must invalidate the saved overlap");
+    sample();
+});
+
+test("a long intro checks for new voice every 750 ms without double counting it", async () => {
+    const ctx = { sampleRate: 48000, currentTime: 0, state: "running",
+        createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.03) }) };
+    const audio = { __appYaSourceNode: { context: ctx, connect() {}, disconnect() {} } };
+    const draft = createTranscript(track);
+    const checks = [];
+    const sample = createSampler({ recognizeLyrics: async frame => {
+        checks.push(ctx.currentTime);
+        if (checks.length < 5) return { words: [], language: null, speech: false };
+        assert.equal(frame.pcm.byteLength, 5 * 64000);
+        return { words: words(correct), language: "ru", speech: true };
+    } });
+    for (let i = 0; i <= 26; i++) {
+        ctx.currentTime = i * .25;
+        sample({ ...track, playing: true, position: ctx.currentTime }, audio, draft);
+        await flush();
+        if (i < 26) assert.equal(draft.value, null);
+    }
+    assert.deepEqual(checks, [2, 3.25, 5, 5.75, 6.5]);
+    assert.equal(draft.checked, 6.5);
+    assert.equal(draft.value.lines[0].text, correct);
+    sample();
 });
 
 test("a user-selected pitch-preserving 2x rate keeps PCM in real time and marks in track time", async () => {

@@ -78,12 +78,16 @@ async function main() {
     const track = { id: "1", title: "Тест", artist: "Студия", duration: samples.length / 16000 };
     const lyrics = { lines: phrases.map((text, i) => ({ text, fromSec: i * track.duration / phrases.length })) };
     const model = path.resolve(__dirname, "../models/tinyasr");
-    const recognizer = createRecognizer();
+    const bundle = option("bundle");
+    const recognizer = createRecognizer({
+        modDir: bundle && path.resolve(bundle),
+        executable: process.argv.includes("--wasm") ? null : undefined,
+    });
     const frame = data => recognizer.run(model, data);
     const audio = { numberOfChannels: 1, sampleRate: 16000, getChannelData: () => samples };
     try {
         const start = performance.now();
-        assert.ok(await frame(null));
+        assert.ok(await recognizer.run(model, null, "ru"));
         const ready = performance.now();
         const currentTimes = [], previousTimes = [];
         async function currentPass() {
@@ -114,7 +118,8 @@ async function main() {
         for (let i = 0; i < runs; i++) {
             for (const pass of i % 2 ? [previousPass, currentPass] : [currentPass, previousPass]) await pass();
         }
-        console.log({ seconds: track.duration, loadMs: Math.round(ready - start), currentTimes, previousTimes,
+        if (bundle && !process.argv.includes("--wasm")) assert.equal(recognizer.backend, "native");
+        console.log({ backend: recognizer.backend, seconds: track.duration, loadMs: Math.round(ready - start), currentTimes, previousTimes,
             decodeMs: median(currentTimes), previousWindowsMs: median(previousTimes),
             speedup: (median(previousTimes) / median(currentTimes)).toFixed(2), matchedPerRun: phrases.length });
     } finally { recognizer.close(); }

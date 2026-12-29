@@ -27,7 +27,7 @@ async function analyzeBuffer(audio, language, recognize, report, detect = false,
         const result = peak < .003 ? [] : await recognize({ pcm: pcm.buffer, language, detect });
         const words = Array.isArray(result) ? result : result?.words;
         if (!Array.isArray(words) || !report(words, offset / sampleRate, (end - offset) / sampleRate,
-            Math.floor(end * 100 / left.length), result?.language)) return false;
+            Math.floor(end * 100 / left.length), result?.language, peak < .003 ? false : result?.speech)) return false;
         if (detect && result?.language && words.length) {
             if (candidate === result.language) {
                 language = candidate;

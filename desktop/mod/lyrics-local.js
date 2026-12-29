@@ -7,6 +7,8 @@
     const wordsOf = text => text.toLowerCase().replace(/ё/g, "е").replace(/և|եւ/g, "եվ")
         .replace(/[՜՛՞]/g, "").match(/[\p{L}\d]+/gu) || [];
     const sameWord = (a, b) => wordsOf(a.text).join("") === wordsOf(b.text).join("");
+    const agrees = (a, b) => a && b && Math.abs(a.start - b.start) < .25 && sameWord(a, b);
+    const samePair = (a, i, b, j) => agrees(a[i], b[j]) && agrees(a[i + 1], b[j + 1]) && !sameWord(a[i], a[i + 1]);
     const startsLine = (previous, next) => !previous || next.start - previous.end > .8 || punctuation.test(previous.text);
 
     function trimPartial(words, edge) {
@@ -24,19 +26,30 @@
     }
 
     function overlap(tokens, added, origin) {
-        const first = added[0], last = added.at(-1);
+        const edge = added[0], last = added.at(-1);
         let lo = 0, hi = tokens.length;
         while (lo < hi) {
             const mid = (lo + hi) >>> 1;
-            if (tokens[mid].start < first.start) lo = mid + 1;
+            if (tokens[mid].start < edge.start) lo = mid + 1;
             else hi = mid;
         }
-        // TinyASR often places the very same short word a few frames later.
-        // Only join across the two window edges, never collapse repeats inside one.
         const before = tokens[lo - 1], after = tokens[lo];
+        const clipped = edge.start - origin < .2;
+        const rightMatch = agrees(after, edge);
+        // If the window starts inside a known phrase, its first prediction
+        // may just be the tail of the preceding word. Rejoin on two matching
+        // words, regardless of the decoder's delay in emitting that tail.
+        if (!rightMatch && before?.start < origin && after && !startsLine(before, after)) {
+            for (let i = 1; i + 1 < added.length && added[i].start - origin < .8; i++) {
+                if (!samePair(added, i, tokens, lo)) continue;
+                if (!sameWord(added[i - 1], added[i])) added.splice(0, i, before);
+                break;
+            }
+        }
+        const first = added[0];
+        // Join across window edges, never collapse repeats inside one window.
         const leftMatch = before && sameWord(before, first) &&
             (first.start - before.start < .25 || before.end >= first.start);
-        const rightMatch = after && after.start - first.start < .25 && sameWord(after, first);
         if (leftMatch && (!rightMatch || first.start - before.start < after.start - first.start)) lo--;
         else if (!rightMatch && before && before.end > first.start + .06 &&
             (first.start - before.start < .3 || before.end > first.end)) lo--;
@@ -48,8 +61,7 @@
         if (old && hi > lo && (Math.abs(first.start - old.start) < .25 || (old === before && leftMatch))) {
             // A word clipped at the left edge loses its beginning or gains
             // a capital letter. Prefer the earlier, complete observation.
-            if (sameWord(first, old) || (first.start - origin < .2 && old.start < origin && old.end > origin))
-                added[0] = old;
+            if (sameWord(first, old) || (clipped && old.start < origin && old.end > origin)) added[0] = old;
         }
         const tail = tokens[hi - 1];
         if (hi > lo && added.length > 1 && punctuation.test(tail.text) && !punctuation.test(last.text) &&
@@ -131,18 +143,18 @@
                     firstOrigin = origin;
                     value = null;
                 } else if (Math.abs(origin - firstOrigin) >= 1) {
-                    // The initial 2.25 s and its longer overlapping retry start
+                    // The initial window and its longer overlapping retry start
                     // at the same time. They are not independent observations.
                     confirmed = true;
                 }
                 // A seek can land in the middle of an old window. Keep words
                 // on either side of the new interval and replace just its overlap.
+                const { lo, hi } = overlap(tokens, added, origin);
                 if (!automatic || language !== "en" || confirmed) {
                     if (language === "en" && confirmed && !previouslyConfirmed)
                         this.alignment?.match(tokens, 0, track.duration, heardThrough(this));
                     this.alignment?.match(added, 0, track.duration, heardThrough(this));
                 }
-                const { lo, hi } = overlap(tokens, added, origin);
                 const room = 6000 - (tokens.length - (hi - lo));
                 if (!room) return;
                 if (hi - lo === added.length && added.every((word, i) => {
@@ -213,7 +225,7 @@
             const request = { id: track.id, duration: track.duration, start, language: target.language, detect: !!target.detect };
             tail = tail.then(async () => {
                 if (!active()) return;
-                const complete = await bridge.analyzeLyricsAudio(request, (words, origin, length, progress, language) => {
+                const complete = await bridge.analyzeLyricsAudio(request, (words, origin, length, progress, language, speech) => {
                     if (!active() || finished(target)) return false;
                     if (!words) return true;
                     job.started ??= Date.now();
@@ -227,6 +239,7 @@
                         end: progress === 100 || !!(linked && old.end),
                     };
                     recordAudio(target, origin, length, track.duration);
+                    if (target.detect && speech != null) target.speech = speech;
                     if (words.length) target.match(words, origin, length, language, progress < 100);
                     changed?.(target);
                     return !finished(target);

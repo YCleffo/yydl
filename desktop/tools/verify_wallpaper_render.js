@@ -585,6 +585,7 @@ async function verifyLivePanel(win, run, capture) {
     `);
     assert.equal(await run('one(".appYa-lyrics p[aria-current]").textContent'), "Проверка номер 3.");
     assert.equal(await run('one(".appYa-lyrics .au-progress").value'), 4);
+    assert.match(await run('one(".appYa-lyrics .appYa-recognition-progress").textContent'), /0:04 из 1:40/);
     await run('reportWindow([3,4,5,6].flatMap(phrase), 0, 8, 8, "ru"); finishWindow(true); true');
     await delay(360);
     const mini = await run(`[...document.querySelectorAll(".appYa-lyrics-lines p:not([hidden])")].map(p => p.textContent)`);
@@ -595,6 +596,7 @@ async function verifyLivePanel(win, run, capture) {
     await delay(450);
     assert.equal(await run('one(".appYa-lyric-line[aria-current=true]").textContent'), mini.at(-1));
     assert.equal(await run('one(".appYa-full-lyrics .au-progress").value'), 8);
+    assert.match(await run('one(".appYa-full-lyrics .appYa-recognition-progress").textContent'), /0:08 из 1:40/);
     await run('clickTest(".appYa-full-lyrics .appYa-live")');
     assert.equal(await run('one(".appYa-lyric-line").textContent'), "Тестовый ответ каталога");
     assert.equal(await run('!one(".appYa-lyric-line[aria-current=true]") && one(".appYa-lyric-line").disabled'), true);

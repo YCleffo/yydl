@@ -90,7 +90,7 @@ span[class*="SyncLyricsLine_root__"][data-appya-reading]::after { content: attr(
     display: grid; grid-template-rows: auto 5px; gap: 5px; font-size: 12px; color: #ffffffa6; font-weight: 500;
     --hover: #ffffff19; --accent: #ffce35;
 }
-.appYa-recognition-progress.au > div { display: flex; align-items: baseline; justify-content: space-between; gap: 9px; }
+.appYa-recognition-progress.au > div { display: flex; align-items: baseline; justify-content: space-between; gap: 9px; font-variant-numeric: tabular-nums; }
 .appYa-recognition-progress b { margin-inline-start: .4em; font-weight: 650; color: white; }
 .appYa-lyrics .appYa-recognition-progress { flex: 1 0 100%; }
 .appYa-song-tools .appYa-recognition-progress { flex: 0 1 280px; min-width: 154px; }

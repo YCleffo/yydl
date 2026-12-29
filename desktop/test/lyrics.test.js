@@ -2,6 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { setImmediate: flush } = require("node:timers/promises");
 const { createLyricsLookup, parseLrc, estimatedLines, matches, geniusSearchUrl } = require("../mod/lyrics");
 const { observePlayer } = require("../mod/wallpaper-player");
 const { normalizeUpdate } = require("../mod/wallpaper");
@@ -134,6 +135,54 @@ test("LRCLIB checks metadata before loading one record, deduplicates requests an
     assert.equal(urls.length, 2);
     assert.deepEqual(Object.fromEntries(new URL(urls[0]).searchParams), { artist_name: track.artist, track_name: track.title });
     assert.equal(urls[1], "https://lrclib.net/api/get/21");
+});
+
+test("a hung LRCLIB search releases the other catalogs after half a second", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const calls = [];
+    const lookup = createLyricsLookup(async (url, { signal }) => {
+        calls.push({ host: new URL(url).hostname, signal });
+        if (calls.length === 1) return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+        return new Response('<div class="song-page" data-quote-artist-value="Студия" data-quote-title-value="Тест № 1">' +
+            '<div class="song-block-text">A<br>B</div></div>');
+    });
+    const requested = lookup(track);
+    t.mock.timers.tick(499);
+    assert.deepEqual(calls.map(call => call.host), ["lrclib.net"]);
+    t.mock.timers.tick(1);
+    assert.equal((await requested).provider, "Песни.net");
+    assert.equal(calls[0].signal.aborted, true);
+    t.mock.timers.tick(4500);
+    assert.equal(calls.length, 2);
+});
+
+test("an exact synchronized recording wins over a quick plain result unless the deadline expires", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const late of [false, true]) {
+        let respond, plain = 0, settled = false;
+        const lookup = createLyricsLookup(async url => {
+            const { hostname, pathname } = new URL(url);
+            if (hostname !== "lrclib.net") {
+                plain++;
+                return new Response('<div class="song-page" data-quote-artist-value="Студия" data-quote-title-value="Тест № 1">' +
+                    '<div class="song-block-text">A<br>B</div></div>');
+            }
+            if (pathname.endsWith("/search")) return Response.json([record]);
+            return new Promise(resolve => { respond = () => resolve(Response.json({ ...record, syncedLyrics: "[00:06.0]A" })); });
+        });
+        const requested = lookup(track).finally(() => { settled = true; });
+        await flush();
+        t.mock.timers.tick(500);
+        await flush();
+        assert.equal(plain, 1);
+        assert.equal(settled, false);
+        if (late) t.mock.timers.tick(4000);
+        respond();
+        const value = await requested;
+        assert.equal(value.provider, late ? "Песни.net" : "LRCLIB");
+        assert.equal(value.estimated, late);
+        assert.equal(await lookup(track), value);
+    }
 });
 
 test("missing Russian track uses verified text without leaking estimated times to the wallpaper", async () => {

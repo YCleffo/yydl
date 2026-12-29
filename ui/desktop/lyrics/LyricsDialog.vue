@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import AppIcon from "../../components/AppIcon.vue";
+import { formatTime as time } from "./formatTime.js";
 import "./dialog.css";
 
 const props = defineProps({
@@ -16,7 +17,6 @@ const error = ref("");
 const dom = globalThis.appYaYandexDom;
 const actions = ["previous", "toggle", "next"];
 const names = { previous: "Предыдущая песня", next: "Следующая песня", pause: "Пауза", play: "Воспроизвести" };
-const time = value => Math.floor(value / 60) + ":" + String(Math.floor(value % 60)).padStart(2, "0");
 const position = computed(() => drag.value ?? Math.max(0, Math.min(props.track.duration, props.track.position || 0)));
 const icon = action => action === "toggle" ? (props.track.playing ? "pause" : "play") : action;
 const poster = ref("");

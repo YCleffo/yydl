@@ -184,7 +184,7 @@ test("the first live window runs during a slow lookup and aligns a late text wit
         t.mock.timers.tick(250);
         await flush();
     }
-    assert.deepEqual(frames, [2.25]);
+    assert.deepEqual(frames, [2]);
     assert.equal(updates.findLast(item => item.lyrics).lyrics.draft, true);
     finish(plain);
     await flush();

@@ -84,6 +84,8 @@ function verifyBuild(distExePath) {
         "createYandexPlayerUI",
         "appya:wallpaper:state",
         "appya:wallpaper:ready",
+        "appya:lyrics:recognize",
+        "lyrics-engine.exe",
         "appYa-lyrics-dialog",
         "appya-vibe-cover-lyrics",
         "8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a", // supportedOS in installer/compatibility.manifest

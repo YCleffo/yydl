@@ -9,6 +9,7 @@ const crypto = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 const { buildSyntheticAsar } = require("./helpers/synthetic_asar.js");
 const { buildDesktopModules } = require("../../scripts/build-desktop-mod.js");
+const { createRecognizer } = require("../mod/lyrics-recognizer.js");
 
 function sha256File(filePath) {
 	const buf = fs.readFileSync(filePath);
@@ -268,7 +269,7 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		assert.notEqual(res.exitCode, 0, "Installer must reject incompatible Electron fuses");
 	});
 
-	test("End-to-End Packaging: Extracted files match the built app and the shared equalizer", () => {
+	test("End-to-End Packaging: Extracted files match the built app and the shared equalizer", async () => {
 		const pkgFixtureDir = path.join(testBaseDir, "pkg_fixture");
 		const pkgResDir = path.join(pkgFixtureDir, "resources");
 		const pkgAppyaDir = path.join(testBaseDir, "pkg_appya");
@@ -293,16 +294,24 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 			"equalizer.js": "js/sites/yandex/equalizer.js",
 			"wallpaper-view.js": "desktop/mod/wallpaper-view.js",
 			"wallpaper.html": "desktop/mod/wallpaper.html",
-			"lyrics-worker.js": "desktop/mod/lyrics-worker.js",
 		};
-		assert.deepEqual(fs.readdirSync(modDir).sort(), [...Object.keys(modules), ...Object.keys(sources), "tinyasr.asar"].sort());
+		assert.deepEqual(fs.readdirSync(modDir).sort(),
+			[...Object.keys(modules), ...Object.keys(sources), "tinyasr.asar", "lyrics-engine.exe"].sort());
+		const engine = path.join(modDir, "lyrics-engine.exe");
+		const built = path.join(root, "build/desktop/lyrics-engine.exe");
+		if (fs.existsSync(built)) assert.equal(sha256File(engine), sha256File(built));
+		assert.equal(fs.readFileSync(engine).toString("ascii", 0, 2), "MZ");
 		const model = fs.readFileSync(path.join(modDir, "tinyasr.asar"));
 		const start = 8 + model.readUInt32LE(4);
 		const tree = JSON.parse(model.toString("utf8", 16, 16 + model.readUInt32LE(12)));
+		const modelDir = path.join(pkgFixtureDir, "models");
+		fs.mkdirSync(modelDir);
 		for (const [file, , expected] of require("../tools/prepare-tinyasr").files) {
 			const entry = tree.files[file];
 			const pos = start + Number(entry.offset);
-			assert.equal(crypto.createHash("sha256").update(model.subarray(pos, pos + entry.size)).digest("hex"), expected, file);
+			const bytes = model.subarray(pos, pos + entry.size);
+			assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), expected, file);
+			if (file !== "ka-hy.tzf.gz") fs.writeFileSync(path.join(modelDir, file), bytes);
 		}
 		for (const [name, content] of Object.entries(modules)) {
 			const digest = crypto.createHash("sha256").update(content).digest("hex");
@@ -310,6 +319,18 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		}
 		for (const [name, source] of Object.entries(sources)) {
 			assert.equal(sha256File(path.join(modDir, name)), sha256File(path.join(root, source)), name);
+		}
+		// Use the packed worker, binary and models, even when the build cache
+		// no longer exists. An absent binary must still support the same API.
+		for (const [backend, executable] of [["native", engine], ["wasm", path.join(modDir, "absent.exe")]]) {
+			const decoder = createRecognizer({ modDir, executable });
+			try {
+				const warm = decoder.run(modelDir, null, "ru");
+				const frame = decoder.run(modelDir, { pcm: new ArrayBuffer(2 * 64000), language: "ru", detect: true });
+				assert.ok(await warm);
+				assert.deepEqual(await frame, { words: [], language: null, speech: false });
+				assert.equal(decoder.backend, backend);
+			} finally { decoder.close(); }
 		}
 	});
 

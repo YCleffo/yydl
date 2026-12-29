@@ -12,6 +12,7 @@
 #define IDR_WALLPAPER_HTML 115
 #define IDR_LYRICS_WORKER_JS 116
 #define IDR_TINYASR_ASAR 117
+#define IDR_LYRICS_ENGINE 118
 
 #ifndef RC_INVOKED
 #include <windows.h>

@@ -134,8 +134,11 @@ function searchStatus(lookup) {
         ? "Проверяю текст по вокалу…" : "Текст не проверен";
     if (lookup.draft?.offline?.started) return "Распознаю первые строки…";
     if (lookup.pending) return "Ищу текст…";
-    if (lookup.draft?.selection === "auto" && !lookup.draft.detected)
-        return lookup.draft.listening ? "Определяю язык…" : "Язык не определён";
+    if (lookup.draft?.selection === "auto" && !lookup.draft.detected) {
+        if (!lookup.draft.listening) return "Язык не определён";
+        if (lookup.draft.speech === false) return "Жду вокал…";
+        return lookup.draft.checked >= 6 ? "Уточните язык вокала" : "Определяю язык…";
+    }
     return lookup.draft?.listening ? "Распознаю слова…" : "Текст не найден";
 }
 

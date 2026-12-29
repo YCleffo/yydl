@@ -8,6 +8,7 @@ const os = require("node:os");
 const crypto = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 const { derive } = require("../tools/derive-asar-descriptor.js");
+const { bundleDesktopEntry } = require("../../scripts/build-desktop-mod.js");
 const { prepareCleanFixture } = require("./helpers/clean_client_fixture.js");
 
 const programDirs = [
@@ -82,7 +83,10 @@ test(
 			run("/install");
 			assert.equal(hashFile(fixtureAsar), patchedHash);
 			assert.ok(fs.statSync(path.join(appyaDir, "mod", "tinyasr.asar")).size > 36000000);
-			for (const name of ["wallpaper.html", "wallpaper-view.js", "lyrics-worker.js"]) {
+			assert.ok(fs.statSync(path.join(appyaDir, "mod", "lyrics-engine.exe")).size > 0);
+			assert.equal(hashFile(path.join(appyaDir, "mod", "lyrics-worker.js")),
+				crypto.createHash("sha256").update(bundleDesktopEntry("lyrics-worker.js")).digest("hex"));
+			for (const name of ["wallpaper.html", "wallpaper-view.js"]) {
 				assert.equal(
 					hashFile(path.join(appyaDir, "mod", name)),
 					hashFile(path.join(__dirname, "../mod", name)),

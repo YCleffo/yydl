@@ -455,11 +455,11 @@
             if (!lookup.settled && (lookup.track.hasLyrics ||
                 /(?:\binstrumental\b|инструментал|минусовка)/i.test(lookup.track.title))) return;
             if (lookup.result && !lookup.timing && !lookup.liveOnly) return; // Real timecodes win.
+            const target = draftFor(lookup);
             if (lookup === ahead && lookup.settled && !lookup.warmed) {
                 lookup.warmed = true;
-                bridge.recognizeLyrics(null).catch(() => {});
+                bridge.recognizeLyrics(null, target.language).catch(() => {});
             }
-            const target = draftFor(lookup);
             target.align(lookup.liveOnly ? null : lookup.timing);
             analyzeLocal(lookup.track, target, owner => voice && activeLookup(lookup) && lookup.draft === owner);
         }

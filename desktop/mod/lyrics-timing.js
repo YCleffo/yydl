@@ -291,7 +291,7 @@
     // or microphone. Discard partial windows on a seek, pause or source change.
     function createSampler(bridge, changed) {
         let source, tap, buffer, samples, timing, lastClock, lastPosition, factor, sampleRate, timeScale;
-        let size = 0, pending = false, generation = 0, retryAt = 0, firstWindow, duration;
+        let size = 0, pending = false, generation = 0, retryAt = 0, windows, duration, trackId;
         function stop() {
             if (!tap) return;
             try { source.disconnect(tap); } catch { }
@@ -308,9 +308,20 @@
             duration = track.duration;
             const scale = audio?.preservesPitch ? speed : 1;
             const normalPitch = speed === 1 || scale !== 1;
+            // A manual language change on this exact source can reuse the
+            // last overlap immediately. A switch or a seek still clears it.
+            if (next === source && timing !== target && target.draft && timing?.draft &&
+                track.id === trackId && target.selection !== timing.selection &&
+                speed === factor && scale === timeScale) {
+                timing = target;
+                windows = 0;
+                generation++;
+            }
             if (next !== source || timing !== target || speed !== factor || scale !== timeScale) {
                 stop();
                 timing = target;
+                trackId = track.id;
+                bridge.warmLyrics?.(target.language)?.catch(() => {});
                 source = next;
                 tap = ctx.createAnalyser();
                 tap.fftSize = 32768;
@@ -321,7 +332,7 @@
                 timeScale = scale;
                 sampleRate = rate * scale / speed;
                 samples = new Float32Array(Math.round(sampleRate * (normalPitch ? 5 : 8)));
-                firstWindow = true;
+                windows = 0;
                 source.connect(tap);
                 lastClock = clock;
                 lastPosition = track.position;
@@ -335,7 +346,7 @@
             lastPosition = track.position;
             if (jump || count > buffer.length || count < 0) {
                 size = 0;
-                firstWindow = true;
+                windows = 0;
                 generation++;
                 return;
             }
@@ -349,17 +360,21 @@
             size += count;
             // A passive pass cannot pause the player to drain the last window.
             // Submit its tail while this track is still the active source.
-            const tail = track.duration - track.position <= .65 * speed;
-            const first = normalPitch && !(track.duration - track.position < speed) ? 2.25 : 5;
-            // Once the language is known, shorter rolling windows update the
-            // last phrase frequently. Keep context for words crossing a boundary.
-            const rolling = normalPitch && !target.detect ? sampleRate * 3.25 : samples.length;
-            const needed = tail ? sampleRate : firstWindow ? first * sampleRate : rolling;
+            const remaining = ((track.duration ?? Infinity) - track.position) / speed;
+            const tail = remaining <= .65;
+            // Retry at 3.25 s instead of waiting for a whole 5 s window.
+            // Keep the opening until the language detector has enough context.
+            const checking = target.detect && !target.detected;
+            const first = normalPitch && remaining >= 1 ? (checking ? 2 : 2.25) : 5;
+            const rolling = normalPitch && (windows === 1 || !checking) ? sampleRate * 3.25 : samples.length;
+            const needed = tail ? sampleRate : windows === 0 ? first * sampleRate : rolling;
             if (pending || size < needed) return;
-            // Give the first words a head start, then retain context across cuts.
-            const step = firstWindow ? 0 : Math.max(1, size / sampleRate - (target.detect ? 3.5 : 2.25));
-            submit(normalPitch ? step : firstWindow ? 3 : 6, !tail);
-            firstWindow = false;
+            // While waiting for the voice, check the last five seconds twice
+            // as often. Silent windows skip the decoder altogether.
+            const overlap = !checking ? 2.25 : target.speech === false ? 4.25 : 3.5;
+            const step = windows === 0 ? 0 : Math.max(0, size / sampleRate - overlap);
+            submit(normalPitch ? step : windows === 0 ? 3 : 6, !tail);
+            windows++;
             if (tail) size = 0;
         }
 
@@ -382,6 +397,7 @@
             const stamp = generation, origin = Math.max(0, lastPosition - length * scale);
             if (peak < .003) {
                 local.recordAudio(target, origin, length * scale, duration);
+                if (target.detect) target.speech = false;
                 return;
             }
             const request = { language: target.language, pcm: pcm.buffer, detect: !!target.detect };
@@ -391,6 +407,7 @@
                     if (!Array.isArray(words)) retryAt = Date.now() + 2000;
                     else {
                         local.recordAudio(target, origin, length * scale, duration);
+                        if (target.detect && result?.speech != null) target.speech = result.speech;
                         if (!words.length) return;
                         const scaled = scale === 1 ? words : words.map(word => ({
                             text: word.text, start: word.start * scale, end: word.end * scale,

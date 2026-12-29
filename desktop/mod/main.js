@@ -228,11 +228,11 @@ function initAppYa() {
         if (!settings.externalLyrics || !settings.lyricsAnalysis || !key) return null;
         return downloadManager.readLyricsAudio(key);
     });
-    ipcMain.handle("appya:lyrics:recognize", (event, frame) => {
+    ipcMain.handle("appya:lyrics:recognize", (event, frame, warm) => {
         assertTrustedSender(event);
         const settings = storage.getSettings();
         return settings.externalLyrics && settings.lyricsAnalysis
-            ? recognizer.run(modelArchive, frame) : null;
+            ? recognizer.run(modelArchive, frame, warm) : null;
     });
     const lookupLyrics = createLyricsLookup(globalThis.fetch, { reportInstrumental: true });
     ipcMain.handle("appya:lyrics:lookup", async (event, metadata) => {

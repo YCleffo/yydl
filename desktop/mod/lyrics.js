@@ -181,78 +181,90 @@ async function json(fetcher, url) {
     return text ? JSON.parse(text) : null;
 }
 
-// A fast hit still contacts one provider. If a plain-text catalog is slow,
-// start the next one after a short head start and stop outstanding requests
-// as soon as a verified result is available.
-async function findPlain(fetcher, track) {
-    const { artist, title, duration } = track;
-    const providers = [];
-    if (/[а-яё]/i.test(artist + title)) providers.push(["Песни.net", pesniLines], ["Lyricsnet", lyricsnetLines]);
-    providers.push(["lyrics.ovh", async request => {
-        const url = "https://api.lyrics.ovh/v1/" + encodeURIComponent(artist) + "/" + encodeURIComponent(title);
-        const data = await json(request, url);
-        return estimatedLines(data?.lyrics, duration);
-    }]);
-    const stop = new AbortController();
-    const deadline = AbortSignal.timeout(4000);
-    const request = (url, options) => {
-        const signal = AbortSignal.any([options.signal, stop.signal, deadline]);
-        signal.throwIfAborted();
-        return fetcher(url, { ...options, signal });
-    };
-    return new Promise(resolve => {
-        let next = 0, active = 0, timer;
-        function finish(value) {
-            clearTimeout(timer);
-            stop.abort();
-            resolve(value);
-        }
-        function start() {
-            clearTimeout(timer);
-            if (stop.signal.aborted) return;
-            if (next === providers.length) {
-                if (!active) finish(null);
-                return;
-            }
-            const [provider, search] = providers[next++];
-            active++;
-            if (next < providers.length) timer = setTimeout(start, 300);
-            search(request, track).catch(() => []).then(lines => {
-                active--;
-                if (acceptable(track, lines)) finish({ lines, provider, estimated: true });
-                else start();
-            });
-        }
-        start();
-    });
-}
-
-async function findLyrics(fetcher, track, instrumental) {
+async function findLrc(fetcher, track, preferSync) {
     const { artist, title, duration } = track;
     const search = new URL("https://lrclib.net/api/v2/search");
     search.searchParams.set("track_name", title);
     search.searchParams.set("artist_name", artist.split(", ")[0]);
-    const records = await json(fetcher, search).catch(() => null);
-    if (Array.isArray(records)) {
-        const candidates = records.filter(record => Number.isSafeInteger(record?.id) && matches(record, track))
-            .sort((a, b) => Number(!!b.hasSyncedLyrics) - Number(!!a.hasSyncedLyrics) ||
-                Math.abs(a.duration - duration) - Math.abs(b.duration - duration));
-        if (candidates[0]?.instrumental) return instrumental;
-        let fallback;
-        for (const candidate of candidates.slice(0, Math.min(5, 2 + track.rejected.size))) {
-            if (!candidate.hasSyncedLyrics && !candidate.hasPlainLyrics) continue;
-            const record = await json(fetcher, "https://lrclib.net/api/get/" + candidate.id).catch(() => null);
-            if (!matches(record, track) || record.instrumental) continue;
-            const lines = parseLrc(record.syncedLyrics, duration);
-            if (acceptable(track, lines)) return { lines, provider: "LRCLIB", estimated: false };
-            const plain = estimatedLines(record.plainLyrics, duration);
-            if (acceptable(track, plain)) fallback ||= { lines: plain, provider: "LRCLIB", estimated: true };
-            if (fallback && !candidates[1]?.hasSyncedLyrics) break;
-        }
-        if (fallback) return fallback;
+    const records = await json(fetcher, search);
+    if (!Array.isArray(records)) return null;
+    const candidates = records.filter(record => Number.isSafeInteger(record?.id) && matches(record, track))
+        .sort((a, b) => Number(!!b.hasSyncedLyrics) - Number(!!a.hasSyncedLyrics) ||
+            Math.abs(a.duration - duration) - Math.abs(b.duration - duration));
+    if (candidates[0]?.instrumental) return { instrumental: true };
+    let fallback;
+    for (const candidate of candidates.slice(0, Math.min(5, 2 + track.rejected.size))) {
+        if (!candidate.hasSyncedLyrics && !candidate.hasPlainLyrics) continue;
+        if (candidate.hasSyncedLyrics) preferSync();
+        const record = await json(fetcher, "https://lrclib.net/api/get/" + candidate.id).catch(() => null);
+        if (!matches(record, track) || record.instrumental) continue;
+        const lines = parseLrc(record.syncedLyrics, duration);
+        if (acceptable(track, lines)) return { lines, provider: "LRCLIB", estimated: false };
+        const plain = estimatedLines(record.plainLyrics, duration);
+        if (acceptable(track, plain)) fallback ||= { lines: plain, provider: "LRCLIB", estimated: true };
+        if (fallback && !candidates[1]?.hasSyncedLyrics) break;
     }
-    if (/(?:\binstrumental\b|инструментал|минусовка)/i.test(title)) return instrumental;
-    return findPlain(fetcher, track);
+    return fallback;
+}
+
+// Give LRCLIB a head start. A slow search no longer blocks all other
+// catalogs, but a validated record with real timestamps still has priority.
+function findLyrics(fetcher, track, instrumental) {
+    const { artist, title, duration } = track;
+    const noVocals = /(?:\binstrumental\b|инструментал|минусовка)/i.test(title);
+    const providers = [["LRCLIB", findLrc]];
+    if (!noVocals) {
+        if (/[а-яё]/i.test(artist + title)) providers.push(["Песни.net", pesniLines], ["Lyricsnet", lyricsnetLines]);
+        providers.push(["lyrics.ovh", async request => {
+            const url = "https://api.lyrics.ovh/v1/" + encodeURIComponent(artist) + "/" + encodeURIComponent(title);
+            const data = await json(request, url);
+            return estimatedLines(data?.lyrics, duration);
+        }]);
+    }
+    const stop = new AbortController();
+    const request = (url, options) => {
+        const signal = AbortSignal.any([options.signal, stop.signal]);
+        signal.throwIfAborted();
+        return fetcher(url, { ...options, signal });
+    };
+    return new Promise(resolve => {
+        let next = 0, active = 0, timer, waitingForSync = false, backup;
+        const deadline = setTimeout(() => finish(backup), 4500);
+        function finish(value) {
+            if (stop.signal.aborted) return;
+            clearTimeout(timer);
+            clearTimeout(deadline);
+            stop.abort();
+            resolve(value?.instrumental || (!value && noVocals) ? instrumental : value || null);
+        }
+        function start() {
+            clearTimeout(timer);
+            if (stop.signal.aborted || backup) return;
+            if (next === providers.length) {
+                if (!active) finish(null);
+                return;
+            }
+            const primary = next === 0;
+            const [provider, search] = providers[next++];
+            active++;
+            if (next < providers.length) timer = setTimeout(start, primary ? 500 : 300);
+            search(request, track, () => { waitingForSync = true; }).catch(() => null).then(result => {
+                active--;
+                if (stop.signal.aborted) return;
+                if (primary) {
+                    waitingForSync = false;
+                    if (result || backup) return finish(result || backup);
+                } else if (result && acceptable(track, result)) {
+                    const value = { lines: result, provider, estimated: true };
+                    if (!waitingForSync) return finish(value);
+                    backup ||= value;
+                    return;
+                }
+                start();
+            });
+        }
+        start();
+    });
 }
 
 function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = false } = {}) {
