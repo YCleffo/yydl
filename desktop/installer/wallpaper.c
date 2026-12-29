@@ -49,7 +49,7 @@ static HWND DesktopLayer(HWND *above) {
     return FindWindowExW(NULL, host, L"WorkerW", NULL);
 }
 
-static HWND ReadWallpaperWindow(HANDLE input) {
+HWND ReadWallpaperWindow(HANDLE input) {
     if (GetFileType(input) != FILE_TYPE_PIPE) return NULL;
     DWORD pid, count, owner;
     HWND window;
@@ -59,6 +59,20 @@ static HWND ReadWallpaperWindow(HANDLE input) {
     wchar_t title[64];
     if (!GetWindowTextW(window, title, ARRAYSIZE(title)) || wcscmp(title, L"AppYa Wallpaper")) return NULL;
     return window;
+}
+
+// On a raised desktop the icons and the live surface have the same parent.
+// Older Windows versions put the surface in a separate WorkerW below it.
+HWND WallpaperIconHost(HWND live) {
+    HWND host = GetParent(live);
+    if (host && FindWindowExW(host, NULL, L"SHELLDLL_DefView", NULL)) return host;
+    if (host) {
+        wchar_t cls[32];
+        if (!GetClassNameW(host, cls, ARRAYSIZE(cls)) || wcscmp(cls, L"WorkerW")) return NULL;
+    }
+    host = NULL;
+    EnumWindows(FindIconHost, (LPARAM)&host);
+    return host;
 }
 
 // Attach the hidden Electron window once. Chromium then presents directly to DWM.

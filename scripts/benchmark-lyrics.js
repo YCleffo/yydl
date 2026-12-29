@@ -93,15 +93,15 @@ async function main() {
         async function currentPass() {
             const timing = createTiming(track, lyrics);
             const draft = createTranscript(track);
+            draft.align(timing);
             const begin = performance.now();
             await analyzeBuffer(audio, timing.language, frame, (words, origin, length) => {
-                timing.match(words, origin, length);
                 draft.match(words, origin, length);
                 return true;
             });
             currentTimes.push(Math.round(performance.now() - begin));
             assert.equal(timing.marks.length, phrases.length);
-            assert.equal(draft.value?.lines.length, phrases.length);
+            assert.equal(draft.value, null, "only timing is produced for an existing text");
         }
         async function previousPass() {
             const baseline = (previous || createTiming)(track, lyrics);

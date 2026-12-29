@@ -1,81 +1,139 @@
 <script setup>
-import { computed, onBeforeUnmount, useTemplateRef, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { formatTime } from "./formatTime.js";
 import LyricLine from "./LyricLine.vue";
 
 const props = defineProps({
-    lyrics: { type: Object, required: true },
+    lyrics: Object,
+    trackId: { type: String, required: true },
     active: { type: Number, required: true },
     intro: String,
     jump: Boolean,
-    full: Boolean,
+    mini: Boolean,
+    expanded: Boolean,
     reading: Boolean,
+    seek: Function,
+    status: String,
 });
+const emit = defineEmits(["expand"]);
 const strip = useTemplateRef("strip");
-// At the live edge there are no future lines yet. Give the available space
-// to the previous phrases and move the highlight with the incoming text.
-const focus = computed(() => props.lyrics.draft && props.active >= 0
-    ? Math.min(props.active, Math.max(1, 5 - (props.lyrics.lines.length - props.active))) : 1);
-const rows = computed(() => Array.from({ length: 5 }, (_, slot) => {
-    if (props.lyrics.untimed) return props.lyrics.lines[slot - 2] || { text: slot === 1 ? "…" : "" };
-    if (slot === 1 && props.active < 0) return { text: props.intro };
-    return props.lyrics.lines[props.active + slot - focus.value] || { text: slot === 0 ? "…" : "" };
-}));
-let slide;
-let leaving;
+const manual = ref(false);
+const error = ref("");
+let observer, request = 0;
 
-function stop() {
-    slide = null;
-    leaving?.remove();
-    leaving = null;
-    for (const effect of strip.value?.getAnimations({ subtree: true }) || []) effect.cancel();
+function center(immediate) {
+    const view = strip.value;
+    if (manual.value || !view?.clientHeight || (props.mini && !props.expanded)) return;
+    const row = view.querySelector(props.active < 0 ? ".appYa-lyric-dots" : "[aria-current=true]");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const top = row ? row.offsetTop + row.offsetHeight / 2 - view.clientHeight * .48 : 0;
+    view.scrollTo({ top: Math.max(0, top), behavior: immediate || reduce ? "instant" : "smooth" });
 }
 
-// Measure the real wrapped line heights before Vue patches the five visible rows.
-watch(() => [props.active, props.jump, props.full, focus.value], ([index], [previous, , , oldFocus]) => {
-    stop();
-    if (props.jump || !props.full || index !== previous + 1 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const container = strip.value;
-    slide = {
-        offsets: [...container.children].map(node => node.offsetTop),
-        height: container.offsetHeight,
-        outgoing: focus.value === oldFocus ? container.firstElementChild.cloneNode(true) : null,
-        oldFocus,
-    };
-});
+function resume() {
+    manual.value = false;
+    nextTick(() => center(false));
+}
 
-watch(() => props.active, () => {
-    if (!slide) return;
-    const { offsets, height, outgoing, oldFocus } = slide;
-    slide = null;
-    const container = strip.value;
-    const options = { duration: 210, easing: "cubic-bezier(.22,.7,.25,1)" };
-    const nextHeight = container.offsetHeight;
-    const nodes = [...container.children];
-    if (!outgoing) {
-        nodes[focus.value].animate([{ transform: "translateY(8px)", opacity: 0 }, { transform: "none", opacity: 1 }], options);
+function explore() {
+    if (!props.lyrics?.lines.length || manual.value) return;
+    if (props.mini && !props.expanded) {
+        emit("expand");
+        nextTick(() => {
+            center(true);
+            manual.value = true;
+        });
         return;
     }
-    const incoming = nodes.map((row, slot) => (offsets[slot + 1] ?? height) - row.offsetTop);
-    leaving = outgoing;
-    outgoing.setAttribute("aria-hidden", "true");
-    outgoing.className = "appYa-lyrics-leaving";
-    container.appendChild(outgoing);
-    outgoing.animate([{}, { transform: "translateY(-100%)", opacity: 0 }], options).onfinish = () => outgoing.remove();
-    nodes.forEach((row, slot) => row.animate([{
-        transform: "translateY(" + incoming[slot] + "px)",
-        opacity: slot === 4 ? 0 : 1,
-        color: slot + 1 === oldFocus ? "#fff" : "#ffffff8c",
-    }, { transform: "none" }], options));
-    if (height !== nextHeight) container.animate([{ height: height + "px" }, { height: nextHeight + "px" }], options);
-}, { flush: "post" });
-onBeforeUnmount(stop);
+    // A native smooth scroll can still be in flight on the first wheel event.
+    const view = strip.value;
+    view.scrollTo({ top: view.scrollTop, behavior: "instant" });
+    manual.value = true;
+}
+
+function navigate(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey || !props.lyrics?.lines.length) return;
+    if (["PageUp", "PageDown"].includes(event.key)) {
+        event.stopPropagation();
+        explore();
+        return;
+    }
+    const last = props.lyrics.lines.length - 1;
+    const index = Number(event.target.dataset.row ?? Math.max(0, props.active));
+    const to = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: last }[event.key];
+    if (!Number.isInteger(to)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    explore();
+    nextTick(() => {
+        const row = strip.value?.querySelector('[data-row="' + Math.max(0, Math.min(to, last)) + '"]');
+        if (!row) return;
+        row.focus({ preventScroll: true });
+        const view = strip.value;
+        view.scrollTop = row.offsetTop + row.offsetHeight / 2 - view.clientHeight * .48;
+    });
+}
+
+function title(line) {
+    if (!props.seek || !Number.isFinite(line.fromSec)) return;
+    const approx = props.lyrics.estimated && !line.anchored;
+    return (approx ? "Перейти примерно к " : "Перейти к ") + formatTime(line.fromSec);
+}
+
+async function go(index) {
+    const line = props.lyrics?.lines[index];
+    if (!Number.isFinite(line?.fromSec) || !props.seek) return;
+    const seq = ++request;
+    const id = props.trackId;
+    let ok = false;
+    try { ok = await props.seek(id, line.fromSec + .01, index); } catch { /* Keep the selection on failure. */ }
+    if (seq !== request || props.trackId !== id) return;
+    error.value = ok ? "" : "Не удалось перемотать трек";
+    if (ok) resume();
+}
+
+watch(() => [props.active, props.trackId, props.expanded, props.lyrics, props.reading],
+    ([index, id, open], [previous, oldId, wasOpen]) => {
+        if (id !== oldId || open !== wasOpen) {
+            request++;
+            manual.value = false;
+            error.value = "";
+        }
+        center(props.jump || open !== wasOpen || id !== oldId || Math.abs(previous - index) > 1);
+    }, { flush: "post" });
+
+onMounted(() => {
+    center(true);
+    observer = new ResizeObserver(() => center(true));
+    observer.observe(strip.value);
+});
+onBeforeUnmount(() => {
+    request++;
+    observer?.disconnect();
+});
+defineExpose({ manual, resume, error });
 </script>
 
 <template>
-    <div ref="strip" class="appYa-lyrics-lines">
-        <p v-for="(line, i) of rows" :key="i" :aria-current="!lyrics.untimed && i === focus ? 'true' : null"
-           :class="{ 'appYa-lyrics-preview': lyrics.untimed && i === 2 }" :hidden="lyrics.draft && !line.text">
-            <LyricLine :line="line" :reading="reading" />
-        </p>
+    <div ref="strip" :class="mini ? 'appYa-lyrics-lines' : 'appYa-song-scroll'" :data-manual="manual || undefined"
+         role="region" aria-label="Строки песни" @wheel.stop.passive="explore" @touchmove.stop.passive="explore"
+         @pointerdown.self="explore" @keydown="navigate">
+        <template v-if="lyrics?.lines.length">
+            <div v-if="!mini && (lyrics.untimed || lyrics.lines[0].fromSec > 0)" class="appYa-lyric-dots"
+                 :aria-current="!lyrics.untimed && active < 0 ? 'true' : null"
+                 :aria-label="lyrics.untimed ? 'Ожидание метки' : 'Вступление'">
+                <i v-for="i in 4" :key="i"></i>
+            </div>
+            <div v-if="mini && active < 0 && !lyrics.untimed" class="appYa-mini-intro" aria-current="true">{{ intro }}</div>
+            <button v-for="(line, index) in lyrics.lines" :key="index"
+                    :class="[mini ? 'appYa-mini-line' : 'appYa-lyric-line', { 'appYa-lyrics-preview': mini && lyrics.untimed && !index }]"
+                    :data-row="index" :title="title(line)" :aria-current="index === active ? 'true' : null"
+                    :tabindex="index === Math.max(0, active) ? 0 : -1" :disabled="!seek || !Number.isFinite(line.fromSec)"
+                    dir="auto" type="button" @click.stop="go(index)">
+                <LyricLine :line="line" :reading="reading" />
+            </button>
+        </template>
+        <p v-else class="appYa-song-status" role="status">{{ status }}</p>
     </div>
+    <slot :manual="manual" :resume="resume" :error="error" />
 </template>

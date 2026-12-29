@@ -42,7 +42,8 @@
         return lines.map((row, i) => {
             if (i === points[segment + 1][0]) segment++;
             const fromSec = interpolate(lines, duration, i, points[segment], points[segment + 1]);
-            return { text: row.text, fromSec };
+            const anchored = i === points[segment][0] && ["manual", "voice"].includes(points[segment][2]);
+            return { text: row.text, fromSec, ...(anchored && { anchored: true }) };
         });
     }
 
@@ -79,17 +80,59 @@
 
     // Repeated windows must not count the same evidence twice. Matching a
     // distinctive sequence verifies content even far from an estimated time.
-    function createEvidence(phrases) {
+    function createEvidence(phrases, allowGap) {
         const words = phrases.flat();
         const all = new Set(words);
-        const triples = new Set();
+        // A rolling window may begin halfway through a long catalog line.
+        // Index distinctive triples once. A repeated phrase verifies the
+        // text but cannot identify a particular occurrence by itself.
+        const triples = new Map();
+        const gaps = new Map();
+        function remember(index, key, row) {
+            index.set(key, index.has(key) ? null : row);
+        }
+        function gapKey(a, b, c) {
+            return a.length >= 3 && b.length >= 3 && c.length >= 3 &&
+                a.length + b.length + c.length >= 15 && a !== b && b !== c && a !== c
+                ? a + " " + b + " " + c : null;
+        }
         const observed = new Set();
         let hits = 0, matched = false;
-        for (let i = 0; i + 2 < words.length; i++) {
-            const triple = words.slice(i, i + 3);
-            if (triple.join("").length >= 11 && new Set(triple).size >= 2) triples.add(triple.join(" "));
-        }
+        let start = 0;
+        phrases.forEach((line, index) => {
+            for (let offset = 0; offset < line.length; offset++) {
+                const triple = words.slice(start + offset, start + offset + 3);
+                if (allowGap && offset + 4 <= line.length) {
+                    // For a known recording tolerate a single substitution
+                    // between three long, distinct words of the same line.
+                    for (const middle of [1, 2]) {
+                        const key = gapKey(triple[0], triple[middle], line[offset + 3]);
+                        if (key) remember(gaps, key, offset ? index : null);
+                    }
+                }
+                if (triple.length < 3 || triple.join("").length < 11 || new Set(triple).size < 2) continue;
+                const key = triple.join(" ");
+                const internal = offset > 0 && offset + 3 <= line.length;
+                remember(triples, key, internal ? index : null);
+            }
+            start += line.length;
+        });
         return {
+            fragment(heard, i) {
+                if (i + 2 >= heard.length) return;
+                const key = heard[i].text + " " + heard[i + 1].text + " " + heard[i + 2].text;
+                const row = triples.get(key);
+                if (row != null) return { index: row, last: heard[i + 2] };
+                if (!gaps.size || triples.has(key) || i + 3 >= heard.length) return;
+                const last = heard[i + 3];
+                let index;
+                for (const middle of [1, 2]) {
+                    const candidate = gaps.get(gapKey(heard[i].text, heard[i + middle].text, last.text));
+                    if (candidate === null || (candidate != null && index != null && candidate !== index)) return;
+                    index ??= candidate;
+                }
+                if (index != null) return { index, last };
+            },
             hear(heard) {
                 if (matched) return;
                 for (let i = 0; i < heard.length; i++) {
@@ -113,8 +156,9 @@
         if (lyrics.estimated && !lyrics.untimed) lyrics = { ...lyrics, untimed: true };
         const id = fingerprint(track, lyrics);
         const phrases = lyrics.lines.map(row => tokens(row.text));
-        const evidence = createEvidence(phrases);
         const strict = needsConfirmation(track.title);
+        const evidence = createEvidence(phrases, !strict && lyrics.estimated &&
+            (lyrics.exactCredits || lyrics.provider === "Яндекс Музыка"));
         // A one- or two-word first line needs context. Borrow words from
         // the next line for identification only, never for its timestamps.
         const withContext = i => phrases[i].length < 3 ? phrases.slice(i, i + 3).flat().slice(0, 3) : phrases[i];
@@ -138,6 +182,7 @@
             } catch { return []; }
         }
         let marks = [], value = lyrics, offset = 0;
+        let partial, selection, lastPreview;
         function insertionPoint(i) {
             let lo = 0, hi = marks.length;
             while (lo < hi) {
@@ -146,6 +191,12 @@
                 else hi = mid;
             }
             return lo;
+        }
+        function distanceFromGuide(i, time, left, right) {
+            const expected = left || right ? interpolate(lyrics.lines, duration, i,
+                left || beforeFirst(lyrics.lines, right), right || [phrases.length, duration])
+                : lyrics.lines[i].fromSec;
+            return Math.abs(time - expected);
         }
         const timing = {
             lineCount: phrases.length,
@@ -157,16 +208,40 @@
                     const lines = offset ? base.map(row => ({ ...row,
                         fromSec: Math.max(0, Math.min(duration, row.fromSec + offset)),
                     })) : base;
-                    // Finding the right text is independent of knowing its
-                    // onset. Neither a later anchor nor a relative shift can
-                    // start the clock, even after we pass that later anchor.
+                    // Even an identified fragment of the first line is not
+                    // evidence for the time of its first word.
                     value = lines === lyrics.lines ? lyrics : { ...lyrics,
-                        ...(lyrics.estimated && { untimed: marks[0]?.[0] !== 0 }),
+                        ...(lyrics.estimated && { untimed: marks[0]?.[0] !== 0 || marks[0][2] === "fragment" }),
                         adjusted: manual || offset ? "manual" : "voice", lines };
                 }
                 return value;
             },
+            // A missing opening must not pin the entire song to line zero.
+            // Keep the intro still on initial play and on every backward seek.
+            // From the first known phrase onward use the local interpolation.
+            at(position) {
+                const base = this.value;
+                if (!base.untimed || !Number.isFinite(position)) return base;
+                const first = marks[0]?.[0];
+                const reached = first != null && position >= base.lines[first].fromSec;
+                if (selection != null) {
+                    if (reached || position < selection || (lastPreview != null && position + .3 < lastPreview)) selection = undefined;
+                    lastPreview = position;
+                }
+                if (!reached && selection == null) return base;
+                return partial ??= { ...base, untimed: false, approximate: true };
+            },
+            // An explicit jump can preview a still unmarked line. It never
+            // creates an audio match or writes an inferred time to storage.
+            preview(index) {
+                lastPreview = undefined;
+                selection = this.value.untimed && Number.isInteger(index)
+                    ? this.value.lines[index]?.fromSec : undefined;
+            },
             language: local.languageOf(lyrics.lines.map(row => row.text).join(" ")),
+            // Only an exact catalog match may guide the decoder directly.
+            // Remixes still need independent evidence from the recording.
+            get guide() { return !strict && lyrics.exactCredits ? this.language : null; },
             get marks() { return marks; },
             get offset() { return offset; },
             setOffset(seconds) {
@@ -183,9 +258,9 @@
                 return (!lyrics.estimated || marks.length === phrases.length) && timing.verified;
             },
             reset() {
-                timing.offline = timing.coverage = null;
-                timing.scanned = false;
+                local.resetFile(timing);
                 marks = [];
+                selection = undefined;
                 offset = 0;
                 apply();
             },
@@ -204,14 +279,18 @@
                     if (!Number.isFinite(start) || start < 0 || start >= length) continue;
                     const time = origin + start;
                     const indices = byStart.get(heard[j].text);
-                    if (!indices) continue;
+                    const fragment = lyrics.estimated ? evidence.fragment(heard, j) : null;
+                    if (!indices && fragment == null) continue;
                     const candidates = [];
-                    for (const i of indices) {
+                    for (const i of indices || []) {
                         const first = i === 0 && openingWords;
                         const match = matchStart(first || phrases[i], heard, j, phrases[i].length);
                         if (!match || (first && (match.score < 6 || !match.distinct))) continue;
                         // Overlapping windows often contain the very same chorus.
-                        const pos = insertionPoint(i), left = marks[pos - 1], right = marks[pos];
+                        const pos = insertionPoint(i), left = marks[pos - 1], existing = marks[pos];
+                        const replace = existing?.[0] === i && existing[2] === "fragment" &&
+                            time <= existing[1] && existing[1] - time < 12;
+                        const right = replace ? marks[pos + 1] : existing;
                         if (right?.[0] === i || left?.[1] >= time - .45) continue;
                         // After a long instrumental opening an exact first
                         // phrase may be closer to a later repeat in the evenly
@@ -228,10 +307,7 @@
                             continue;
                         }
                         if (right?.[1] <= time + .45) continue;
-                        const expected = marks.length ? interpolate(lyrics.lines, duration, i,
-                            left || beforeFirst(lyrics.lines, right), right || [phrases.length, duration])
-                            : lyrics.lines[i].fromSec;
-                        const distance = Math.abs(expected - time);
+                        const distance = replace ? existing[1] - time : distanceFromGuide(i, time, left, right);
                         if (distance >= Math.min(35, duration / 3)) continue;
                         // Keep an ambiguous first line in the comparison so
                         // its runner-up doesn't inherit the match by default.
@@ -239,7 +315,17 @@
                     }
                     candidates.sort((a, b) => b.score - a.score || a.distance - b.distance);
                     const [best, second] = candidates;
-                    if (!best || best.ambiguous || (second?.score === best.score && second.distance - best.distance < 4)) continue;
+                    if (!best) {
+                        if (!fragment) continue;
+                        const { index, last } = fragment;
+                        if (!Number.isFinite(last.start) || last.start >= length || last.start < start || last.start - start > 4) continue;
+                        const pos = insertionPoint(index), left = marks[pos - 1], right = marks[pos];
+                        if (right?.[0] === index || left?.[1] >= time - .45 || right?.[1] <= time + .45) continue;
+                        if (distanceFromGuide(index, time, left, right) >= Math.min(35, duration / 3)) continue;
+                        if (insert(index, time, "fragment", true, origin + Math.min(length, last.end))) changed = true;
+                        continue;
+                    }
+                    if (best.ambiguous || (second?.score === best.score && second.distance - best.distance < 4)) continue;
                     if (best.repair) marks.shift();
                     if (insert(best.i, time, "voice", true, origin + Math.min(length, best.end))) changed = true;
                 }
@@ -250,13 +336,15 @@
         function insert(index, time, source, restoring = false, end) {
             if (!Number.isInteger(index) || index < 0 || index >= phrases.length ||
                 !Number.isFinite(time) || time < 0 || (index && !time) || time >= duration ||
-                !["manual", "voice"].includes(source)) return false;
+                !["manual", "voice", "fragment"].includes(source)) return false;
             if (source === "manual") {
                 const conflicts = ([i, t]) => i === index || (i < index ? t >= time : t <= time);
                 if (marks.some(m => conflicts(m) && m[2] === "manual" && m[0] !== index)) return false;
                 marks = marks.filter(m => !conflicts(m));
             }
             const pos = insertionPoint(index);
+            if (source === "voice" && marks[pos]?.[0] === index && marks[pos][2] === "fragment" &&
+                time <= marks[pos][1] && !(marks[pos - 1]?.[1] >= time)) marks.splice(pos, 1);
             if (marks[pos]?.[0] === index || marks[pos - 1]?.[1] >= time || marks[pos]?.[1] <= time) return false;
             const entry = [index, time, source];
             if (Number.isFinite(end) && end > time && end <= duration) entry.push(end);
@@ -266,6 +354,7 @@
         }
 
         function apply(save = true) {
+            partial = undefined;
             value = marks.length || offset ? null : lyrics;
             if (!save || !storage) return;
             try {
@@ -321,7 +410,7 @@
                 stop();
                 timing = target;
                 trackId = track.id;
-                bridge.warmLyrics?.(target.language)?.catch(() => {});
+                if (!target.buffering) bridge.warmLyrics?.(target.language)?.catch(() => {});
                 source = next;
                 tap = ctx.createAnalyser();
                 tap.fftSize = 32768;
@@ -358,14 +447,15 @@
             }
             samples.set(buffer.subarray(buffer.length - count), size);
             size += count;
+            if (target.buffering) return;
             // A passive pass cannot pause the player to drain the last window.
             // Submit its tail while this track is still the active source.
             const remaining = ((track.duration ?? Infinity) - track.position) / speed;
             const tail = remaining <= .65;
             // Retry at 3.25 s instead of waiting for a whole 5 s window.
-            // Keep the opening until the language detector has enough context.
-            const checking = target.detect && !target.detected;
-            const first = normalPitch && remaining >= 1 ? (checking ? 2 : 2.25) : 5;
+            // Keep enough context to hear the first complete phrase.
+            const checking = target.draft && !target.heard;
+            const first = normalPitch && remaining >= 1 ? (checking && scale === 1 ? 2 : 2.25) : 5;
             const rolling = normalPitch && (windows === 1 || !checking) ? sampleRate * 3.25 : samples.length;
             const needed = tail ? sampleRate : windows === 0 ? first * sampleRate : rolling;
             if (pending || size < needed) return;
@@ -397,22 +487,22 @@
             const stamp = generation, origin = Math.max(0, lastPosition - length * scale);
             if (peak < .003) {
                 local.recordAudio(target, origin, length * scale, duration);
-                if (target.detect) target.speech = false;
+                target.speech = false;
                 return;
             }
-            const request = { language: target.language, pcm: pcm.buffer, detect: !!target.detect };
+            const request = { language: target.language, pcm: pcm.buffer };
             pending = bridge.recognizeLyrics(request).then(result => {
-                if (stamp === generation && target === timing) {
+                if (stamp === generation && target === timing && request.language === target.language) {
                     const words = Array.isArray(result) ? result : result?.words;
                     if (!Array.isArray(words)) retryAt = Date.now() + 2000;
                     else {
                         local.recordAudio(target, origin, length * scale, duration);
-                        if (target.detect && result?.speech != null) target.speech = result.speech;
+                        target.speech = words.length > 0;
                         if (!words.length) return;
                         const scaled = scale === 1 ? words : words.map(word => ({
                             text: word.text, start: word.start * scale, end: word.end * scale,
                         }));
-                        target.match(scaled, origin, length * scale, result?.language, partial);
+                        target.match(scaled, origin, length * scale, request.language, partial);
                         changed?.(target);
                     }
                 }
@@ -428,7 +518,7 @@
         capture.finish = async () => {
             const stamp = generation;
             await pending;
-            if (stamp !== generation || !tap || size < sampleRate) return;
+            if (stamp !== generation || !tap || timing.buffering || size < sampleRate) return;
             submit();
             await pending;
         };

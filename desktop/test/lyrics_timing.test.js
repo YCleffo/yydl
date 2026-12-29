@@ -182,7 +182,8 @@ for (const source of ["external", "native"]) {
             __appYaSourceNode: { context: ctx, connect() {}, disconnect() {} } };
         const root = { isRootModel: true, sonataState: { isPlaying: true, duration: 100, entityMeta: {
             id: 8, title: track.title, artists: [{ name: track.artist }], isLyricsAvailable: source === "native",
-        } }, trackLyrics: { currentTrackId: "8", isResolved: true, lyrics: lyrics.lines.map(l => l.text).join("\n") } };
+        } }, trackLyrics: { currentTrackId: source === "native" ? "8" : "7",
+            isResolved: true, lyrics: lyrics.lines.map(l => l.text).join("\n") } };
         let seeks = 0, requests = 0, frames = 0, change;
         const controller = { setProgress() { seeks++; }, state: { queueState: {},
             currentMediaPlayer: { value: { currentAudioElement: { value: audio } } } } };

@@ -1,32 +1,51 @@
 /* A native dialog stays in the top layer even over a fullscreen Wave. */
 dialog.appYa-lyrics-dialog {
-    --pad-x: clamp(18px, 2.45dvw, 36px);
+    --pad-x: clamp(18px, 2.75dvw, 72px);
     --accent: #ffce35;
     color-scheme: dark;
     box-sizing: border-box;
-    width: min(1110px, 94dvw);
-    height: min(750px, 92dvh);
+    position: fixed;
+    width: 100dvw;
+    height: 100dvh;
     max-width: none;
     max-height: none;
     inset: 0;
-    margin: auto;
-    border-radius: 26px;
+    margin: 0;
+    border-radius: 0;
     padding: 0;
-    background: linear-gradient(115deg, #ffffff08, transparent 62%), rgb(19 19 24 / 90%);
-    backdrop-filter: saturate(135%) blur(56px);
-    box-shadow: 0 30px 110px #0007;
-    border: 1px solid #ffffff20;
+    background: transparent;
+    isolation: isolate;
+    border: 0;
+    box-shadow: none;
     color: #fff;
-    font: 520 15px/1.35 "Segoe UI Variable", "Segoe UI", sans-serif;
-    overflow: hidden;
+    font: 520 15px/1.35 var(--ym-font-text, "Segoe UI Variable", "Segoe UI", sans-serif);
+    overflow: clip;
     -webkit-app-region: no-drag;
 }
 .appYa-lyrics-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
-.appYa-lyrics-dialog::backdrop { background: rgb(3 3 6 / 42%); backdrop-filter: blur(7px); }
+.appYa-lyrics-dialog::backdrop { background: transparent; }
+[data-appya-lyrics-origin] { opacity: 0 !important; }
+.appYa-lyrics-dialog[data-closing] > * { pointer-events: none; }
+.appYa-song-scene {
+    position: absolute; inset: 0; overflow: hidden; z-index: -1;
+    display: grid; place-items: center; background: #232329; pointer-events: none;
+}
+/* Blur a small copy of the existing artwork instead of the whole window. */
+.appYa-song-scene img {
+    width: 12.5%; height: 12.5%; object-fit: cover;
+    filter: blur(14px) saturate(125%); transform: scale(10);
+}
+.appYa-song-scene::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(175deg, rgb(8 8 14 / 56%), rgb(8 8 14 / 68%) 66%, rgb(8 8 14 / 80%));
+}
 .appYa-lyrics-dialog :where(button) { font: inherit; background: none; padding: 0; border: 0; color: inherit; cursor: pointer; }
 .appYa-lyrics-dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .appYa-lyrics-dialog button:disabled { opacity: .43; cursor: default; }
-.appYa-lyrics-dialog > header { display: flex; align-items: center; gap: 12px; padding: 18px var(--pad-x) 10px; }
+.appYa-lyrics-dialog > header {
+    display: flex; align-items: center; gap: 12px; padding: clamp(16px, 3dvh, 40px) var(--pad-x) 8px;
+    -webkit-app-region: drag;
+}
 .appYa-lyrics-dialog > header > svg { color: var(--accent); }
 .appYa-lyrics-dialog > header strong { font-size: 19px; line-height: 1.1; letter-spacing: -.025em; }
 .appYa-lyrics-dialog > header span { color: #ffffffa6; font-size: 14px; padding-left: 12px; border-left: 1px solid #fff3; }
@@ -34,15 +53,17 @@ dialog.appYa-lyrics-dialog {
     display: inline-flex; align-items: center; justify-content: center;
     color: #fff; background: #ffffff12; border-radius: 30px; transition: background .16s, color .16s;
 }
-.appYa-lyrics-dialog > header button { margin-left: auto; width: 36px; height: 36px; flex: none; }
+.appYa-lyrics-dialog > header button {
+    margin-left: auto; width: 52px; height: 52px; flex: none; -webkit-app-region: no-drag;
+}
 .appYa-lyrics-dialog > header button:hover, .appYa-song-playback button:enabled:hover,
 .appYa-song-tools :where(button:enabled:hover) { background: #ffffff24; }
 .appYa-song-layout {
-    display: grid; min-height: 0; grid-template-columns: minmax(0, .4fr) minmax(0, .6fr);
-    gap: clamp(14px, 3dvw, 48px); padding: 0 var(--pad-x) 12px;
+    display: grid; min-height: 0; grid-template-columns: minmax(0, .44fr) minmax(0, .56fr);
+    gap: clamp(14px, 3dvw, 78px); padding: 0 var(--pad-x) 12px;
 }
 .appYa-song-player {
-    --art: clamp(80px, min(32dvh, 27dvw), 268px);
+    --art: clamp(80px, min(44dvh, 30dvw), 560px);
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     min-height: 0; gap: clamp(10px, 1.85dvh, 18px);
 }
@@ -50,7 +71,8 @@ dialog.appYa-lyrics-dialog {
     flex: 0 1 var(--art); display: grid; place-items: center;
     min-height: 0; max-height: var(--art); max-width: 100%; aspect-ratio: 1;
     background: linear-gradient(145deg, #ffffff1f, #ffffff08); color: #fff8;
-    border-radius: 14px; box-shadow: 0 14px 28px #0004; overflow: hidden;
+    position: relative; z-index: 3; border-radius: clamp(9px, .75vw, 18px);
+    box-shadow: 0 14px 32px #0004; overflow: hidden;
 }
 .appYa-song-art img { width: 100%; height: 100%; object-fit: cover; min-width: 0; min-height: 0; }
 .appYa-song-title { width: 100%; text-align: center; }
@@ -75,13 +97,13 @@ dialog.appYa-lyrics-dialog {
 .appYa-song-playback button[data-control=toggle]:enabled:hover { background: #ffda66; }
 .appYa-lyrics-dialog .appYa-full-lyrics { position: relative; inset: auto; min-height: 0; min-width: 0; }
 .appYa-lyrics-dialog .appYa-full-lyrics .appYa-lyric-line {
-    font-size: clamp(22px, min(3dvw, 4.85dvh), 36px); padding: clamp(9px, 1.7dvh, 18px) 2%;
+    font-size: clamp(22px, min(2.6dvw, 5.2dvh), 56px); padding: clamp(9px, 1.8dvh, 26px) 2%;
 }
 .appYa-lyrics-dialog .appYa-full-lyrics footer { position: absolute; inset: auto 0 3px; }
 .appYa-lyrics-dialog .appYa-full-lyrics footer > button:last-child { width: auto; padding: 0 16px; background: #393941; color: white; }
 .appYa-song-tools {
     display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-height: 24dvh; overflow-y: auto;
-    padding: 14px var(--pad-x); border-top: 1px solid #ffffff16; font-size: 13px;
+    padding: clamp(14px, 2.6dvh, 32px) var(--pad-x); font-size: 13px;
 }
 .appYa-song-tools > :first-child { margin-right: auto; }
 .appYa-song-tools :where(button) { padding: 0 14px; min-height: 35px; white-space: nowrap; font-weight: 580; }
@@ -95,11 +117,13 @@ dialog.appYa-lyrics-dialog {
 @media (max-height: 590px) {
     .appYa-lyrics-dialog > header { padding-block: 12px 4px; }
     .appYa-song-tools { padding-block: 10px; }
-    .appYa-song-player { --art: min(27dvh, 24dvw); gap: 7px; }
+    .appYa-song-player { --art: min(35dvh, 24dvw); gap: 7px; }
+    .appYa-lyrics-dialog > header button { width: 40px; height: 40px; }
     .appYa-song-playback button[data-control=toggle] { width: 42px; height: 42px; }
 }
 @media (max-width: 700px), (max-height: 410px) {
-    dialog.appYa-lyrics-dialog { --pad-x: 16px; border-radius: 20px; }
+    dialog.appYa-lyrics-dialog { --pad-x: 16px; }
+    .appYa-lyrics-dialog > header button { width: 40px; height: 40px; }
     .appYa-lyrics-dialog > header { gap: 8px; padding-block: 10px; }
     .appYa-lyrics-dialog > header strong { font-size: 16px; }
     .appYa-lyrics-dialog > header span { font-size: 12px; }
@@ -118,9 +142,10 @@ dialog.appYa-lyrics-dialog {
     .appYa-song-tools { gap: 6px; padding-block: 10px; justify-content: center; }
     .appYa-song-tools :where(button) { padding: 0 10px; min-height: 32px; }
     .appYa-lyrics-dialog .appYa-song-tools .appYa-recognition-progress { flex: 1 0 100%; }
-    .appYa-song-tools .appYa-vocal .au-label { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
+    .appYa-song-tools .appYa-vocal .au-label {
+        position: absolute; width: 1px; height: 1px; white-space: nowrap;
+        overflow: hidden; clip-path: inset(50%);
+    }
     .appYa-song-tools .appYa-vocal .au-field { display: block; }
-}
-@media (prefers-reduced-motion: no-preference) {
-    .appYa-lyrics-dialog[open] { animation: appYaSlideUp .2s ease-out; }
+    .appYa-song-tools .appYa-vocal .au-control { max-width: 126px; }
 }

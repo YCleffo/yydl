@@ -443,6 +443,33 @@
             font-size: min(1.3vw, 1.45vh);
             color: #ffffffa6;
         }
+        #lyrics-history, #lyrics-back { display: none; }
+        #lyrics[data-browsing] #lyric-strip, #lyrics[data-browsing] ~ #lyrics-credit { visibility: hidden; }
+        #lyrics[data-browsing] #lyrics-history {
+            display: block;
+            position: absolute;
+            inset: 0;
+            z-index: 1;
+            overflow: hidden auto;
+            overflow-anchor: none;
+            scrollbar-width: thin;
+            scrollbar-color: #ffffff6b transparent;
+            mask-image: linear-gradient(transparent, #000 6% 94%, transparent);
+        }
+        #lyrics-history > div {
+            padding: calc(var(--line-gap) / 2) 0;
+            opacity: .66;
+            white-space: pre-line;
+            overflow-wrap: anywhere;
+        }
+        #lyrics-history > .active { opacity: 1; }
+        #lyrics[data-browsing] ~ #lyrics-back {
+            display: block;
+            position: absolute;
+            font-size: min(1.5vw, 1.65vh);
+            line-height: 2;
+            font-weight: 600;
+        }
 
         #progress {
             margin-top: 4.1vmin;
@@ -858,8 +885,9 @@
                     <div id="listeners"></div>
                 </div>
             </div>
-            <div id="lyrics"></div>
+            <div id="lyrics"><div id="lyrics-history"></div></div>
             <div id="lyrics-credit" hidden></div>
+            <div id="lyrics-back">К текущей строке</div>
             <div id="progress" hidden>
                 <div id="bar">
                     <div id="elapsed"></div>

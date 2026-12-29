@@ -1,18 +1,14 @@
 <script setup>
-import { computed } from "vue";
 import AppSelect from "../../components/AppSelect.vue";
 
-const props = defineProps({
-    selected: { type: String, required: true },
-    detected: String,
-});
+defineProps({ selected: { type: String, required: true } });
 defineEmits(["change"]);
 
-const languages = { hy: "Армянский", ru: "Русский", uk: "Украинский", en: "Английский" };
-const options = computed(() => [
-    { value: "auto", label: languages[props.detected] ? "Авто · " + languages[props.detected] : "Автоматически" },
-    ...Object.entries(languages).map(([value, label]) => ({ value, label })),
-]);
+const options = [
+    { value: "ru", label: "Русский" },
+    { value: "en", label: "Английский" },
+    { value: "hy", label: "Армянский" },
+];
 </script>
 
 <template>

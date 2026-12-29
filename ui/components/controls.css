@@ -45,7 +45,7 @@
 }
 .au .au-label { font-size: 14px; font-weight: 580; line-height: 1.4; color: var(--text); }
 .au .au-hint { display: block; font-size: 13px; font-weight: 400; line-height: 1.45; color: var(--subtle); }
-.au .au-muted, .au .au-btn:disabled, .au .au-field:has(:disabled) { opacity: .48; }
+.au .au-muted, .au .au-btn:disabled, .au .au-field:has(:is(input, select, button):disabled) { opacity: .48; }
 .au .au-alert { color: var(--danger); font-size: 13px; margin: 0; }
 .au .au-btn {
     box-sizing: border-box;

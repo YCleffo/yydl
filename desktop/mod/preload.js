@@ -17,7 +17,7 @@ function isTrustedOrigin() {
 
 if (isTrustedOrigin()) {
     const recognizeLyrics = (frame, warm) => ipcRenderer.invoke("appya:lyrics:recognize", frame, warm);
-    const analyze = createAudioAnalyzer(id => ipcRenderer.invoke("appya:lyrics:audio", id), recognizeLyrics);
+    const analyze = createAudioAnalyzer((id, metadata) => ipcRenderer.invoke("appya:lyrics:audio", id, metadata), recognizeLyrics);
     ipcRenderer.on("appya:settings:changed-event", (_event, settings) => {
         if (!settings.externalLyrics || !settings.lyricsAnalysis) analyze.clear();
     });
@@ -44,6 +44,7 @@ if (isTrustedOrigin()) {
         recognizeLyrics,
         warmLyrics: language => recognizeLyrics(null, language),
         analyzeLyricsAudio: (request, report) => analyze(request, report),
+        chooseLyricsAudio: (id, duration) => analyze.choose(id, duration, () => ipcRenderer.invoke("appya:lyrics:choose")),
         onLyricsAudioReady: callback => {
             if (typeof callback !== "function") return () => {};
             const listener = (_event, id) => callback(id);
@@ -51,7 +52,8 @@ if (isTrustedOrigin()) {
             return () => ipcRenderer.removeListener("appya:lyrics:available", listener);
         },
         lookupLyrics: metadata => ipcRenderer.invoke("appya:lyrics:lookup", metadata),
-        openGenius: metadata => ipcRenderer.invoke("appya:lyrics:genius", metadata),
+        openLyricsSource: (metadata, source) => ipcRenderer.invoke("appya:lyrics:source", metadata, source),
+        importLyrics: (metadata, text) => ipcRenderer.invoke("appya:lyrics:import", metadata, text),
         getWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:screens"),
         identifyWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:identify"),
         onWallpaperScreensChanged: (callback) => {
@@ -65,6 +67,9 @@ if (isTrustedOrigin()) {
             ipcRenderer.on("appya:wallpaper:spectrum", (_event, active) => callback(active));
         },
         sendWallpaper: (state) => ipcRenderer.send("appya:wallpaper:state", state),
+        onWallpaperSeek: (callback) => {
+            ipcRenderer.on("appya:wallpaper:seek", (_event, data) => callback(data));
+        },
         sendTaskbar: (state) => ipcRenderer.send("appya:taskbar:state", state),
         onTaskbarCommand: (callback) => {
             if (typeof callback !== "function") return;

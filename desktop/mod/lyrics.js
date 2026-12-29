@@ -1,87 +1,43 @@
 "use strict";
 
-const { createHash } = require("node:crypto");
-const { fromFirstPhrase, estimatedLines } = require("./lyrics-text.js");
+const { clean, key, reference, acceptable, parseLrc, credits, sameArtist, matches, slug, transliteration,
+    decodeText, russianTitle, estimatedLines, readLyricsText, lyricsSearchUrl, validQuery, creditsMatch } = require("./lyrics-format");
 
 // Text-only services. No cookies, audio, player IDs or account credentials cross this boundary.
 const userAgent = "AppYa/yydl (https://github.com/YCleffo/yydl)";
-const clean = value => typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
-const key = value => clean(value).normalize("NFKC").toLowerCase().replace(/ё/g, "е")
-    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-// Reject the same words even if a different catalog supplies other punctuation
-// or timestamps. This identifier stays in AppYa, never in a provider request.
-const reference = lines => createHash("sha256").update(key(lines.map(line => line.text).join(" "))).digest("hex");
-const acceptable = (track, lines) => lines.length && (!track.rejected.size || !track.rejected.has(reference(lines)));
+const mySongsAlphabet = { ...transliteration, й: "j", ц: "c" };
 
-function parseLrc(value, duration) {
-    if (typeof value !== "string") return [];
-    const offset = Number(value.match(/\[offset:\s*([+-]?\d+)\]/i)?.[1]) || 0;
-    const rows = [];
-    for (const raw of value.slice(0, 96000).split(/\r\n?|\n/)) {
-        const times = /^\s*((?:\[\d{1,3}:[0-5]\d(?:[.:]\d{1,3})?\]\s*)+)(.*)$/.exec(raw);
-        if (!times) continue;
-        const text = clean(times[2].replace(/<\d{1,3}:\d\d(?:\.\d+)?>/g, "")).slice(0, 500);
-        if (!text) continue;
-        for (const match of times[1].matchAll(/\[(\d+):(\d+)(?:[.:](\d+))?\]/g)) {
-            const start = +match[1] * 60 + +match[2] + Number("0." + (match[3] || 0)) - offset / 1000;
-            if (start >= duration || start < -2) continue;
-            rows.push({ text, fromSec: Math.max(0, start) });
-            if (rows.length >= 1000) break;
-        }
-        if (rows.length >= 1000) break;
-    }
-    rows.sort((a, b) => a.fromSec - b.fromSec);
-    const lines = [];
-    for (const row of rows) {
-        const last = lines.at(-1);
-        if (last?.fromSec === row.fromSec) {
-            if (last.text !== row.text) last.text = (last.text + " / " + row.text).slice(0, 500);
-        } else lines.push(row);
-    }
-    return fromFirstPhrase(lines);
+function mySongsPage(html, { artist, title, duration }) {
+    const heading = html?.match(/<h1\b[^<>]*>\s*Текст песни(?:\s*\(слова\))?\s+([^<>]+)<\/h1>/i);
+    if (!heading) return [];
+    const [names, ...parts] = decodeText(heading[1]).split(/\s+[-–—]\s+/);
+    if (!sameArtist(names, artist) || russianTitle(parts.join(" ")) !== russianTitle(title)) return [];
+    const start = html.indexOf('<div itemprop="text">', heading.index);
+    if (start < 0) return [];
+    // Navigation precedes the first plain paragraph. Credits, translations
+    // and comments follow it. Never interpret markup from the remote page.
+    const section = html.slice(start, start + 48000).replace(/<div\b[^<>]*\sclass="central-a-box"[^<>]*>\s*<\/div>/gi, "");
+    const paragraph = section.split("</div>", 1)[0].match(/<p>([\s\S]*?)<\/p>/i)?.[1];
+    if (!paragraph) return [];
+    const lines = paragraph.split(/<br\s*\/?>/gi).map(row => clean(decodeText(row)))
+        .filter(row => row && !/^(?:\[[^\]]+\]|припев|куплет(?:\s+\d+)?)\s*:?$/i.test(row));
+    if (lines.length < 2 || lines.some(row => row.includes("<"))) return [];
+    return estimatedLines(lines.join("\n"), duration);
 }
 
-// A.V.G / AVG, featured artists and reversed duet credits are common across catalogs.
-function credits(value) {
-    return clean(value).split(/\s*(?:,|&|;|\b(?:feat(?:uring)?|ft)\.?\s+)\s*/i)
-        .map(name => key(name.replace(/\./g, ""))).filter(Boolean).sort();
-}
-
-function sameArtist(value, artist, allowSolo = false) {
-    const listed = credits(value), expected = credits(artist);
-    if (!listed.length) return false;
-    if (allowSolo && listed.length === 1 && expected.length === 2) return expected.includes(listed[0]);
-    return listed.length === expected.length && listed.every((name, i) => name === expected[i]);
-}
-
-function matches(item, track) {
-    if (key(item?.trackName) !== key(track.title) || !Number.isFinite(item.duration) ||
-        Math.abs(item.duration - track.duration) > 2.5) return false;
-    return sameArtist(item.artistName, track.artist);
-}
-
-// Песни.net uses Latin slugs. The slug alone is ambiguous, so check the
-// original artist and title on the page before reading the lyrics block.
-const transliteration = {
-    а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y",
-    к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f",
-    х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
-};
-
-function slug(value) {
-    return value.toLowerCase().replace(/[а-яё]/g, c => transliteration[c])
-        .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-}
-
-const entities = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " ", ndash: "–", mdash: "—", hellip: "…" };
-
-function decodeText(value) {
-    return value.replace(/&(#x[\da-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (entity, name) => {
-        if (name[0] !== "#") return entities[name.toLowerCase()] ?? entity;
-        const n = name[1].toLowerCase() === "x" ? parseInt(name.slice(2), 16) : Number(name.slice(1));
-        return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : entity;
-    });
+async function mySongsLines(fetcher, track) {
+    // A collaboration can be filed under any of its performers. The URL
+    // only identifies a candidate. All performers must match on the page.
+    const name = slug(track.title, mySongsAlphabet);
+    if (!name) return [];
+    const artists = new Set(credits(track.artist).map(artist => slug(artist, mySongsAlphabet)).filter(Boolean));
+    return Promise.any([...artists].slice(0, 3).map(async artist => {
+        const path = "https://mysongs.pro/" + artist[0] + "/" + artist + "/" + artist + "-" + name + ".html";
+        const lines = mySongsPage(await requestText(fetcher, path, "text/html"), track);
+        if (!acceptable(track, lines)) throw new Error("No matching song");
+        return lines;
+    }));
 }
 
 function pesniPage(html, { artist, title, duration }) {
@@ -150,6 +106,87 @@ async function lyricsnetLines(fetcher, { title, artist, duration }) {
     return estimatedLines(rows.join("\n"), duration);
 }
 
+// Accept line breaks and inline formatting only inside a named text block.
+// No page title, related songs, video description, script or search snippet
+// can become part of a lyric.
+function textBlock(html, names) {
+    for (const tag of html.matchAll(/<(div|article|section|pre|textarea|p)\b([^<>]{0,512})>/gi)) {
+        const attributes = tag[2].matchAll(/\s(?:class|id|itemprop)\s*=\s*["']([^"']+)["']/gi);
+        if (![...attributes].some(([, attr]) => attr.split(/\s+/).some(name => names.has(name.toLowerCase()) ||
+            (names === lrcNames && /^lyrics_\d+_details$/i.test(name))))) continue;
+        const start = tag.index + tag[0].length;
+        const end = html.indexOf("</" + tag[1] + ">", start);
+        if (end < 0 || end - start > 96000) continue;
+        const block = html.slice(start, end)
+            .replace(/<br\s*\/?>|<\/?p(?:\s[^<>]*)?>/gi, "\n")
+            .replace(/<\/?(?:span|b|i|strong|em)(?:\s[^<>]*)?>/gi, "");
+        if (/<(?!\d{1,3}:\d\d(?:\.\d+)?>)/.test(block)) continue;
+        if (clean(block)) return decodeText(block);
+    }
+    return "";
+}
+
+const txtNames = new Set(["lyrics", "song-text", "song_text", "songtext", "text-song", "song-lyrics",
+    "text", "articlebody", "entry-content", "post-content"]);
+function txtSongPage(html, track) {
+    const title = html?.match(/<h1\b[^<>]*>([\s\S]{1,650}?)<\/h1>/i);
+    if (!title) return [];
+    const heading = clean(decodeText(title[1].replace(/<\/?(?:a|span|strong)(?:\s[^<>]*)?>/gi, "")));
+    if (!creditsMatch(heading.replace(/^Текст песни\s+/i, "").replace(/\s+текст(?: песни)?$/i, ""), track)) return [];
+    const text = textBlock(html.slice(title.index + title[0].length), txtNames);
+    const lines = estimatedLines(text, track.duration);
+    return lines.length >= 2 ? lines : [];
+}
+
+async function txtSongLines(fetcher, track) {
+    const artist = slug(track.artist), title = slug(track.title);
+    if (!artist || !title) return [];
+    const host = "https://txtsong.ru";
+    const direct = "/" + artist + "/" + artist + "-" + title + "/";
+    const page = await requestText(fetcher, host + direct, "text/html");
+    const lines = txtSongPage(page, track);
+    if (lines.length) return lines;
+    const html = await requestText(fetcher, lyricsSearchUrl(track, "TxTsong"), "text/html");
+    for (const [, path, label] of html?.matchAll(/<a\b[^<>]*\shref=["'](?:https:\/\/txtsong\.ru)?(\/[\w-]+\/[\w-]+\/)["'][^<>]*>([^<>]{1,640})<\/a>/gi) || []) {
+        if (path === direct || !creditsMatch(decodeText(label).replace(/^Текст песни\s+/i, ""), track)) continue;
+        return txtSongPage(await requestText(fetcher, host + path, "text/html"), track);
+    }
+    return [];
+}
+
+const lrcNames = new Set(["lrc", "lyric", "lyrics", "lrc-content", "lrc-text", "lyrics-content", "lyrics-text", "lyric-content", "lyric-text"]);
+function lyricsifyPage(html, track) {
+    const title = html?.match(/<title\b[^<>]*>([^<>]{1,700})<\/title>/i)?.[1];
+    const heading = title && clean(decodeText(title)).match(/^(.+?)\s+LRC\s*\[(\d{1,3}):([0-5]\d)\](?:$|\s+[-–—|])/i);
+    if (!heading || !creditsMatch(heading[1], track) ||
+        Math.abs(+heading[2] * 60 + +heading[3] - track.duration) > 2.5) return null;
+    const lrc = textBlock(html, lrcNames) ||
+        decodeText(html.match(/<(pre|textarea)\b[^<>]*>([^<>]{1,96000})<\/\1>/i)?.[2] || "");
+    const result = readLyricsText(lrc, track, true);
+    return result?.lines.length >= 2 ? { ...result, provider: "Lyricsify" } : null;
+}
+
+async function findLyricsify(fetcher, track, preferSync) {
+    const html = await requestText(fetcher, lyricsSearchUrl(track, "Lyricsify"), "text/html");
+    if (!html) return null;
+    const paths = new Set();
+    const links = html.matchAll(/<a\b[^<>]*\shref=["'](?:https:\/\/www\.lyricsify\.com)?(\/(?:lyrics?|lrc)\/[\w%-]+\/[\p{L}\p{N}_%-]+(?:\.\d+)?\/?)["'][^<>]*>([\s\S]{1,1400}?)<\/a>/giu);
+    for (const [, path, content] of links) {
+        const label = clean(decodeText(content.replace(/<[^<>]+>/g, " ")));
+        if (!creditsMatch(label.replace(/\s+(?:LRC\b|\[\d+:\d\d\]).*$/i, ""), track) &&
+            key(label) !== key(track.title) && key(label) !== key(track.artist + " " + track.title)) continue;
+        paths.add(path);
+        if (paths.size === 2) break;
+    }
+    for (const path of paths) {
+        preferSync();
+        const page = await requestText(fetcher, "https://www.lyricsify.com" + path, "text/html");
+        const result = lyricsifyPage(page, track);
+        if (result && acceptable(track, result.lines)) return result;
+    }
+    return null;
+}
+
 async function requestText(fetcher, url, accept) {
     const response = await fetcher(url, {
         headers: { Accept: accept, "User-Agent": userAgent },
@@ -201,20 +238,26 @@ async function findLrc(fetcher, track, preferSync) {
         const lines = parseLrc(record.syncedLyrics, duration);
         if (acceptable(track, lines)) return { lines, provider: "LRCLIB", estimated: false };
         const plain = estimatedLines(record.plainLyrics, duration);
-        if (acceptable(track, plain)) fallback ||= { lines: plain, provider: "LRCLIB", estimated: true };
+        if (acceptable(track, plain)) fallback ||= { lines: plain, provider: "LRCLIB", estimated: true, exactCredits: true };
         if (fallback && !candidates[1]?.hasSyncedLyrics) break;
     }
     return fallback;
 }
 
-// Give LRCLIB a head start. A slow search no longer blocks all other
-// catalogs, but a validated record with real timestamps still has priority.
+// LRCLIB gets a head start, then Lyricsify and the plain catalogs race.
+// A slow index may hold a plain result for 180 ms at most. Only a matching
+// timed candidate can extend that wait to the overall deadline.
 function findLyrics(fetcher, track, instrumental) {
     const { artist, title, duration } = track;
     const noVocals = /(?:\binstrumental\b|инструментал|минусовка)/i.test(title);
-    const providers = [["LRCLIB", findLrc]];
+    const providers = [];
     if (!noVocals) {
-        if (/[а-яё]/i.test(artist + title)) providers.push(["Песни.net", pesniLines], ["Lyricsnet", lyricsnetLines]);
+        const russian = /[а-яё]/i.test(artist + title);
+        if (russian) {
+            if (credits(artist).length > 1) providers.push(["MySongs", mySongsLines]);
+            providers.push(["Песни.net", pesniLines]);
+        }
+        if (russian) providers.push(["TxTsong.ru", txtSongLines], ["Lyricsnet", lyricsnetLines]);
         providers.push(["lyrics.ovh", async request => {
             const url = "https://api.lyrics.ovh/v1/" + encodeURIComponent(artist) + "/" + encodeURIComponent(title);
             const data = await json(request, url);
@@ -228,42 +271,63 @@ function findLyrics(fetcher, track, instrumental) {
         return fetcher(url, { ...options, signal });
     };
     return new Promise(resolve => {
-        let next = 0, active = 0, timer, waitingForSync = false, backup;
+        let next = 0, active = 0, timer, grace, backup;
+        let secondary = false, expired = false;
+        const sync = new Map();
         const deadline = setTimeout(() => finish(backup), 4500);
         function finish(value) {
             if (stop.signal.aborted) return;
             clearTimeout(timer);
+            clearTimeout(grace);
             clearTimeout(deadline);
             stop.abort();
             resolve(value?.instrumental || (!value && noVocals) ? instrumental : value || null);
         }
-        function start() {
+        function useBackup() {
+            if (!sync.size || (expired && ![...sync.values()].includes(true))) return finish(backup);
+            if (grace) return;
+            grace = setTimeout(() => {
+                expired = true;
+                useBackup();
+            }, 180);
+        }
+        function startPlain() {
             clearTimeout(timer);
             if (stop.signal.aborted || backup) return;
             if (next === providers.length) {
                 if (!active) finish(null);
                 return;
             }
-            const primary = next === 0;
-            const [provider, search] = providers[next++];
+            if (next + 1 < providers.length) timer = setTimeout(startPlain, 300);
+            run(...providers[next++]);
+        }
+        function startSecondary() {
+            if (secondary || stop.signal.aborted) return;
+            secondary = true;
+            clearTimeout(timer);
+            if (!noVocals) run("Lyricsify", findLyricsify, true);
+            startPlain();
+        }
+        function run(provider, search, timed = false) {
             active++;
-            if (next < providers.length) timer = setTimeout(start, primary ? 500 : 300);
-            search(request, track, () => { waitingForSync = true; }).catch(() => null).then(result => {
+            if (timed) sync.set(provider, false);
+            search(request, track, () => sync.set(provider, true)).catch(() => null).then(result => {
                 active--;
                 if (stop.signal.aborted) return;
-                if (primary) {
-                    waitingForSync = false;
-                    if (result || backup) return finish(result || backup);
-                } else if (result && acceptable(track, result)) {
-                    const value = { lines: result, provider, estimated: true };
-                    if (!waitingForSync) return finish(value);
-                    backup ||= value;
-                    return;
+                sync.delete(provider);
+                if (Array.isArray(result)) {
+                    result = acceptable(track, result) ? { lines: result, provider, estimated: true,
+                        exactCredits: ["MySongs", "Песни.net", "TxTsong.ru"].includes(provider) } : null;
                 }
-                start();
+                if (result && !result.estimated) return finish(result);
+                if (result && (!backup || (!backup.exactCredits && result.exactCredits))) backup = result;
+                if (!secondary) startSecondary();
+                else if (!backup && (!timed || active === sync.size)) startPlain();
+                if (backup) useBackup();
             });
         }
-        start();
+        timer = setTimeout(startSecondary, 500);
+        run("LRCLIB", findLrc, true);
     });
 }
 
@@ -272,8 +336,7 @@ function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = f
     const pending = new Map();
     return async input => {
         const artist = clean(input?.artist), title = clean(input?.title), duration = input?.duration;
-        if (!key(artist) || !key(title) || artist.length > 240 || title.length > 240 ||
-            !Number.isFinite(duration) || duration < 1 || duration > 3600) return null;
+        if (!validQuery({ artist, title, duration })) return null;
         const id = JSON.stringify([key(artist), key(title), Math.round(duration)]);
         if (pending.has(id)) return pending.get(id);
         const entry = cache.get(id);
@@ -302,12 +365,4 @@ function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = f
     };
 }
 
-function geniusSearchUrl(metadata) {
-    const artist = clean(metadata?.artist), title = clean(metadata?.title);
-    if (!key(artist) || !key(title) || artist.length > 240 || title.length > 240) return null;
-    const url = new URL("https://genius.com/search");
-    url.searchParams.set("q", artist + " " + title);
-    return url.href;
-}
-
-module.exports = { createLyricsLookup, parseLrc, estimatedLines, matches, geniusSearchUrl };
+module.exports = { createLyricsLookup, parseLrc, estimatedLines, matches, lyricsSearchUrl };

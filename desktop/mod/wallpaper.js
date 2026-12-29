@@ -4,6 +4,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const { screenOptions } = require("./storage.js");
+const { bindLyricInput } = require("./wallpaper-input.js");
 const { coverUrl } = require("../../js/sites/yandex/download-common.js");
 
 function normalizeQueue(items) {
@@ -49,10 +50,12 @@ function normalizeUpdate(data) {
     update.liked = data.liked === true;
     update.listeners = Number.isSafeInteger(data.listeners) && data.listeners > 0 ? data.listeners : 0;
     if (data.hasLyrics === true) update.hasLyrics = true;
-    const lyrics = data.lyrics;
-    if (["Яндекс Музыка", "LRCLIB", "Песни.net", "Lyricsnet", "lyrics.ovh", "TinyASR · черновик"].includes(lyrics?.provider)) {
+    const lyrics = data.lyrics?.draft ? null : data.lyrics;
+    if (["Яндекс Музыка", "LRCLIB", "Песни.net", "MySongs", "Lyricsnet", "lyrics.ovh", "TxTsong.ru",
+        "Lyricsify", "Мой текст", "Мой LRC", "Авторасшифровка"].includes(lyrics?.provider)) {
         update.lyricsProvider = lyrics.provider;
         update.estimated = lyrics.estimated === true;
+        if (update.estimated && lyrics.approximate) update.approximate = true;
         if (update.estimated && ["manual", "voice"].includes(lyrics.adjusted)) update.adjusted = lyrics.adjusted;
     }
     if (Array.isArray(lyrics?.lines)) {
@@ -311,6 +314,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
     }
 
     function configure(view) {
+        view.input?.refresh();
         if (!view.ready || (view.presented && view.resumeRequest)) return;
         const contents = view.win.webContents;
         const { options } = view;
@@ -375,6 +379,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
     function closeWindow(view) {
         views.delete(view.display.id);
         clearTimeout(view.captureTimer);
+        view.input?.close();
         view.still?.close();
         view.presenter?.close();
         if (!view.win.isDestroyed()) view.win.destroy();
@@ -448,11 +453,20 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
                     return openWindow(display, view.options, true, view.paused);
                 }
             }
+            if (options.view === "player") view.input = bindLyricInput({
+                view, spawn, exe, handle: wallpaperHandle, origin: monitorOrigin(screen, display),
+                getTrack: () => track,
+                seek(id, index) {
+                    if (isCurrent() && owner && !owner.isDestroyed())
+                        owner.send("appya:wallpaper:seek", { id, index });
+                },
+            });
             // Only expose the surface after the renderer has painted the first track.
             function present(_event, channel) {
                 if (channel !== "appya:wallpaper:ready" || !isCurrent()) return;
                 contents.off("ipc-message", present);
                 view.presented = true;
+                view.input?.refresh();
                 if (offscreen) {
                     view.presenter = presentFrames(contents, exe, monitorOrigin(screen, display), onError);
                     contents.invalidate();
@@ -547,6 +561,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
                 continue;
             }
             if (next.title) {
+                view.input?.refresh();
                 if (view.lastCover !== next.cover) snapshot(view, 1600);
                 view.lastCover = next.cover;
             }

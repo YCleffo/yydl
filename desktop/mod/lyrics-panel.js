@@ -6,6 +6,8 @@ globalThis.appYaCreateLyricsPanel = (doc, host = {}) => {
     let wave;
     const selector = '[class*="VibePlayerBar_root__"], section[class*="VibePage_player__"]';
     return (track, lyrics, alignment, refresh, audio, lookup, native, target) => {
+        if (lyrics?.draft) lyrics = null;
+        if (native?.draft) native = null;
         if (track && (!wave?.isConnected || !wave.matches?.(selector))) wave = doc.querySelector(selector);
         const visible = track && wave?.matches?.(selector) && !wave.closest('[hidden], [aria-hidden=true]');
         if (!track || (!lyrics?.lines?.length && !lookup && !visible && !panel?.isOpen())) {

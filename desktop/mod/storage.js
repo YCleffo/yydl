@@ -48,6 +48,7 @@ function screenOptions(item) {
         date: item.date !== false,
         seconds: item.seconds === true,
         lyrics: item.lyrics !== false,
+        interactiveLyrics: item.interactiveLyrics !== false,
         countdown: item.countdown !== false,
         progress: item.progress !== false,
         listeners: item.listeners !== false,
@@ -79,6 +80,7 @@ class StorageManager {
             fs.mkdirSync(this.dataDir, { recursive: true });
         }
         this.settingsPath = path.join(this.dataDir, "settings.json");
+        this.audioIndexPath = path.join(this.dataDir, "lyrics-files.json");
         this.tokenPath = path.join(this.dataDir, "token.enc");
         this._electron =
             options.electron !== undefined ? options.electron : electron;
@@ -172,6 +174,19 @@ class StorageManager {
         const json = JSON.stringify(data, null, 2);
         fs.writeFileSync(tmpPath, json, "utf8");
         fs.renameSync(tmpPath, filePath);
+    }
+
+    // Keep local paths in the main process, separate from renderer settings.
+    readAudioIndex() {
+        try {
+            if (fs.statSync(this.audioIndexPath).size > 1024 * 1024) return [];
+            const index = JSON.parse(fs.readFileSync(this.audioIndexPath, "utf8"));
+            return Array.isArray(index) ? index.slice(-256) : [];
+        } catch { return []; }
+    }
+
+    saveAudioIndex(entries) {
+        this._atomicSaveJson(this.audioIndexPath, [...entries].slice(-256));
     }
 
     saveToken(tokenPayload) {

@@ -326,9 +326,12 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 			const decoder = createRecognizer({ modDir, executable });
 			try {
 				const warm = decoder.run(modelDir, null, "ru");
-				const frame = decoder.run(modelDir, { pcm: new ArrayBuffer(2 * 64000), language: "ru", detect: true });
+				const frame = decoder.run(modelDir, { pcm: new ArrayBuffer(2 * 64000), language: "ru" });
 				assert.ok(await warm);
-				assert.deepEqual(await frame, { words: [], language: null, speech: false });
+				assert.deepEqual(await frame, []);
+				assert.deepEqual(await decoder.run(modelDir, {
+					pcm: new ArrayBuffer(2 * 64000), language: "ru", verify: true,
+				}), { words: [], check: [] });
 				assert.equal(decoder.backend, backend);
 			} finally { decoder.close(); }
 		}

@@ -23,7 +23,7 @@
     // plain text and external catalogs must start with the same sung phrase.
     function estimatedLines(value, duration) {
         if (typeof value !== "string") return [];
-        const lines = fromFirstPhrase(value.slice(0, 32000).split(/\r\n?|\n/)
+        const lines = fromFirstPhrase(value.slice(0, 96000).split(/\r\n?|\n/)
             .map(line => line.trim().replace(/\s+/g, " ").slice(0, 500))
             .filter(text => text && !/^\[.*\]$/.test(text)).slice(0, 1000)
             .map(text => ({ text })));

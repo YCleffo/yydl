@@ -196,6 +196,7 @@ function configure() {
         "installer/patcher.c",
         "installer/mod_extractor.c",
         "installer/wallpaper.c",
+        "installer/wallpaper-lyrics.c",
     ];
 
     const compileCommands = sourceFiles.map((rel) => ({

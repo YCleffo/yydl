@@ -46,7 +46,7 @@ async function prepare() {
         add(name, bytes);
     }
     add("NOTICE.txt", Buffer.from([
-        "TinyASR (en/ru/uk, ka/hy) and TinyLID by Telegram Messenger, GNU GPL v3. See LICENSE.tinyasr.",
+        "TinyASR (en/ru/uk, ka/hy) by Telegram Messenger, GNU GPL v3. See LICENSE.tinyasr.",
         "https://huggingface.co/TelegramMessenger/TinyASR/tree/fd84d0d9d53869464859e521b7e783ddae89f056",
         "https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0",
         "Silero VAD (MIT, see LICENSE.silero) https://github.com/snakers4/silero-vad",

@@ -4,7 +4,7 @@ const path = require("node:path");
 const { Worker } = require("node:worker_threads");
 const { models, assets, validLanguage } = require("./lyrics-models");
 
-// One local decoder. A live window can overlap the model warmup or one
+// One local worker. A live window can overlap the model warmup or one
 // background window. Keep a single waiter instead of losing 15 s of playback.
 function createRecognizer({ modDir = __dirname, executable = process.platform === "win32" ? path.join(modDir, "lyrics-engine.exe") : null } = {}) {
     let worker, directory, idle, pending, ready, queued, backend;
@@ -31,7 +31,7 @@ function createRecognizer({ modDir = __dirname, executable = process.platform ==
     }
     async function run(folder, frame, warm) {
         if (!folder) return null;
-        if (frame && (!validLanguage(frame.language, frame.detect) ||
+        if (frame && (!validLanguage(frame.language) ||
             !(frame.pcm instanceof ArrayBuffer) || frame.pcm.byteLength < 16000 ||
             frame.pcm.byteLength > 16000 * 4 * 8 || frame.pcm.byteLength % 4)) return null;
         if (pending) {
@@ -74,7 +74,7 @@ function createRecognizer({ modDir = __dirname, executable = process.platform ==
         const samples = new Float32Array(frame.pcm);
         if (!samples.every(Number.isFinite)) return null;
         const active = worker;
-        active.postMessage({ samples, language: frame.language, detect: frame.detect === true }, [samples.buffer]);
+        active.postMessage({ samples, language: frame.language, verify: frame.verify === true }, [samples.buffer]);
         const message = await wait(active);
         if (!message || worker !== active) return null;
         backend = message.backend;

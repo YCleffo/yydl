@@ -31,7 +31,7 @@ export function useLyricClock(visible) {
         const time = now();
         // Start the highlight transition just before the onset. Seeks and
         // paused frames stay exact. Never shift the time used for marking.
-        const lead = anchor.playing && lyrics.value.provider && !lyrics.value.draft &&
+        const lead = anchor.playing && lyrics.value.provider &&
             lines[0].fromSec <= time ? highlightLead : 0;
         const position = time + (instant ? 0 : lead * anchor.speed);
         let lo = 0, hi = lines.length;
@@ -58,8 +58,7 @@ export function useLyricClock(visible) {
         if (!changed && !track.seek && audio === element && last.position === track.position &&
             last.playing === track.playing && last.speed === track.speed) return;
         const before = last?.playing ? last.position + (performance.now() - start) * last.speed / 1000 : 0;
-        const streaming = value?.draft && lyrics.value?.draft && track.id === last?.id;
-        const instant = (changed && !streaming) || track.seek || !track.playing || !last?.playing || last.speed !== track.speed ||
+        const instant = changed || track.seek || !track.playing || !last?.playing || last.speed !== track.speed ||
             track.position < last.position || Math.abs(before - track.position) > .45;
         anchor = track;
         lyrics.value = value;

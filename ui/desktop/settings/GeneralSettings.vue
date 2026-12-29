@@ -49,11 +49,11 @@ const status = computed(() => !account ? "Проверяем вход…" : acco
         <section class="appYa-section">
             <h2><AppIcon name="lyrics" :size="21" /> Тексты песен</h2>
             <AppSwitch id="appya-lyrics-check" label="Искать недостающие тексты" :model-value="settings.externalLyrics !== false"
-                       hint="Передавать название и исполнителя в LRCLIB, Песни.net, Lyricsnet и lyrics.ovh."
+                       hint="Искать по названию и исполнителю в LRCLIB, Lyricsify, TxTsong.ru, Песни.net, MySongs, Lyricsnet и lyrics.ovh."
                        @update:model-value="$emit('save', { externalLyrics: $event })" />
-            <AppSwitch id="appya-asr-model" label="Распознавать строки вживую" :disabled="settings.externalLyrics === false"
+            <AppSwitch id="appya-asr-model" label="Синхронизация и анализ записи" :disabled="settings.externalLyrics === false"
                        :model-value="settings.lyricsAnalysis !== false"
-                       hint="TinyASR сверяет текст с вокалом и добавляет строки по ходу песни. Поддерживает русский, украинский, английский и армянский. Звук остаётся на компьютере."
+                       hint="TinyASR уточняет время строк. Если поиск ничего не нашёл, текст появится только после проверки всей записи и совпадения двух расшифровок. Звук остаётся на компьютере."
                        @update:model-value="$emit('save', { lyricsAnalysis: $event })" />
         </section>
         <section class="appYa-section">

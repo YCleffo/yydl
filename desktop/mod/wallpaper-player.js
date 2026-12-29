@@ -199,10 +199,11 @@
         // Plain text is provisional. Keep it visible until timecodes arrive.
         if (previous) return previous;
         const plain = root.trackLyrics;
-        if (!meta.isLyricsAvailable || !plain) return null;
+        if (!plain) return null;
         if (matches(plain) && plain.isResolved && typeof plain.lyrics === "string" && plain.lyrics.trim()) {
             return { text: plain.lyrics };
         }
+        if (!meta.isLyricsAvailable) return null;
         // Leave the client's text dialog alone when it displays a different song.
         if (!sync?.isLoading && !plain.isLoading && !plain.modal?.isOpened && !requested.plain && !matches(plain) && typeof plain.getLyrics === "function") {
             requested.plain = true;
@@ -313,23 +314,45 @@
                 queueMicrotask(() => { if (timer) update(); });
         });
         const drafts = new Map();
+        const imports = new Map();
         let ahead, nextQueueCheck = 0;
         let voice = false;
         const player = {};
+        async function seekTrack(id, position, line) {
+            const owner = current;
+            const active = () => current === owner && owner?.id === id &&
+                String(player.root?.sonataState?.entityMeta?.id) === id;
+            if (!active() || !Number.isFinite(position)) return false;
+            const duration = previous?.id === id && previous.duration;
+            position = Math.max(0, Math.min(position, duration > 0 ? duration - .01 : Infinity));
+            if (player.controller?.setProgress) {
+                if (await player.controller.setProgress(position) === false) return false;
+            } else {
+                const element = player.state?.currentMediaPlayer?.value?.currentAudioElement?.value || audio;
+                if (!element || !Number.isFinite(element.duration)) return false;
+                element.currentTime = position;
+            }
+            if (!active()) return false;
+            (current.plainTiming || current.lookup?.timing)?.preview(line);
+            if (timer) update(true);
+            return true;
+        }
+        bridge.onWallpaperSeek?.(({ id, index }) => {
+            if (!timer || !demand.lyrics || current?.id !== id || !Number.isInteger(index)) return;
+            const row = current.display?.lines?.[index];
+            if (Number.isFinite(row?.fromSec)) seekTrack(id, row.fromSec + .01, index).catch(() => {});
+        });
         const showLyrics = typeof bridge.lookupLyrics === "function"
             ? globalThis.appYaCreateLyricsPanel?.(doc, {
                 fullscreen: () => player.root?.fullscreenPlayer,
-                async seek(id, position) {
-                    if (String(player.root?.sonataState?.entityMeta?.id) !== id) return false;
-                    if (player.controller?.setProgress) await player.controller.setProgress(position);
-                    else {
-                        const element = player.state?.currentMediaPlayer?.value?.currentAudioElement?.value || audio;
-                        if (!element || !Number.isFinite(element.duration)) return false;
-                        element.currentTime = position;
-                    }
-                    if (timer) update(true);
-                    return true;
-                },
+                chooseAudio: bridge.chooseLyricsAudio && (async ({ id, duration }) => {
+                    if (!voice || current?.id !== id) return "cancelled";
+                    const result = await bridge.chooseLyricsAudio(id, duration);
+                    if (!voice || current?.id !== id) return "cancelled";
+                    if (result === "ready") audioReady(id);
+                    return result;
+                }),
+                seek: seekTrack,
             }) : null;
         let external = false;
         let lastScreens = [];
@@ -388,26 +411,24 @@
             next?.addEventListener?.("timeupdate", onMediaTime);
             watchedAudio = next;
         }
-        const unsubscribeAudio = bridge.onLyricsAudioReady?.(id => {
+        function audioReady(id) {
             if (!voice) return;
             for (const lookup of [current?.lookup, ahead]) {
                 if (lookup?.track.id !== id || !activeLookup(lookup)) continue;
-                if (lookup.draft) {
-                    lookup.draft.offline = null;
-                    lookup.draft.unavailable = false;
-                }
+                if (lookup.draft) local.resetFile(lookup.draft);
                 prepare(lookup);
             }
             if (current?.id === id && current.plainTiming) {
-                current.plainTiming.offline = null;
-                current.plainTiming.unavailable = false;
+                local.resetFile(current.plainTiming);
                 if (timer) update();
             }
-        });
+        }
+        const unsubscribeAudio = bridge.onLyricsAudioReady?.(audioReady);
         doc.defaultView?.addEventListener?.("pagehide", () => {
             external = voice = false;
             ahead = current = null;
             drafts.clear();
+            imports.clear();
             unsubscribeAudio?.();
             showLyrics?.(null, null);
             sample();
@@ -443,7 +464,7 @@
         }
         function draftFor(lookup, choice) {
             if (!choice && lookup.draft) return lookup.draft;
-            const draft = (!choice && drafts.get(lookup.key)) || local.createTranscript(lookup.track, choice);
+            const draft = (!choice && drafts.get(lookup.key)) || local.createTranscript(lookup.track, choice, lookup.profile);
             drafts.delete(lookup.key);
             drafts.set(lookup.key, draft);
             if (drafts.size > 8) drafts.delete(drafts.keys().next().value);
@@ -452,46 +473,59 @@
         }
         function prepare(lookup) {
             if (!voice || !bridge.recognizeLyrics || !lookup.started || lookup.instrumental) return;
-            if (!lookup.settled && (lookup.track.hasLyrics ||
-                /(?:\binstrumental\b|инструментал|минусовка)/i.test(lookup.track.title))) return;
-            if (lookup.result && !lookup.timing && !lookup.liveOnly) return; // Real timecodes win.
+            if (lookup.pending) {
+                // Keep a bounded pre-roll for timing a late catalog hit. Do
+                // not start either decoder while the initial search runs.
+                if (!lookup.settled && current?.lookup === lookup && !lookup.track.hasLyrics &&
+                    !/(?:\binstrumental\b|инструментал|минусовка)/i.test(lookup.track.title))
+                    draftFor(lookup).buffering = true;
+                return;
+            }
+            if (!lookup.settled || (lookup.result && !lookup.timing)) return;
             const target = draftFor(lookup);
-            if (lookup === ahead && lookup.settled && !lookup.warmed) {
+            target.buffering = false;
+            target.align(lookup.timing);
+            target.updateProfile(lookup.profile);
+            if (lookup === ahead && lookup.timing && !lookup.warmed) {
                 lookup.warmed = true;
                 bridge.recognizeLyrics(null, target.language).catch(() => {});
             }
-            target.align(lookup.liveOnly ? null : lookup.timing);
-            analyzeLocal(lookup.track, target, owner => voice && activeLookup(lookup) && lookup.draft === owner);
+            analyzeLocal(lookup.track, target, owner => voice && activeLookup(lookup) && lookup.draft === owner,
+                current?.lookup === lookup ? current.blob : null);
+        }
+        function applyLookup(lookup, value) {
+            const { track } = lookup;
+            lookup.pending = false;
+            lookup.started = lookup.settled = true;
+            lookup.instrumental = value?.instrumental === true;
+            lookup.guard = lookup.preview = false;
+            lookup.result = lookup.timing = lookup.correction = null;
+            if (value?.lines?.length) {
+                lookup.result = value;
+                lookup.guard = !value.imported && (lookup.checkVersion ||
+                    Boolean(value.estimated && !value.exactCredits && voice && bridge.recognizeLyrics));
+                if (value.estimated || lookup.guard) lookup.timing = createTiming(track, value);
+                else lookup.correction = createTiming(track, value);
+            }
+            // A synchronized source needs no decoding, including when the
+            // listener supplies an LRC while the background task is running.
+            if (lookup.instrumental || (lookup.result && !lookup.timing)) {
+                lookup.draft = null;
+                drafts.delete(lookup.key);
+            }
+            prepare(lookup);
         }
         function searchLyrics(lookup, retry = false) {
             if (!activeLookup(lookup) || lookup.pending || lookup.result) return;
-            const { track } = lookup;
-            const { title, artist, duration } = track;
+            const saved = imports.get(lookup.key);
+            if (saved) return applyLookup(lookup, saved);
+            const { title, artist, duration } = lookup.track;
             const reject = lookup.rejected;
+            const revision = ++lookup.revision;
             lookup.started = lookup.pending = true;
             const complete = value => {
-                lookup.pending = false;
-                if (!activeLookup(lookup)) return;
-                lookup.settled = true;
-                lookup.instrumental = value?.instrumental === true;
-                if (lookup.instrumental) {
-                    lookup.draft = null;
-                    drafts.delete(lookup.key);
-                }
-                if (value?.lines?.length && (!reject || value.reference !== reject)) {
-                    lookup.result = value;
-                    lookup.guard = lookup.checkVersion || Boolean(value.estimated && lookup.canStream);
-                    if (value.estimated || lookup.guard) {
-                        lookup.timing = createTiming(track, value);
-                        lookup.draft?.align(lookup.timing);
-                    } else {
-                        // Manual corrections must not start a second recognition job.
-                        lookup.correction = createTiming(track, value);
-                        lookup.draft = null;
-                        drafts.delete(lookup.key);
-                    }
-                }
-                prepare(lookup);
+                if (lookup.revision !== revision || !activeLookup(lookup)) return;
+                applyLookup(lookup, reject && value?.reference === reject ? null : value);
                 if (timer && current?.lookup === lookup) update();
             };
             bridge.lookupLyrics({ title, artist, duration, ...(retry && { retry: true }), ...(reject && { reject }) })
@@ -499,17 +533,18 @@
         }
         function rejectText(lookup) {
             if (!activeLookup(lookup) || !lookup.result || lookup.pending) return;
-            lookup.rejected = lookup.result.reference;
+            if (lookup.result.imported) imports.delete(lookup.key);
+            else lookup.rejected = lookup.result.reference;
             lookup.result = lookup.timing = lookup.correction = null;
-            lookup.guard = lookup.preview = lookup.liveOnly = false;
+            lookup.guard = lookup.preview = false;
             lookup.draft?.align(null);
             searchLyrics(lookup, true);
             prepare(lookup);
         }
-        function makeLookup(track, key) {
+        function makeLookup(track, key, meta) {
             const lookup = {
-                track, key, since: Date.now(), checkVersion: timing.needsConfirmation(track.title),
-                get canStream() { return voice && !!bridge.recognizeLyrics; },
+                track, key, revision: 0, since: Date.now(), checkVersion: timing.needsConfirmation(track.title),
+                profile: meta?.artists?.[0],
             };
             lookup.run = () => searchLyrics(lookup, true);
             lookup.reject = () => {
@@ -520,27 +555,38 @@
             lookup.showCandidate = () => {
                 if (current?.lookup !== lookup || !lookup.result) return;
                 lookup.preview = true;
-                lookup.liveOnly = false;
-                if (timer) update();
-            };
-            lookup.toggleLive = () => {
-                if (current?.lookup !== lookup || !lookup.result || !voice || !bridge.recognizeLyrics) return;
-                lookup.liveOnly = !lookup.liveOnly;
-                if (!lookup.liveOnly && !lookup.timing) lookup.draft = null;
                 if (timer) update();
             };
             lookup.chooseLanguage = choice => {
                 if (!voice || !lookup.draft || lookup !== current?.lookup || lookup.instrumental ||
-                    lookup.draft.selection === choice || (choice !== "auto" && !local.supports(choice))) return;
+                    lookup.draft.selection === choice || !local.supports(choice)) return;
                 // Change the owner first. Late windows from the old model are
                 // discarded even when the previous decoder has not returned yet.
                 draftFor(lookup, choice);
                 if (timer) update();
             };
-            if (bridge.openGenius) lookup.openGenius = () => {
-                if (external && current?.lookup === lookup && !current.lyrics)
-                    return bridge.openGenius({ title: track.title, artist: track.artist });
+            const ownsTrack = () => external && current?.lookup === lookup && !current.lyrics;
+            if (bridge.openLyricsSource) lookup.openSource = source => {
+                if (ownsTrack()) return bridge.openLyricsSource({ title: track.title, artist: track.artist }, source);
             };
+            async function importLyrics(text) {
+                if (!ownsTrack()) return null;
+                const { title, artist, duration } = lookup.track;
+                const value = await bridge.importLyrics({ title, artist, duration }, text);
+                if (!ownsTrack() || value == null) return null;
+                if (!value.imported || !value.lines?.length) return false;
+                lookup.revision++;
+                imports.delete(key);
+                if (imports.size >= 16) imports.delete(imports.keys().next().value);
+                imports.set(key, value);
+                applyLookup(lookup, value);
+                if (timer) update();
+                return true;
+            }
+            if (bridge.importLyrics) {
+                lookup.importFile = () => importLyrics();
+                lookup.importText = text => typeof text === "string" && importLyrics(text);
+            }
             return lookup;
         }
         function getCursor() {
@@ -570,11 +616,8 @@
             const metadata = { id: String(next.id), title, artist, duration };
             const key = lyricsKey(metadata);
             if (ahead?.key === key) return prepare(ahead);
-            ahead = makeLookup(metadata, key);
+            ahead = makeLookup(metadata, key, next);
             searchLyrics(ahead);
-            // While external catalogs are responding, we can already decode a
-            // previously saved copy of the exact next track.
-            prepare(ahead);
         }
         function resolveLyrics(track, root) {
             if (!demand.lyrics && !demand.client && !demand.auto) return null;
@@ -589,7 +632,8 @@
                 current.nativeLength = native?.length;
             }
             if (current.lyrics) current.lookup = null;
-            if (current.lyrics?.text && (demand.auto || demand.client || lyricText.hasArmenian(current.lyrics.text)) && track.duration > 0) {
+            if (current.lyrics?.text && (demand.auto || demand.client || demand.interactive ||
+                lyricText.hasArmenian(current.lyrics.text)) && track.duration > 0) {
                 if (!current.plain) {
                     const lines = lyricText.estimatedLines(current.lyrics.text, track.duration);
                     if (!lines.length) return null;
@@ -600,8 +644,8 @@
                 if (root?.sonataState?.entityMeta?.isSyncLyricsAvailable && sync?.isLoading) return current.plain;
                 current.plainTiming ??= createTiming(track, current.plain);
                 if (voice) analyzeLocal(track, current.plainTiming,
-                    owner => voice && current?.plainTiming === owner && !!current.lyrics?.text);
-                return current.plainTiming.value;
+                    owner => voice && current?.plainTiming === owner && !!current.lyrics?.text, current.blob);
+                return current.plainTiming.at(track.position);
             }
             if (current.lyrics || !external) return current.lyrics || null;
             if (!track.title || !track.artist || !(track.duration > 0)) return null;
@@ -611,26 +655,26 @@
                     // Transfer the full job, including an in-flight ASR window and any marks.
                     current.lookup = ahead;
                     ahead = null;
-                } else current.lookup = makeLookup(track, key);
+                } else current.lookup = makeLookup(track, key, root?.sonataState?.entityMeta);
             }
             const lookup = current.lookup;
             lookup.track = track;
+            const known = current.info?.artist || root?.artist?.meta?.artist;
+            if (track.artistId != null && String(known?.id) === String(track.artistId) && known.description)
+                lookup.profile = known;
             if (!lookup.started && (!track.hasLyrics || Date.now() - lookup.since >= 5500)) searchLyrics(lookup);
             prepare(lookup);
             // High-risk releases stay private until a real phrase or a saved
-            // anchor agrees. A failed match never replaces the live transcript.
-            if (lookup.timing?.mismatch && !lookup.preview && !lookup.liveOnly && !lookup.autoSkipped) {
+            // anchor agrees. Never substitute decoder guesses for the catalog.
+            if (lookup.guard && lookup.timing?.mismatch && !lookup.preview && !lookup.autoSkipped) {
                 lookup.autoSkipped = true;
                 rejectText(lookup);
             }
             lookup.unverified = !!(lookup.guard && !lookup.timing?.verified && !lookup.preview);
-            if (lookup.result && !lookup.unverified && !lookup.liveOnly)
-                return (lookup.timing || lookup.correction)?.value || lookup.result;
-            // Do not flash a tentative first guess over an intro while a
-            // catalog match is still being checked. Live mode is explicit.
-            const waitingForCatalog = lookup.unverified || (lookup.checkVersion && lookup.pending && !lookup.settled);
-            if (waitingForCatalog && !lookup.liveOnly && lookup.draft?.detect) return null;
-            return (voice && lookup.draft?.value) || null;
+            if (lookup.result && !lookup.unverified)
+                return (lookup.timing || lookup.correction)?.at(track.position) || lookup.result;
+            if (!voice || !lookup.settled || lookup.pending || lookup.result || lookup.instrumental) return null;
+            return lookup.draft?.scanned ? lookup.draft.value : null;
         }
         function update(seek = false) {
             try {
@@ -694,13 +738,18 @@
                         if (request === current) current.info = info;
                     }).catch(() => { });
                 }
+                // Only use a matching, ready element. Keep its object URL out
+                // of the wallpaper, external text queries and saved settings.
+                const src = activeAudio?.currentSrc;
+                current.blob = !staleAudio && !activeAudio?.mediaKeys && activeAudio?.readyState >= 1 &&
+                    Math.abs(activeAudio.duration - track.duration) <= 1.5 && src?.startsWith("blob:") ? src : null;
                 const raw = resolveLyrics(track, root);
                 if (current.raw !== raw) {
                     current.raw = raw;
                     current.display = lyricText.addReadings(raw);
                 }
                 const resolved = current.display;
-                const alignment = !resolved?.lines || resolved.draft ? null : current.lyrics
+                const alignment = !resolved?.lines || resolved.generated ? null : current.lyrics
                     ? (resolved.estimated ? current.plainTiming : null) : current.lookup?.timing || current.lookup?.correction;
                 const target = current.lyrics ? alignment : current.lookup?.draft;
                 const listening = voice && !staleAudio && local.needsLive(target, track.position);
@@ -821,6 +870,8 @@
                 client, external, auto, wallpaper: !!active.length,
                 queue: active.some(s => s.view === "clock" && s.queue !== false),
                 lyrics: active.some(s => s.view === "player" && s.lyrics !== false),
+                interactive: !!bridge.onWallpaperSeek &&
+                    active.some(s => s.view === "player" && s.lyrics !== false && s.interactiveLyrics !== false),
                 artist: active.some(s => s.view === "player" || s.portrait !== false),
             };
             resumeRequest = Math.max(0, ...active.map(s => s.resumeRequest || 0));
@@ -849,11 +900,11 @@
                 for (const lookup of [current?.lookup, ahead]) {
                     if (!lookup) continue;
                     lookup.draft = null;
-                    lookup.liveOnly = false;
                 }
                 if (current) current.plainTiming = null;
             }
             if (!external) {
+                imports.clear();
                 ahead = null;
                 if (current) current.lookup = null;
             }

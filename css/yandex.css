@@ -454,8 +454,6 @@ button[style*="translate(0,-50%)"]:hover,
 .appya-vibe-cover-fullscreen { right: 12px; }
 .appya-vibe-cover-lyrics {
     left: 12px;
-    opacity: 1;
-    pointer-events: auto;
     background: rgb(16 16 22 / 56%);
     backdrop-filter: blur(12px);
     color: #fff;
@@ -465,7 +463,9 @@ button[style*="translate(0,-50%)"]:hover,
 .appya-vibe-cover-lyrics[aria-expanded=true] { color: #fc0; }
 
 .appya-vibe-cover-container:hover .appya-vibe-cover-fullscreen,
-.appya-vibe-cover-container:focus-within .appya-vibe-cover-fullscreen {
+.appya-vibe-cover-container:focus-within .appya-vibe-cover-fullscreen,
+:is(.appya-vibe-cover-container, [class*="AlbumCover_coverContainer__"]):hover > .appya-vibe-cover-lyrics,
+.appya-vibe-cover-lyrics:focus-visible {
     opacity: 1;
     pointer-events: auto;
 }
@@ -496,7 +496,8 @@ button[style*="translate(0,-50%)"]:hover,
 }
 
 @media (hover: none) {
-    .appya-vibe-cover-fullscreen {
+    .appya-vibe-cover-fullscreen,
+    .appya-vibe-cover-lyrics {
         opacity: 1;
         pointer-events: auto;
     }

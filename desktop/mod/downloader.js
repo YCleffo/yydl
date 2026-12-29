@@ -258,7 +258,9 @@ class DownloadManager {
         this.metadataTimeoutMs = options.metadataTimeoutMs || 35000;
         this.singleTracks = new Map();
         this.collections = new Map();
-        this.localAudio = new Map();
+        this.localAudio = new Map((storage.readAudioIndex?.() || []).filter(pair =>
+            Array.isArray(pair) && rules.trackId(pair[0]) && typeof pair[1]?.path === "string" &&
+            path.isAbsolute(pair[1].path) && /\.(?:mp3|flac|m4a|aac)$/i.test(pair[1].path)));
         this.onAudioReady = options.onAudioReady;
         this.defaultMusicDir =
             options.defaultMusicDir ||
@@ -269,14 +271,56 @@ class DownloadManager {
         });
     }
 
-    // The renderer can ask for a track ID only. Never read a renderer-supplied path,
-    // an incomplete download or a different file that has replaced our recording.
-    async readLyricsAudio(id) {
-        const entry = this.localAudio.get(id);
-        if (!entry || this.readingAudio || entry.size > maxLyricsBytes) return null;
+    rememberLyricsAudio(id, filename, { size, dev, ino, mtimeMs }) {
+        this.localAudio.delete(id);
+        if (size <= maxLyricsBytes) {
+            this.localAudio.set(id, { path: filename, size, dev, ino, mtimeMs });
+            if (this.localAudio.size > 256) this.localAudio.delete(this.localAudio.keys().next().value);
+        }
+        // A cache or notification failure cannot undo a successful save.
+        try { this.storage.saveAudioIndex?.(this.localAudio); } catch { }
+        if (this.localAudio.has(id)) {
+            try { this.onAudioReady?.(id); } catch { }
+        }
+    }
+
+    // Older releases had no index. Try only the exact, unambiguous single
+    // track name in the configured library. Never accept paths from a page.
+    async findLibraryTrack(metadata) {
+        const { artist, title } = metadata || {};
+        if (![artist, title].every(s => typeof s === "string" && s.trim() && s.length <= 240)) return null;
+        const base = path.resolve(this.storage.getSettings().downloadFolder || this.defaultMusicDir);
+        if (base.startsWith("\\\\")) return null;
+        const core = globalThis.appYaCore;
+        const matches = await Promise.all(["mp3", "flac", "m4a", "aac"].map(async ext => {
+            const name = core.sanitizePath(core.buildMediaPath({ author: artist, title, kind: "audio", ext }),
+                { preserveExtension: true });
+            if (path.basename(name) !== name || name.includes(":")) return null;
+            const filename = path.join(base, name);
+            const stat = await fs.promises.lstat(filename).catch(() => null);
+            if (!stat?.isFile() || stat.size > maxLyricsBytes) return null;
+            const { dev, ino, size, mtimeMs } = stat;
+            return { path: filename, dev, ino, size, mtimeMs };
+        }));
+        const files = matches.filter(Boolean);
+        return files.length === 1 ? files[0] : null;
+    }
+
+    async readLyricsAudio(id, metadata) {
+        if (this.readingAudio || !rules.trackId(id)) return null;
         this.readingAudio = true;
+        try {
+            const entry = this.localAudio.get(id) || await this.findLibraryTrack(metadata);
+            return await this.readAudioFile(entry);
+        } catch { return null; }
+        finally { this.readingAudio = false; }
+    }
+
+    async readAudioFile(entry) {
         let file;
         try {
+            if (!entry || !Number.isSafeInteger(entry.size) || entry.size <= 0 || entry.size > maxLyricsBytes) return null;
+            if (!(await fs.promises.lstat(entry.path)).isFile()) return null;
             file = await fs.promises.open(entry.path, "r");
             const stat = await file.stat();
             if (!stat.isFile() || stat.dev !== entry.dev || stat.ino !== entry.ino ||
@@ -291,10 +335,7 @@ class DownloadManager {
             const after = await file.stat();
             return after.size === stat.size && after.mtimeMs === stat.mtimeMs ? bytes.buffer : null;
         } catch { return null; }
-        finally {
-            this.readingAudio = false;
-            await file?.close().catch(() => {});
-        }
+        finally { await file?.close().catch(() => {}); }
     }
 
     getDownloadFolder(overrideFolder) {
@@ -545,14 +586,7 @@ class DownloadManager {
             signal?.throwIfAborted();
             const targetPath = resolveCollision(path.join(normalizedTargetDir, finalFilename));
             fs.renameSync(output, targetPath);
-            this.localAudio.delete(trackId);
-            if (written.size <= maxLyricsBytes) {
-                const { size, dev, ino, mtimeMs } = written;
-                this.localAudio.set(trackId, { path: targetPath, size, dev, ino, mtimeMs });
-                if (this.localAudio.size > 256) this.localAudio.delete(this.localAudio.keys().next().value);
-                // A notification failure must never turn a completed save into a failed download.
-                try { this.onAudioReady?.(trackId); } catch { }
-            }
+            this.rememberLyricsAudio(trackId, targetPath, written);
             return {
                 success: true, trackId, filePath: targetPath, fileBytes: written.size,
                 codec, mime: file.mime, warning, bytesTotal: totalBytes || receivedBytes,

@@ -22,8 +22,8 @@ const models = modDir ? path.join(modDir, "tinyasr.asar") : path.join(root, "mod
 const recognizer = createRecognizer({ modDir });
 
 async function until(test) {
-    const deadline = Date.now() + 20000;
-    while (!test()) {
+    const deadline = Date.now() + 45000;
+    while (!await test()) {
         assert.ok(Date.now() < deadline, "Timed out waiting for " + test);
         await delay(50);
     }
@@ -31,7 +31,7 @@ async function until(test) {
 
 function encode(samples) {
     return execFileSync("ffmpeg", ["-v", "error", "-f", "f32le", "-ar", "16000", "-ac", "1",
-        "-i", "-", "-ar", "44100", "-ac", "2", "-f", "mp3", "-"], { input: samples, windowsHide: true });
+        "-i", "-", "-ar", "44100", "-ac", "2", "-f", "mp3", "-"], { input: samples, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
 }
 
 // Repeatable bass-heavy interference, at the same RMS as the voice (0 dB SNR).
@@ -80,7 +80,7 @@ async function playback(input, lines, frequency, speed, trace, intro = 0) {
             const match = draft.match.bind(draft);
             draft.match = (words, start, len, language, partial) => {
                 match(words, start, len, language, partial);
-                frames.push({ words, start, len, language, partial, last: draft.value?.lines.at(-1) });
+                frames.push({ words, start, len, language, partial });
             };
         }
         let windows = 0, rewinds = 0, firstWindow, firstLineMs, firstMarkMs, waitingForVoice = false;
@@ -92,7 +92,8 @@ async function playback(input, lines, frequency, speed, trace, intro = 0) {
             },
         };
         const sample = createSampler(bridge, () => {
-            if (draft.value?.lines.length) firstLineMs ??= Math.round(performance.now() - start);
+            if (draft.heard) firstLineMs ??= Math.round(performance.now() - start);
+            if (draft.value) throw Error("Live transcription was exposed");
             if (!target) return;
             if (target.marks.length) firstMarkMs ??= Math.round(performance.now() - start);
             for (const [index, time, , end] of target.marks) {
@@ -116,15 +117,17 @@ async function playback(input, lines, frequency, speed, trace, intro = 0) {
         if (target) await sample.finish();
         sample();
         const text = value => value.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\d ]/gu, "");
-        const drafts = draft.value?.lines || [];
+        const evidence = [];
+        draft.align({ match: words => { evidence.push(...words); } });
+        const heard = evidence.map(word => text(word.text)).join(" ");
         const delays = [...markTimes.values()].sort((a,b) => a - b);
         return { frequency, speed, windows, rewinds, firstWindow, firstLineMs,
             checked: Math.round(draft.checked * 10) / 10,
-            trace: trace ? { track, frames, drafts } : undefined,
-            elapsed: Math.round(performance.now() - start), lines: draft.value?.lines.length,
+            trace: trace ? { track, frames, evidence } : undefined,
+            elapsed: Math.round(performance.now() - start), published: !!draft.value,
             ...(target ? { firstMarkMs, medianMsAfterPhrase: delays[Math.floor(delays.length / 2)], matched: target.marks.length,
-                exact: lines.filter(line => drafts.some(row => text(row.text) === text(line))).length }
-                : { intro, waitingForVoice, first: text(drafts[0]?.text || ""), onset: drafts[0]?.fromSec, language: draft.detected }),
+                exact: lines.filter(line => heard.includes(text(line))).length }
+                : { intro, waitingForVoice, first: heard.split(" ").slice(0, 3).join(" "), onset: evidence[0]?.start, language: draft.language }),
             untouched: audio.playbackRate === speed && audio.preservesPitch === (speed === 1) && output.gain.value === .75 };
     } finally {
         audio.pause();
@@ -137,22 +140,31 @@ async function playback(input, lines, frequency, speed, trace, intro = 0) {
 app.whenReady().then(async () => {
     const intro = process.argv.includes("--intro") ? 18 : 0;
     const voice = speech();
-    const samples = new Float32Array(voice.length + intro * 16000);
-    samples.set(voice, intro * 16000);
+    const long = process.argv.includes("--long");
+    const samples = new Float32Array(long ? 312 * 16000 : voice.length + intro * 16000);
+    for (let i = intro * 16000; i < samples.length; i += voice.length)
+        samples.set(voice.subarray(0, samples.length - i), i);
     const duration = samples.length / 16000;
+    const reference = process.argv.includes("--reference");
+    const referenceLines = reference ? Array.from({ length: Math.round(phrases.length * samples.length / voice.length) },
+        (_, i) => phrases[i % phrases.length]) : null;
     const mp3 = encode(samples);
     const preload = path.join(out, "preload.js");
     fs.writeFileSync(preload, modDir ? fs.readFileSync(path.join(modDir, "preload.js")) : bundleDesktopEntry("preload.js"));
     protocol.handle("music-application", () => new Response('<div class="PlayerBarDesktop_root__fixture"></div>', {
-        headers: { "content-type": "text/html;charset=utf-8", "content-security-policy": "default-src 'none'; media-src blob:" },
+        headers: { "content-type": "text/html;charset=utf-8", "content-security-policy": "default-src 'none'; media-src blob:; connect-src blob:" },
     }));
     const events = [], reads = [], searches = [], errors = [];
-    let frames = 0, firstLineMs;
+    let frames = 0, firstLineMs, firstMarkMs, verifiedWindows = 0;
     ipcMain.handle("appya:settings:get", () => ({ wallpaper: true, externalLyrics: true, lyricsAnalysis: true }));
     ipcMain.handle("appya:wallpaper:screens", () => [{ view: "player", lyrics: true }]);
     ipcMain.on("appya:wallpaper:state", (_, data) => events.push(data));
     ipcMain.handle("appya:lyrics:lookup", (_, query) => {
         searches.push(query.title);
+        if (reference) return {
+            provider: "TxTsong.ru", exactCredits: true, estimated: true, untimed: true,
+            lines: require("../mod/lyrics-text").estimatedLines(referenceLines.join("\n"), duration),
+        };
         // A repeat near the estimated position must not steal the opening.
         if (!intro) return null;
         const lines = phrases.map((text, i) => ({ text: i === 2 ? phrases[0] : text,
@@ -163,17 +175,25 @@ app.whenReady().then(async () => {
         reads.push(id);
         return id === "2" ? Uint8Array.from(mp3).buffer : null;
     });
+    ipcMain.handle("appya:lyrics:choose", () => Uint8Array.from(mp3).buffer);
     ipcMain.handle("appya:lyrics:recognize", async (_, frame, warm) => {
         const words = await recognizer.run(models, frame, warm);
         if (frame && (Array.isArray(words) || Array.isArray(words?.words))) {
             frames++;
+            if (frame.verify) verifiedWindows++;
             if ((words.words || words).length >= 3) firstLineMs ??= Math.round(performance.now() - start);
         }
         return words;
     });
+    // No pixel capture here. A hidden window keeps the real player clock
+    // running without creating a separate offscreen image for every frame.
     const win = new BrowserWindow({ show: false, skipTaskbar: true,
         webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true,
-            offscreen: true, backgroundThrottling: false } });
+            backgroundThrottling: false } });
+    function complete() {
+        recognizer.close();
+        app.quit();
+    }
     const wc = win.webContents;
     wc.on("preload-error", (_event, _file, error) => errors.push(error.message));
     wc.on("console-message", event => {
@@ -181,6 +201,9 @@ app.whenReady().then(async () => {
         if (event.level !== "info") console.error(event.level, event.message);
     });
     await win.loadURL("music-application://desktop/");
+    // The fixture reuses its isolated profile. Measure a fresh alignment,
+    // without the previous run's persisted numeric anchors.
+    await wc.executeJavaScript("localStorage.removeItem('appya.lyricTimes.v1')");
     assert.deepEqual(errors, []);
     assert.equal(await wc.executeJavaScript('typeof globalThis.appYaDesktop?.analyzeLyricsAudio'), "function");
     assert.equal(await wc.executeJavaScript('typeof appYaDesktop.readLyricsAudio'), "undefined");
@@ -201,16 +224,53 @@ app.whenReady().then(async () => {
     const start = performance.now();
     for (const script of ["js/sites/yandex/download-common", "js/sites/yandex/player-dom", "desktop/mod/lyrics-text",
         "desktop/mod/lyrics-local", "desktop/mod/lyrics-timing",
-        "desktop/mod/lyrics-panel", "desktop/mod/wallpaper-player"])
+        "desktop/mod/lyrics-panel", "desktop/mod/wallpaper-player"]) {
+        if (script.endsWith("wallpaper-player")) await wc.executeJavaScript(`
+            const original = appYaLocalLyrics.createLocalAnalyzer;
+            appYaLocalLyrics.createLocalAnalyzer = (...args) => {
+                const run = original(...args);
+                return (track, target, valid) => {
+                    if (track.id === "2") window.nextDraft = target;
+                    return run(track, target, valid);
+                };
+            }; void 0;
+        `);
         await wc.executeJavaScript(fs.readFileSync(path.join(root, script + ".js"), "utf8") + "\n;void 0")
             .catch(error => { throw Error(script + " " + error); });
-    await until(() => frames === 2 || errors.length);
+    }
+    await until(async () => {
+        const [finished, marks] = await wc.executeJavaScript(
+            "[!!(window.nextDraft?.scanned || window.nextDraft?.complete), window.nextDraft?.alignment?.marks.length]");
+        if (marks) firstMarkMs ??= Math.round(performance.now() - start);
+        return errors.length || finished;
+    });
+    assert.equal(await wc.executeJavaScript("model.sonataState.entityMeta.id"), 1);
+    const checked = await wc.executeJavaScript("nextDraft.checked");
+    if (!reference) assert.ok(Math.abs(checked - duration) < .5, "the whole queue entry must be analyzed before switching");
+
     assert.deepEqual(errors, []);
     const elapsed = Math.round(performance.now() - start);
     console.log("Recognizer", recognizer.backend);
     if (modDir) assert.equal(recognizer.backend, "native");
-    assert.ok(!events.some(value => value?.lyrics?.draft));
+    assert.ok(!events.some(value => value?.lyrics?.draft || value?.lyrics?.generated));
     await wc.executeJavaScript("queue.index.value = 1; model.sonataState.entityMeta = data[1]; void 0");
+    if (reference) {
+        await until(() => events.some(value => value?.id === "2" && value.lyrics?.lines));
+        const song = events.find(value => value?.id === "2" && value.lyrics?.lines).lyrics;
+        const marks = await wc.executeJavaScript("nextDraft.alignment.marks");
+        console.log("Reference before playback", { seconds: duration, checked, firstMarkMs, elapsed, frames,
+            verifiedWindows, marked: marks.length, total: referenceLines.length });
+        assert.deepEqual(song.lines.map(row => row.text), referenceLines);
+        assert.ok(!song.generated && !song.draft && !song.untimed && song.lines[0].fromSec < 1);
+        assert.equal(verifiedWindows, 0);
+        assert.deepEqual(reads, ["2"]);
+        assert.deepEqual(searches, ["Тест 2"]);
+        assert.ok(firstMarkMs < 10000 && marks.length >= referenceLines.length * .95);
+        // Repeated phrases must stay in their own 26.75 s cycle.
+        for (const [index, time] of marks)
+            assert.ok(Math.abs(time - index * voice.length / (phrases.length * 16000)) < 2.5, [index, time].toString());
+        return complete();
+    }
     if (intro) {
         await until(() => events.some(value => value?.id === "2" && value.lyrics?.adjusted === "voice"));
         const song = events.find(value => value?.id === "2" && value.lyrics)?.lyrics;
@@ -224,28 +284,46 @@ app.whenReady().then(async () => {
         assert.deepEqual(reads, ["2"]);
         assert.ok(elapsed < 10000);
         console.log("Intro passed", { seconds: duration, elapsed, first, countdown: introTime(song.lines, 15), frames });
-        recognizer.close();
-        app.exit(0);
-        return;
+        return complete();
     }
-    const draft = () => events.find(value => value?.id === "2" && value.lyrics?.draft)?.lyrics;
+    const draft = () => events.find(value => value?.id === "2" && value.lyrics?.generated)?.lyrics;
+    assert.ok(await wc.executeJavaScript("!!nextDraft.value?.generated"), "clean synthetic recording did not pass the consistency check");
     await until(draft);
     assert.ok(firstLineMs < 10000);
-    assert.ok(draft().lines.length >= 4 && draft().lines.length < phrases.length);
     assert.match(draft().lines[0].text, /первое/i);
-    assert.ok(draft().lines.at(-1).fromSec < 14);
     assert.deepEqual(searches, ["Тест 2"]);
     assert.deepEqual(reads, ["2"]);
-    assert.equal(frames, 2);
     assert.equal(await wc.executeJavaScript("document.querySelectorAll('audio,video').length"), 0);
-    console.log("Queue passed", { seconds: duration, firstLineMs, elapsed, frames, lines: draft().lines.length });
-    await wc.executeJavaScript("model.sonataState.position = 10; void 0");
-    await until(() => events.some(value => value?.id === "2" && value.lyrics?.lines?.at(-1)?.fromSec >= 23));
-    const extended = events.findLast(value => value?.id === "2" && value.lyrics)?.lyrics;
-    assert.match(extended.lines.at(-1).text, /последняя/i);
-    assert.equal(extended.lines.length, phrases.length);
-    assert.deepEqual(reads, ["2"], "a rolling preview must reuse the isolated decoder");
-    console.log("Extended on playback", { frames, lines: extended.lines.length });
+    assert.ok(draft().lines.at(-1).fromSec >= duration - 5);
+    if (!long) {
+        assert.match(draft().lines.at(-1).text, /последняя/i);
+        assert.equal(draft().lines.length, phrases.length);
+    }
+    console.log("Whole queue entry before playback", { seconds: duration, checked, firstEvidenceMs: firstLineMs,
+        publishedAfterMs: elapsed, frames, lines: draft().lines.length });
+    if (process.argv.includes("--library")) {
+        const exercise = async (input, seconds) => {
+            const bridge = globalThis.appYaDesktop;
+            const recording = Uint8Array.from(atob(input), ch => ch.charCodeAt(0));
+            const blob = URL.createObjectURL(new Blob([recording], { type: "audio/mpeg" }));
+            try {
+                const words = [];
+                const report = list => { if (list?.length) words.push(...list); return true; };
+                const request = { id: "12", duration: seconds, language: "ru" };
+                const local = await bridge.analyzeLyricsAudio({ ...request, blob }, report);
+                const count = words.length;
+                const mismatch = await bridge.chooseLyricsAudio("13", seconds + 5);
+                const chosen = await bridge.chooseLyricsAudio("13", seconds);
+                const ok = await bridge.analyzeLyricsAudio({ ...request, id: "13" }, report);
+                return { local, speech: count > 0, mismatch, chosen, ok, same: count * 2 === words.length };
+            } finally { URL.revokeObjectURL(blob); }
+        };
+        const result = await wc.executeJavaScript("(" + exercise + ")(..." +
+            JSON.stringify([mp3.toString("base64"), duration]) + ")");
+        assert.deepEqual(result, { local: true, speech: true, mismatch: "duration", chosen: "ready", ok: true, same: true });
+        assert.deepEqual(reads, ["2", "12"], "a picked file is decoded once and stays in the isolated cache");
+        console.log("Local player object and manual file passed");
+    }
     for (const lead of [0, 20]) {
         if (!process.argv.includes(lead ? "--lead-in" : "--noise")) continue;
         recognizer.close();
@@ -261,6 +339,7 @@ app.whenReady().then(async () => {
         console.log("Noisy speech", result);
         if (modDir) assert.equal(recognizer.backend, "native");
         assert.equal(result.language, "ru");
+        assert.equal(result.published, false);
         assert.equal(result.first, phrases[0].toLowerCase());
         assert.ok(result.firstLineMs >= lead * 1000 && result.firstLineMs < lead * 1000 + 6000);
         assert.ok(result.untouched && !result.rewinds);
@@ -269,10 +348,9 @@ app.whenReady().then(async () => {
             continue;
         }
         for (const seconds of [2, 3.25, 5, 8]) {
-            const input = { language: "ru", detect: true, pcm: noise.slice(0, seconds * 16000).buffer };
+            const input = { language: "ru", pcm: noise.slice(0, seconds * 16000).buffer };
             const response = await recognizer.run(models, input);
-            assert.equal(response.language, null);
-            assert.deepEqual(response.words, []);
+            assert.deepEqual(response, []);
         }
         console.log("Noise without voice passed");
     }
@@ -291,10 +369,10 @@ app.whenReady().then(async () => {
             assert.ok(result.exact >= phrases.length - 1, "overlap should not duplicate words or retain incomplete guesses");
             assert.equal(result.rewinds, 0);
             assert.ok(result.untouched);
-            assert.ok(result.firstLineMs < 10000 && result.firstMarkMs < 10000, "the first line and timing are streamed during playback");
+            assert.equal(result.published, false);
+            assert.ok(result.firstLineMs < 10000 && result.firstMarkMs < 10000, "the first reference mark arrives during playback");
             if (speed === 1) assert.ok(result.firstWindow < 2.6);
         }
     }
-    recognizer.close();
-    app.exit(0);
+    complete();
 }).catch(error => { console.error(error); recognizer.close(); app.exit(1); });

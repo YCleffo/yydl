@@ -117,13 +117,13 @@ if errorlevel 1 (
     goto :fail
 )
 
-cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo"..\build\desktop\\" /c installer\main.c installer\patcher.c installer\mod_extractor.c installer\wallpaper.c
+cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo"..\build\desktop\\" /c installer\main.c installer\patcher.c installer\mod_extractor.c installer\wallpaper.c installer\wallpaper-lyrics.c
 if errorlevel 1 (
     echo [ERROR] C compilation failed with cl.exe!
     goto :fail
 )
 
-link /nologo /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\desktop\AppYa.exe ..\build\desktop\main.obj ..\build\desktop\patcher.obj ..\build\desktop\mod_extractor.obj ..\build\desktop\wallpaper.obj ..\build\desktop\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
+link /nologo /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\desktop\AppYa.exe ..\build\desktop\main.obj ..\build\desktop\patcher.obj ..\build\desktop\mod_extractor.obj ..\build\desktop\wallpaper.obj ..\build\desktop\wallpaper-lyrics.obj ..\build\desktop\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
 if errorlevel 1 (
     echo [ERROR] Linking failed with link.exe!
     goto :fail

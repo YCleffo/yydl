@@ -15,7 +15,8 @@ const { DownloadManager } = require("./downloader.js");
 const { DesktopOAuthFlow } = require("./oauth.js");
 const { createWallpaper } = require("./wallpaper.js");
 const { createRecognizer } = require("./lyrics-recognizer.js");
-const { createLyricsLookup, geniusSearchUrl } = require("./lyrics.js");
+const { createLyricsLookup } = require("./lyrics.js");
+const { lyricsSearchUrl, parseLyricsFile, importLyricsText, validQuery } = require("./lyrics-format.js");
 const { updateTaskbar } = require("./taskbar.js");
 const { isTrustedDesktopUrl, isTrustedSender } = require("./trusted-origin.js");
 const { trackId } = require("../../js/sites/yandex/download-common.js");
@@ -221,12 +222,50 @@ function initAppYa() {
     const recognizer = createRecognizer();
     app.once("before-quit", recognizer.close);
     const modelArchive = path.join(modDir, "tinyasr.asar");
-    ipcMain.handle("appya:lyrics:audio", async (event, id) => {
+    ipcMain.handle("appya:lyrics:audio", async (event, id, metadata) => {
         assertTrustedSender(event);
         const settings = storage.getSettings();
         const key = trackId(id);
         if (!settings.externalLyrics || !settings.lyricsAnalysis || !key) return null;
-        return downloadManager.readLyricsAudio(key);
+        return downloadManager.readLyricsAudio(key, metadata);
+    });
+    let picking = false;
+    async function chooseLyricsInput(event, metadata) {
+        assertTrustedSender(event);
+        const text = metadata !== undefined;
+        if (text && (!metadata || !validQuery(metadata))) return null;
+        const enabled = () => {
+            const settings = storage.getSettings();
+            return settings.externalLyrics && (text || settings.lyricsAnalysis);
+        };
+        if (!enabled() || picking) return null;
+        picking = true;
+        try {
+            const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender) || undefined, {
+                title: text ? "Выберите текст для текущего трека" : "Выберите запись для фонового анализа",
+                properties: ["openFile"],
+                filters: [text ? { name: "Текст песни", extensions: ["lrc", "txt"] } :
+                    { name: "Аудиофайлы", extensions: ["mp3", "flac", "m4a", "aac", "wav", "ogg", "opus"] }],
+            });
+            if (!enabled() || result.canceled || !result.filePaths.length) return null;
+            assertTrustedSender(event);
+            const filename = result.filePaths[0];
+            const stat = await fs.promises.lstat(filename);
+            if (!stat.isFile()) return false;
+            if (text) {
+                const ext = path.extname(filename).toLowerCase();
+                if (![".lrc", ".txt"].includes(ext) || !stat.size || stat.size > 256 * 1024) return false;
+                const bytes = await fs.promises.readFile(filename);
+                return parseLyricsFile(bytes, ext, metadata) || false;
+            }
+            return await downloadManager.readAudioFile({ path: filename, ...stat }) || false;
+        } finally { picking = false; }
+    }
+    ipcMain.handle("appya:lyrics:choose", event => chooseLyricsInput(event));
+    ipcMain.handle("appya:lyrics:import", (event, metadata, text) => {
+        if (text === undefined) return chooseLyricsInput(event, metadata ?? null);
+        assertTrustedSender(event);
+        return storage.getSettings().externalLyrics && importLyricsText(text, metadata) || false;
     });
     ipcMain.handle("appya:lyrics:recognize", (event, frame, warm) => {
         assertTrustedSender(event);
@@ -240,9 +279,9 @@ function initAppYa() {
         if (!storage.getSettings().externalLyrics) return null;
         return lookupLyrics(metadata);
     });
-    ipcMain.handle("appya:lyrics:genius", async (event, metadata) => {
+    ipcMain.handle("appya:lyrics:source", async (event, metadata, source) => {
         assertTrustedSender(event);
-        const url = geniusSearchUrl(metadata);
+        const url = lyricsSearchUrl(metadata, source);
         if (!storage.getSettings().externalLyrics || !url) return false;
         await electron.shell.openExternal(url);
         return true;

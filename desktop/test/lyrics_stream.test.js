@@ -17,6 +17,17 @@ const result = (text, reference, estimated = false) => ({
     provider: "LRCLIB", estimated, reference, lines: [{ text, fromSec: 0 }],
 });
 
+// Observe exactly what is passed to the timing matcher. Reading a partial
+// display value must be impossible, even with a manually selected language.
+function evidence(draft) {
+    let captured;
+    const old = draft.alignment;
+    draft.align({ match: tokens => { captured = tokens.slice(); } });
+    draft.align(old);
+    assert.equal(draft.value, null);
+    return captured;
+}
+
 test("audio progress counts unique checked intervals including silence without inflating on replays or seeks", () => {
     const target = createTranscript(track);
     for (const [from, length] of [[0, 8], [6, 8], [68, 8], [0, 8], [73, 9], [99, 2]]) {
@@ -132,6 +143,94 @@ test("a later match, a shift and a replay never start an estimated timeline befo
     }
 });
 
+test("one late match releases playback only after the matched line, also on repeat and rewind", () => {
+    const song = { ...track, duration: 311, title: "Проверка" };
+    const lines = Array.from({ length: 50 }, (_, i) => ({
+        text: i === 8 ? "Здесь проверяется связка слов" : "Тестовая строка " + i, fromSec: i * 6,
+    }));
+    const source = { provider: "MySongs", estimated: true, lines };
+    let saved;
+    const store = { getItem: () => saved, setItem: (_, value) => { saved = value; } };
+    const t = createTiming(song, source, store);
+    assert.ok(t.at(59).untimed);
+    t.match(words(lines[8].text), 53, 6);
+    assert.equal(t.marks.length, 1);
+    for (const timing of [t, createTiming(song, source, store)]) {
+        assert.ok(timing.at(53.99).untimed);
+        const playing = timing.at(54);
+        assert.equal(playing.untimed, false);
+        assert.equal(playing.lines[8].fromSec, 54);
+        assert.equal(playing.lines[8].anchored, true);
+        assert.equal(playing, timing.at(59));
+        assert.ok(timing.at(0).untimed);
+        assert.deepEqual(playing.lines.map(l => l.text), lines.map(l => l.text));
+    }
+    t.reset();
+    assert.ok(t.at(59).untimed);
+    t.preview(8);
+    assert.equal(t.at(48.01).untimed, false);
+    assert.ok(t.at(1).untimed);
+    assert.ok(t.at(59).untimed);
+    t.preview(0);
+    assert.equal(t.at(.01).untimed, false);
+    assert.equal(t.at(58).untimed, false);
+    assert.equal(t.at(0).untimed, true, "an explicit jump to line zero must not start the next replay");
+    assert.deepEqual(t.marks, []);
+    assert.ok(createTiming(song, source, store).at(59).untimed);
+});
+
+test("an internal phrase anchors a clipped line without inventing its onset or mistiming a repeated refrain", () => {
+    const text = "Начальная фраза открывает следующую часть проверки";
+    const source = result(text, "first", true);
+    const t = createTiming(track, source);
+    t.match(words("открывает следующую"), 12, 5);
+    assert.equal(t.marks.length, 0);
+    t.match(words("открывает следующую часть"), 12, 5);
+    assert.deepEqual(t.marks[0].slice(0, 3), [0, 13, "fragment"]);
+    assert.ok(t.at(12.99).untimed);
+    assert.equal(t.at(13).untimed, false);
+    t.match(words(text), 11, 5);
+    assert.deepEqual(t.marks[0].slice(0, 3), [0, 12, "voice"]);
+    assert.equal(t.at(0).untimed, false);
+    const duplicate = createTiming(track, { ...source, lines: [...source.lines, { text, fromSec: 45 }] });
+    duplicate.match(words("открывает следующую часть"), 12, 5);
+    assert.deepEqual(duplicate.marks, []);
+    t.mark(0, 15);
+    t.match(words("открывает следующую часть"), 12, 5);
+    assert.deepEqual(t.marks, [[0, 15, "manual"]]);
+});
+
+test("a single misheard word inside a clipped phrase needs distinct wording and exact credits", () => {
+    const text = "Запись проверяем ранним солнечным утром";
+    const song = { ...track, title: "Обычная версия" };
+    const source = { ...result(text, "clipped", true), exactCredits: true };
+    const input = words("проверяем другим солнечным утром");
+    const t = createTiming(song, source);
+    t.match(input, 8, 4);
+    assert.deepEqual(t.marks[0].slice(0, 3), [0, 9, "fragment"]);
+    assert.equal(t.at(9).lines[0].text, text);
+    assert.ok(t.at(8).untimed);
+    for (const guarded of [createTiming(track, source), createTiming(song, { ...source, exactCredits: false }),
+        createTiming(song, { ...source, lines: [...source.lines, { fromSec: 40, text }] })]) {
+        guarded.match(input, 8, 4);
+        assert.deepEqual(guarded.marks, []);
+    }
+});
+
+test("alignment can span short windows but never stitches words over a seek or silence", () => {
+    const text = "Проверка соседних коротких фрагментов";
+    for (const gap of [0, 5]) {
+        const t = createTiming(track, result(text, "split", true));
+        const draft = createTranscript(track, "ru");
+        draft.align(t);
+        draft.match(words("Проверка соседних"), 0, 2);
+        assert.equal(t.marks.length, 0);
+        draft.match(words("коротких фрагментов"), .7 + gap, 2);
+        assert.equal(t.marks.length, gap ? 0 : 1);
+        if (!gap) assert.deepEqual(t.marks[0].slice(0, 3), [0, 1, "voice"]);
+    }
+});
+
 test("a previous version's guess cannot unlock scrolling, and manual timing survives the upgrade", () => {
     const song = { ...track, title: "Вступление", duration: 260 };
     const plain = { provider: "Яндекс Музыка", estimated: true, untimed: true,
@@ -151,7 +250,7 @@ test("a previous version's guess cannot unlock scrolling, and manual timing surv
     assert.equal(manual.value.lines[1].fromSec, 30.5);
 });
 
-test("a long silent opening gets one bounded follow-up preview for a queued local recording", async () => {
+test("a queued recording keeps scanning past silence and stops when every line is matched", async () => {
     const song = { ...track, id: "33", title: "Предпросмотр", duration: 260 };
     const timing = createTiming(song, { ...result(correct, "cue", true), untimed: true });
     const draft = createTranscript(song, "ru");
@@ -164,7 +263,7 @@ test("a long silent opening gets one bounded follow-up preview for a queued loca
         return true;
     } });
     await prepare(song, draft, () => true);
-    assert.equal(timing.value.untimed, true);
+    assert.equal(draft.complete, true);
     for (let i = 0; i < 15; i++) await prepare(song, draft, () => true);
     assert.deepEqual(starts, [0, 12]);
     assert.equal(draft.checked, 26);
@@ -214,7 +313,7 @@ test("disliking a result while the request queue is full still evicts it", async
     assert.equal(await lookup(track), null);
 });
 
-test("local analysis follows playback and seeks with a bounded lookahead and no repeated decoding", async t => {
+test("a paused player scans the entire local recording once without waiting for playback or seeks", async t => {
     const audio = { sampleRate: 16000, numberOfChannels: 1, duration: 100 };
     const data = new Float32Array(16000 * audio.duration).fill(.25);
     audio.getChannelData = () => data;
@@ -228,33 +327,30 @@ test("local analysis follows playback and seeks with a bounded lookahead and no 
     const analyze = createAudioAnalyzer(async () => { reads++; return new ArrayBuffer(16); }, async frame => {
         windows++;
         assert.ok(frame.pcm.byteLength <= 8 * 64000);
-        return words(correct);
+        assert.equal(frame.verify, true);
+        return { words: words(correct), check: words(correct) };
     });
     const prepare = createLocalAnalyzer({ analyzeLyricsAudio: analyze });
     const draft = createTranscript(track, "ru");
     const at = (position, playing = true) => prepare({ ...track, position, playing }, draft, () => true);
     await at(0, false);
-    assert.equal(windows, 2);
-    assert.deepEqual(draft.coverage, { from: 0, until: 14, end: false });
+    assert.equal(windows, 17);
+    assert.deepEqual(draft.coverage.ranges, [[0, 100]]);
+    assert.equal(draft.scanned, true);
+    assert.equal(draft.checked, 100);
     assert.equal(needsLive(draft, 5), false);
-    assert.equal(needsLive(draft, 78), true);
-    await at(11, false);
-    await at(8);
-    assert.equal(windows, 2);
-    await at(10);
-    assert.equal(windows, 4);
-    assert.deepEqual(draft.coverage, { from: 0, until: 26, end: false });
+    assert.equal(needsLive(draft, 78), false);
     await at(70);
-    assert.deepEqual(draft.coverage, { from: 68, until: 82, end: false });
-    assert.equal(windows, 6);
-    await at(96);
-    assert.equal(windows, 7);
-    assert.deepEqual(draft.coverage, { from: 94, until: 100, end: true });
-    assert.equal(!!draft.scanned, false, "gaps are not marked as heard");
+    await at(10, false);
+    assert.equal(windows, 17);
     assert.equal(reads, 1);
     assert.equal(decodes, 1);
     analyze.clear(track.id);
-    await at(20);
+    const afterSeek = createTranscript(track, "ru");
+    await prepare({ ...track, position: 96 }, afterSeek, () => true);
+    assert.equal(afterSeek.checked, 100);
+    assert.equal(afterSeek.scanned, true);
+    assert.deepEqual(afterSeek.coverage.ranges, [[0, 100]]);
     assert.equal(reads, 2);
     assert.equal(decodes, 2);
     for (const start of [-1, 100, NaN, "2", Infinity])
@@ -262,9 +358,9 @@ test("local analysis follows playback and seeks with a bounded lookahead and no 
     analyze.clear();
 });
 
-function fixture(t, catalog) {
+function fixture(t, catalog, metadata = track) {
     t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
-    const meta = { id: track.id, title: track.title, artists: [{ name: track.artist }] };
+    const meta = { id: track.id, title: metadata.title, artists: [{ name: metadata.artist }] };
     const root = { isRootModel: true, sonataState: { isPlaying: true, duration: 100, position: 0, entityMeta: meta } };
     const bar = { __reactFiber$test: { memoizedProps: { value: root } } };
     const doc = { querySelector: () => bar, addEventListener() {}, removeEventListener() {} };
@@ -290,6 +386,67 @@ function fixture(t, catalog) {
     return { views, wallpapers, searches, root, get lookup() { return lookup; } };
 }
 
+test("an exact credited text appears immediately in both views and the decoder may change only timing", async t => {
+    const rows = [correct, "Вторая учебная фраза", "Третье предложение для проверки"];
+    const known = { provider: "MySongs", estimated: true, untimed: true, exactCredits: true, reference: "catalog",
+        lines: rows.map((text, i) => ({ text, fromSec: i * 10 })) };
+    const player = fixture(t, [known], { title: "Туда, где солнца нет", artist: "Кот Балу, Словетский, Банума" });
+    await flush();
+    const { views, wallpapers, lookup } = player;
+    assert.equal(views.at(-1).untimed, true);
+    assert.deepEqual(views.at(-1).lines.map(line => line.text), rows);
+    assert.equal(lookup.draft.language, "ru");
+    lookup.draft.match(words("Совсем другой длинный набор непохожих слов совсем ничего общего именно здесь сейчас"), 0, 7);
+    t.mock.timers.tick(250);
+    assert.equal(views.at(-1).untimed, true);
+    lookup.draft.match(words(correct), 13, 5);
+    t.mock.timers.tick(250);
+    assert.equal(views.at(-1).lines[0].fromSec, 14);
+    assert.equal(views.at(-1).untimed, false);
+    assert.equal(player.searches.length, 1);
+    for (const item of [...views, ...wallpapers.map(frame => frame.lyrics)].filter(Boolean)) {
+        assert.equal(item.provider, "MySongs");
+        assert.deepEqual(item.lines.map(line => line.text), rows);
+    }
+});
+
+test("a changing live hypothesis cannot produce display text, even if the clock covers the full track", () => {
+    const draft = createTranscript({ ...track, title: "vesna", artist: "интакто" });
+    draft.match(words("Первый контрольный пример."), 0, 3);
+    assert.equal(draft.value, null);
+    draft.match(words("Другой ошибочный вариант."), 0, 3);
+    draft.match(words("Следующая тестовая фраза."), 8, 4);
+    recordAudio(draft, 0, track.duration, track.duration);
+    assert.equal(draft.value, null);
+    assert.equal(needsLive(draft, 0), false);
+    assert.equal(draft.checked, track.duration);
+});
+
+test("two queued decodes share one worker, fill gaps and stop on ownership changes", async () => {
+    const a = createTranscript(track), b = createTranscript(track);
+    let current = true, inFlight = 0;
+    const order = [];
+    const prepare = createLocalAnalyzer({
+        async analyzeLyricsAudio({ id, start }, report) {
+            assert.equal(++inFlight, 1);
+            order.push([id, start]);
+            await flush();
+            if (id === "b" && start > 0) current = false;
+            const length = Math.min(14, 40 - start);
+            const ok = report([], start, length, start + length >= 40 ? 100 : 20);
+            inFlight--;
+            return ok;
+        },
+    });
+    const paused = { ...track, duration: 40, position: 0, playing: false };
+    await Promise.all([prepare({ ...paused, id: "a" }, a, () => true), prepare({ ...paused, id: "b" }, b, () => current)]);
+    assert.deepEqual(order, [["a", 0], ["b", 0], ["a", 12], ["b", 12], ["a", 24], ["a", 36]]);
+    assert.equal(a.checked, 40);
+    assert.equal(b.checked, 14);
+    assert.equal(a.scanned, true);
+    assert.ok(!b.scanned && !b.unavailable && !b.offline);
+});
+
 test("a mislabeled synced mashup stays out of both views and live words verify the replacement without replay", async t => {
     const player = fixture(t, [result(wrong, "one"), result(correct, "two", true)]);
     await flush();
@@ -299,7 +456,7 @@ test("a mislabeled synced mashup stays out of both views and live words verify t
     const draft = lookup.draft;
     draft.match(words(correct + " ускоренная проверка нового номера помогает избежать ошибки"), 0, 7, "ru");
     t.mock.timers.tick(250);
-    assert.equal(views.at(-1).draft, true);
+    assert.equal(views.at(-1), null);
     await flush();
     assert.equal(searches.length, 2);
     assert.equal(searches[1].reject, "one");
@@ -308,14 +465,11 @@ test("a mislabeled synced mashup stays out of both views and live words verify t
     assert.equal(views.at(-1).lines[0].fromSec, 1);
     assert.equal(wallpapers.at(-1).lyrics, views.at(-1));
     assert.ok([...views, ...wallpapers.map(data => data.lyrics)].every(value => value?.lines[0].text !== wrong));
-    lookup.toggleLive();
-    assert.equal(views.at(-1).draft, true);
-    lookup.toggleLive();
-    assert.equal(views.at(-1).provider, "LRCLIB");
+    assert.equal(lookup.toggleLive, undefined);
     lookup.reject();
     await flush();
     assert.equal(searches.at(-1).reject, "two");
-    assert.equal(views.at(-1).draft, true);
+    assert.equal(views.at(-1), null);
     assert.equal(lookup.result, null);
 });
 
@@ -334,7 +488,7 @@ test("a slow first catalog request for a mashup cannot flash a single provisiona
     assert.equal(player.views.at(-1).lines[0].text, correct);
 });
 
-test("a tentative intro guess cannot flash while the catalog is being checked, except in explicit live mode", async t => {
+test("a tentative intro guess cannot flash while the catalog is being checked", async t => {
     const player = fixture(t, [result(correct, "opening", true)]);
     await flush();
     const { lookup, views, wallpapers } = player;
@@ -342,10 +496,7 @@ test("a tentative intro guess cannot flash while the catalog is being checked, e
     t.mock.timers.tick(250);
     assert.equal(views.at(-1), null);
     assert.ok(!wallpapers.some(row => row.lyrics));
-    lookup.toggleLive();
-    assert.equal(views.at(-1).draft, true);
-    lookup.toggleLive();
-    assert.equal(views.at(-1), null);
+    assert.equal(lookup.toggleLive, undefined);
     lookup.draft.match(words(correct), 16, 4, "ru");
     t.mock.timers.tick(250);
     assert.equal(views.at(-1).provider, "LRCLIB");
@@ -356,7 +507,7 @@ test("a single weak chorus or uncertain English guess cannot unhide an unrelated
     const timing = createTiming(track, result("Happy birthday", "test"));
     timing.match(words("Happy birthday"), 0, 3);
     assert.equal(timing.verified, false);
-    const draft = createTranscript(track);
+    const draft = createTranscript({ ...track, title: "The Test x Other" });
     const alignment = createTiming(track, result(wrong, "test"));
     draft.align(alignment);
     draft.match(words(wrong), 0, 5, "en");
@@ -364,7 +515,7 @@ test("a single weak chorus or uncertain English guess cannot unhide an unrelated
     assert.equal(alignment.verified, false);
     draft.match(words("Այսօր լավ եղանակ է"), 4, 5, "hy");
     assert.equal(alignment.verified, false);
-    assert.equal(draft.detected, "hy");
+    assert.equal(draft.value, null);
 });
 
 test("overlapping decoder windows suppress a guessed ending and keep genuine repeats", () => {
@@ -374,15 +525,15 @@ test("overlapping decoder windows suppress a guessed ending and keep genuine rep
         piece("Сейчас", 1), piece("проверяем", 1.5, 1.9), piece("строки.", 2.2, 2.6),
         piece("Ошибочный", 3.45), piece("хвост...", 3.51),
     ], 0, 3.75, "ru", true);
-    assert.equal(draft.value.lines.length, 1);
+    assert.deepEqual(evidence(draft).map(word => word.text), ["Сейчас", "проверяем", "строки."]);
     draft.match([
         piece("Сейчас", .63), piece("проверяем", 1, 1.4), piece("строки.", 1.7, 2.1),
         piece("Да", 3), piece("да", 3.15), piece("точно.", 3.55, 3.9),
     ], .5, 4.5, "ru", true);
     draft.match([piece("Да", .5), piece("да", .65), piece("точно.", 1.05, 1.4)], 3, 5, "ru", true);
-    assert.deepEqual(draft.value.lines, [
-        { text: "Сейчас проверяем строки.", fromSec: 1 }, { text: "Да да точно.", fromSec: 3.5 },
-    ]);
+    const tokens = evidence(draft);
+    assert.equal(tokens.map(word => word.text).join(" "), "Сейчас проверяем строки. Да да точно.");
+    assert.deepEqual([tokens[0].start, tokens[3].start], [1, 3.5]);
 });
 
 test("the first word of the next window can begin just inside the previous long word", () => {
@@ -390,10 +541,12 @@ test("the first word of the next window can begin just inside the previous long 
     draft.match([{ text: "Четвёртая", start: 0, end: 1 }, { text: "учебная", start: 1, end: 1.56 },
         { text: "строка.", start: 1.56, end: 2.12 }], 8.3, 3.75);
     draft.match([{ text: "Учебная", start: 0, end: .68 }, { text: "строка.", start: .68, end: 1.24 }], 9.14, 3.75);
-    assert.deepEqual(draft.value.lines, [{ text: "Четвёртая учебная строка.", fromSec: 8.3 }]);
+    assert.equal(evidence(draft).map(word => word.text).join(" "), "Четвёртая учебная строка.");
+    assert.equal(evidence(draft)[0].start, 8.3);
     draft.match([{ text: "Четвёртая", start: .08, end: .12 }, { text: "учебная", start: .56, end: 1.15 },
         { text: "строка.", start: 1.15, end: 1.7 }], 8.74, 3.75);
-    assert.deepEqual(draft.value.lines, [{ text: "Четвёртая учебная строка.", fromSec: 8.3 }]);
+    assert.equal(evidence(draft).map(word => word.text).join(" "), "Четвёртая учебная строка.");
+    assert.equal(evidence(draft)[0].start, 8.3);
 });
 
 test("a window cut inside a word cannot splice a guessed prefix into a complete phrase", () => {
@@ -405,12 +558,12 @@ test("a window cut inside a word cannot splice a guessed prefix into a complete 
     draft.match([{ text: "Вчера", start: 0, end: .32 }, { text: "мы", start: .32, end: .48 },
         { text: "открыли", start: .48, end: .96 }, { text: "большое", start: .96, end: 1.16 },
         { text: "окно.", start: 1.4, end: 1.88 }, { text: "Завтра", start: 2.72, end: 3 }], 11.4, 3.25);
-    assert.deepEqual(draft.value.lines.map(row => row.text), ["Утром открыли большое окно.", "Завтра"]);
+    assert.equal(evidence(draft).map(word => word.text).join(" "), "Утром открыли большое окно. Завтра");
     assert.deepEqual(heard[1], [...heard[0], "Завтра"]);
     for (const start of [0, .08, .16, .24, .32]) {
         draft.match([{ text: "Нам", start, end: .4 }, { text: "открыли", start: .4, end: .6 },
             { text: "большое", start: .88, end: 1.08 }, { text: "окно.", start: 1.24, end: 1.72 }], 11.51, 3.25);
-        assert.equal(draft.value.lines[0].text, "Утром открыли большое окно.");
+        assert.equal(evidence(draft).slice(0,4).map(word => word.text).join(" "), "Утром открыли большое окно.");
     }
 });
 
@@ -420,10 +573,10 @@ test("two matching words resolve an onset shifted by a clipped head without hidi
         { text: "скорость", start: 2.53, end: 3.05 }], 16, 3.25);
     draft.match([{ text: "Сейчас", start: 0, end: .04 }, { text: "проверяем", start: .48, end: 1.12 },
         { text: "скорость", start: 1.12, end: 1.48 }, { text: "работы.", start: 1.76, end: 2.28 }], 17.39, 3.25);
-    assert.equal(draft.value.lines[0].text, "Сейчас проверяем скорость работы.");
+    assert.equal(evidence(draft).map(word => word.text).join(" "), "Сейчас проверяем скорость работы.");
     draft.match([{ text: "Да", start: 0, end: .06 }], 21, 2);
     draft.match([{ text: "да", start: 0, end: .12 }, { text: "точно.", start: .25, end: .7 }], 21.3, 2);
-    assert.equal(draft.value.lines[1].text, "Да да точно.");
+    assert.equal(evidence(draft).slice(-3).map(word => word.text).join(" "), "Да да точно.");
 });
 
 test("a short Armenian word on either side of a boundary is replaced once, preserving its original case", () => {
@@ -432,21 +585,22 @@ test("a short Armenian word on either side of a boundary is replaced once, prese
         { text: "եղանակ", start: .8, end: 1.3 }, { text: "է։", start: 1.4, end: 1.44 }], 0, 2);
     draft.match([{ text: "Լավ", start: .03, end: .18 }, { text: "եղանակ", start: .31, end: .78 },
         { text: "է։", start: .91, end: .95 }], .5, 2);
-    assert.deepEqual(draft.value.lines, [{ text: "Այսօր լավ եղանակ է։", fromSec: 0 }]);
+    assert.equal(evidence(draft).map(word => word.text).join(" "), "Այսօր լավ եղանակ է։");
+    assert.equal(evidence(draft)[0].start, 0);
 });
 
-test("an inconclusive language gets an early retry, then a manual choice reuses the live audio", async () => {
+test("speech recognition starts directly, then a manual language change reuses the live audio", async () => {
     const ctx = { sampleRate: 48000, currentTime: 0, state: "running",
         createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.1) }) };
     const audio = { __appYaSourceNode: { context: ctx, connect() {}, disconnect() {} } };
-    const automatic = createTranscript({ ...track, title: "Пример" });
+    const automatic = createTranscript({ ...track, title: "The Test", artist: "Studio" });
     const frames = [], warm = [];
     let release;
     const sample = createSampler({
         warmLyrics(language) { warm.push(language); },
         async recognizeLyrics(frame) {
-            frames.push([frame.detect, frame.language, frame.pcm.byteLength / 64000]);
-            if (!frame.detect) return words(correct);
+            frames.push([frame.language, frame.pcm.byteLength / 64000]);
+            if (frame.language === "ru") return words(correct);
             if (frames.length === 2) return new Promise(resolve => { release = resolve; });
             return { words: [], language: null, speech: false };
         },
@@ -457,8 +611,8 @@ test("an inconclusive language gets an early retry, then a manual choice reuses 
         await flush();
     };
     for (let i = 0; i <= 13; i++) await tick(automatic, i);
-    assert.deepEqual(warm, ["ru"]);
-    assert.deepEqual(frames, [[true, "ru", 2], [true, "ru", 3.25]]);
+    assert.deepEqual(warm, ["en"]);
+    assert.deepEqual(frames, [["en", 2], ["en", 3.25]]);
     assert.equal(automatic.speech, false);
     assert.equal(automatic.checked, 2);
     const manual = createTranscript(track, "ru");
@@ -467,8 +621,8 @@ test("an inconclusive language gets an early retry, then a manual choice reuses 
     await flush();
     await tick(manual, 15);
     assert.equal(automatic.value, null);
-    assert.deepEqual(frames[2], [false, "ru", 3.75]);
-    assert.equal(manual.value.lines[0].text, correct);
+    assert.deepEqual(frames[2], ["ru", 3.75]);
+    assert.equal(evidence(manual).map(word => word.text).join(" "), correct);
     assert.equal(manual.checked, 3.75);
     const next = createTranscript(track, "hy");
     await tick(next, 16, true);
@@ -497,7 +651,7 @@ test("a long intro checks for new voice every 750 ms without double counting it"
     }
     assert.deepEqual(checks, [2, 3.25, 5, 5.75, 6.5]);
     assert.equal(draft.checked, 6.5);
-    assert.equal(draft.value.lines[0].text, correct);
+    assert.equal(evidence(draft).map(word => word.text).join(" "), correct);
     sample();
 });
 
@@ -515,7 +669,7 @@ test("a user-selected pitch-preserving 2x rate keeps PCM in real time and marks 
     }
     await flush();
     assert.equal(frames[0].pcm.byteLength, 2.25 * 64000);
-    assert.equal(draft.value.lines[0].fromSec, 15);
+    assert.equal(evidence(draft)[0].start, 15);
     sample();
 });
 
@@ -552,7 +706,7 @@ test("an ordinary media element shares one passive stream between recognition an
     observePlayer({
         getSettings: async () => ({ wallpaper: true }),
         onSettingsChanged(fn) { settings = fn; },
-        lookupLyrics: async () => null,
+        lookupLyrics: async () => ({ ...result(correct, "hit", true), exactCredits: true }),
         recognizeLyrics: async () => { frames++; return words(correct); },
         sendWallpaper: msg => updates.push(msg),
     }, { querySelector: () => bar, addEventListener() {}, removeEventListener() {} });

@@ -3,7 +3,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { setImmediate: flush } = require("node:timers/promises");
-const { createLyricsLookup, parseLrc, estimatedLines, matches, geniusSearchUrl } = require("../mod/lyrics");
+const { createLyricsLookup, parseLrc, estimatedLines, matches, lyricsSearchUrl } = require("../mod/lyrics");
+const { parseLyricsFile, importLyricsText } = require("../mod/lyrics-format");
 const { observePlayer } = require("../mod/wallpaper-player");
 const { normalizeUpdate } = require("../mod/wallpaper");
 const { lyricIndex } = require("../mod/wallpaper-view");
@@ -46,12 +47,129 @@ test("untimed sources strip the intro before spacing the words for alignment", (
     assert.deepEqual(estimatedLines(preface, 260), []);
 });
 
-test("Genius accepts a track query only and never a destination from the renderer", () => {
-    const url = new URL(geniusSearchUrl({ artist: "A & B", title: "Тест?#", url: "file:///test" }));
-    assert.equal(url.origin + url.pathname, "https://genius.com/search");
-    assert.deepEqual([...url.searchParams], [["q", "A & B Тест?#"]]);
-    assert.equal(geniusSearchUrl({ artist: "A", title: " " }), null);
-    assert.equal(geniusSearchUrl({ artist: "A".repeat(241), title: "B" }), null);
+test("source links accept only a public track query, never a destination from the renderer", () => {
+    const query = { artist: "A & B", title: "Тест?#", url: "file:///test" };
+    for (const [name, path, param, suffix = ""] of [["Genius", "https://genius.com/search", "q"],
+        ["YouTube", "https://www.youtube.com/results", "search_query", " Lyrics"],
+        ["TxTsong", "https://txtsong.ru/", "s"], ["Lyricsify", "https://www.lyricsify.com/search", "q"]]) {
+        const url = new URL(lyricsSearchUrl(query, name));
+        assert.equal(url.origin + url.pathname, path);
+        assert.deepEqual([...url.searchParams], [[param, "A & B Тест?#" + suffix]]);
+        assert.equal(lyricsSearchUrl({ artist: "A", title: " " }, name), null);
+        assert.equal(lyricsSearchUrl({ artist: "A".repeat(241), title: "B" }, name), null);
+    }
+    for (const name of ["file:///test", "https://example.org", "__proto__", null])
+        assert.equal(lyricsSearchUrl(query, name), null);
+});
+
+const original = { title: "Тайнами", artist: "The Adresov", duration: 168.494 };
+const timed = "[ar:The Adresov]\n[ti:Тайнами]\n[length:02:48]\n[00:00.00]The Adresov - Тайнами\n" +
+    "[00:14.12]Учебная фраза\n[00:17.95]Следующая проверка";
+
+test("Lyricsify accepts a complete LRC for the right release, rejecting a shorter version and snippets", async () => {
+    const results = '<a href="https://example.test/lyric/xyz/14">The Adresov - Тайнами</a>' +
+        '<a href="/lyric/the-adresov/2">The Adresov - Тайнами (Dark Version)</a>' +
+        '<a href="/lyric/the-adresov/55"><span>The Adresov</span> – Тайнами LRC [02:48]</a>';
+    const page = '<title>The Adresov - Тайнами LRC [02:48] - Lyrics Download</title><div id="lrc">' +
+        timed.replaceAll("\n", "<br>") + '</div><div>Подсказка</div>';
+    const requests = [];
+    const lookup = input => createLyricsLookup(async (url, options) => {
+        const u = new URL(url);
+        if (u.hostname !== "www.lyricsify.com") return new Response(null, { status: 404 });
+        requests.push([u.pathname, u.searchParams.get("q"), options.credentials, options.redirect]);
+        return new Response(u.pathname === "/search" ? results : input);
+    });
+    const find = lookup(page);
+    const match = await find(original);
+    assert.equal(match.provider, "Lyricsify");
+    assert.equal(match.estimated, false);
+    assert.deepEqual(match.lines.map(line => line.fromSec), [14.12, 17.95]);
+    assert.equal(normalizeUpdate({ ...original, id: "6", lyrics: match }).lyricsProvider, match.provider);
+    assert.deepEqual(requests, [["/search", "The Adresov Тайнами", "omit", "error"], ["/lyric/the-adresov/55", null, "omit", "error"]]);
+    assert.equal(await find({ ...original, reject: match.reference }), null);
+    for (const html of [results, page.replace("02:48", "02:26"), page.replace("Тайнами", "Тайнами (Dark Version)"),
+        page.replace("The Adresov", "Другой"), page.replace("[ar:The Adresov]", "[ar:Другой]"),
+        page.replace("Учебная", "<script>0</script>")]) assert.equal(await lookup(html)(original), null);
+});
+
+test("TxTsong accepts only the matched heading and the text block with original words", async () => {
+    const url = "https://txtsong.ru/the-adresov/the-adresov-taynami/";
+    const page = '<div class="text">Обновления<br>Поиск песен</div>' +
+        '<h1>Текст песни The Adresov &ndash; Тайнами</h1><div class="entry-content">' +
+        '<p>Учебная фраза<br />Следующая проверка</p></div><div>Комментарии</div>';
+    const lookup = html => createLyricsLookup(async target =>
+        target === url ? new Response(html) : new Response(null, { status: 404 }));
+    const value = await lookup(page)(original);
+    assert.equal(value.provider, "TxTsong.ru");
+    assert.ok(value.estimated && value.untimed && value.exactCredits);
+    assert.deepEqual(value.lines.map(line => line.text), ["Учебная фраза", "Следующая проверка"]);
+    assert.equal(normalizeUpdate({ ...original, id: "6", lyrics: value }).lyricsProvider, value.provider);
+    for (const html of [page.replace("Тайнами", "Тайнами (Dark Version)"), page.replace("The Adresov", "Другой"),
+        page.replace("entry-content", "teaser"), page.replace("<br />", "<script>bad()</script>"), "<h1>Just a moment...</h1>"])
+        assert.equal(await lookup(html)(original), null);
+});
+
+test("Lyricsify can beat a plain catalog even after its text arrives, without blocking on a slow index", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const late of [false, true]) {
+        const index = Promise.withResolvers(), detail = Promise.withResolvers();
+        let settled = false, cancelled;
+        const search = createLyricsLookup(async (url, { signal }) => {
+            const { hostname, pathname } = new URL(url);
+            if (hostname === "lrclib.net") return Response.json([]);
+            if (hostname === "www.lyricsify.com") {
+                cancelled = signal;
+                return pathname === "/search" ? index.promise : detail.promise;
+            }
+            if (hostname !== "www.pesni.net") return new Response(null, { status: 404 });
+            return new Response('<div class="song-page" data-quote-artist-value="The Adresov" data-quote-title-value="Тайнами">' +
+                '<div class="song-block-text">A<br>B</div></div>');
+        });
+        const result = search(original).finally(() => { settled = true; });
+        await flush();
+        t.mock.timers.tick(150);
+        assert.equal(settled, false);
+        if (!late) index.resolve(new Response('<a href="/lyric/the-adresov/taynami.123">The Adresov - Тайнами</a>'));
+        await flush();
+        t.mock.timers.tick(30);
+        await flush();
+        assert.equal(settled, late);
+        detail.resolve(new Response('<title>The Adresov - Тайнами LRC [02:48] - Lyrics Download</title>' +
+            '<div id="lyrics_123_details">' + timed + '</div>'));
+        const value = await result;
+        assert.equal(cancelled.aborted, true);
+        assert.equal(value.provider, late ? "Песни.net" : "Lyricsify");
+        assert.equal(value.estimated, late);
+    }
+});
+
+test("pasted text shares the file parser, including LRC credits and bounds", () => {
+    for (const input of ["Первая проба\nПроверка разметки", timed])
+        assert.deepEqual(importLyricsText(input, original), parseLyricsFile(Buffer.from(input), ".txt", original));
+    const long = ("Пример ".repeat(48) + "\n").repeat(110) + "Последняя фраза";
+    assert.equal(importLyricsText(long, original).lines.at(-1).text, "Последняя фраза");
+    for (const input of [null, {}, "", " ", "о".repeat(96001), timed.replace("02:48", "02:26"), "<script>bad()</script>",
+        timed + "\n[00:07x]Ошибка", "строка\n".repeat(1001), timed + "х".repeat(501), "х".repeat(501)])
+        assert.equal(importLyricsText(input, original), null);
+    assert.equal(importLyricsText(timed, null), null);
+});
+
+test("manual LRC and TXT imports respect tags, encoding, duration and keep the original text", () => {
+    for (const data of [Buffer.from(timed), Buffer.from("\ufeff" + timed, "utf16le")]) {
+        const result = parseLyricsFile(data, ".lrc", original);
+        assert.equal(result.provider, "Мой LRC");
+        assert.equal(result.estimated, false);
+        assert.deepEqual(result.lines.map(row => row.fromSec), [14.12, 17.95]);
+    }
+    const text = parseLyricsFile(Buffer.from("Первая\nВторая"), ".txt", original);
+    assert.ok(text.imported && text.untimed && text.estimated);
+    assert.equal(text.provider, "Мой текст");
+    assert.deepEqual(text.lines.map(row => row.text), ["Первая", "Вторая"]);
+    for (const input of ["Нет меток", timed.replace("02:48", "02:26"), timed.replace("Тайнами", "Тайнами (Dark Version)"),
+        timed.replace("00:17", "03:17"), timed.replace("The Adresov", "Другой"), timed + "\u0000"])
+        assert.equal(parseLyricsFile(Buffer.from(input), ".lrc", original), null);
+    assert.equal(parseLyricsFile(Buffer.from(timed), ".exe", original), null);
+    assert.equal(parseLyricsFile(Buffer.alloc(256 * 1024 + 1), ".txt", original), null);
 });
 
 test("manual retry bypasses only negative cache entries and shares in-flight requests", async () => {
@@ -86,6 +204,33 @@ test("Песни.net verifies the actual catalog entry after a slug miss", async
         return new Response(null, { status: 404 });
     });
     assert.equal((await lookup(track)).provider, "Песни.net");
+});
+
+test("MySongs matches all collaboration credits and mixed Cyrillic titles, without navigation or footers", async () => {
+    const song = { title: "Туда, где солнца нет", artist: "Кот Балу, Словетский, Банума", duration: 311.9 };
+    const url = "https://mysongs.pro/s/slovetskij/slovetskij-tuda-gde-solnca-net.html";
+    const page = '<h1>Текст песни(слова) Словетский, Кот Балу, Банума &ndash; Туда, где Cолнца нет</h1>' +
+        '<div itemprop="text"><p align="left"><a>Навигация</a></p><p>[Голос]:<br>Номер один<br>' +
+        '<div class="central-a-box"></div>Припев:<br />Номер &amp; два</p><p><em>Кредиты</em></p></div>';
+    const lookup = html => createLyricsLookup(async (target, options) => {
+        if (target !== url) return new Response(null, { status: 404 });
+        assert.equal(options.credentials, "omit");
+        return new Response(html);
+    });
+    const find = lookup(page);
+    const match = await find(song);
+    assert.equal(match.provider, "MySongs");
+    assert.ok(match.untimed && match.estimated && match.exactCredits);
+    assert.deepEqual(match.lines.map(line => line.text), ["Номер один", "Номер & два"]);
+    const wallpaper = normalizeUpdate({ ...song, id: "31", lyrics: match });
+    assert.equal(wallpaper.lyricsProvider, match.provider);
+    assert.ok(wallpaper.lines.every(line => !("fromSec" in line)));
+    assert.equal(await find({ ...song, reject: match.reference }), null);
+    for (const html of [page.replace(", Банума", ""), page.replace("Банума", "Другой"),
+        page.replace("Cолнца нет", "Cолнца нет (Remix)"), page.replace("Номер один", "<script>bad()</script>"),
+        page.replace('itemprop="text"', 'itemprop="translation"')]) {
+        assert.equal(await lookup(html)(song), null);
+    }
 });
 
 test("Lyricsnet checks both catalog and page, handles duets and excludes ads and translations", async () => {
@@ -150,10 +295,12 @@ test("a hung LRCLIB search releases the other catalogs after half a second", asy
     t.mock.timers.tick(499);
     assert.deepEqual(calls.map(call => call.host), ["lrclib.net"]);
     t.mock.timers.tick(1);
+    await flush();
+    t.mock.timers.tick(180);
     assert.equal((await requested).provider, "Песни.net");
     assert.equal(calls[0].signal.aborted, true);
     t.mock.timers.tick(4500);
-    assert.equal(calls.length, 2);
+    assert.deepEqual(calls.map(call => call.host), ["lrclib.net", "www.lyricsify.com", "www.pesni.net"]);
 });
 
 test("an exact synchronized recording wins over a quick plain result unless the deadline expires", async t => {
@@ -162,6 +309,7 @@ test("an exact synchronized recording wins over a quick plain result unless the 
         let respond, plain = 0, settled = false;
         const lookup = createLyricsLookup(async url => {
             const { hostname, pathname } = new URL(url);
+            if (hostname === "www.lyricsify.com") return new Response(null, { status: 404 });
             if (hostname !== "lrclib.net") {
                 plain++;
                 return new Response('<div class="song-page" data-quote-artist-value="Студия" data-quote-title-value="Тест № 1">' +
@@ -203,8 +351,8 @@ test("missing Russian track uses verified text without leaking estimated times t
     assert.equal(result.estimated, true);
     assert.equal(result.untimed, true);
     assert.deepEqual(result.lines.map(row => row.text), ["A & B", "C…", "D"]);
-    assert.equal(calls[1], "https://www.pesni.net/text/armich/smes");
-    assert.equal(calls.length, 2);
+    assert.equal(calls[2], "https://www.pesni.net/text/armich/smes");
+    assert.equal(calls.length, 3);
     const wallpaper = normalizeUpdate({ ...song, id: "song", lyrics: result });
     assert.equal(wallpaper.lyricsProvider, result.provider);
     assert.equal(wallpaper.estimated, true);
@@ -232,14 +380,16 @@ test("Russian fallback skips name collisions, wrong versions, markup and oversiz
             return Response.json({ lyrics: "C\nD" });
         });
         assert.equal((await lookup(track)).provider, "lyrics.ovh");
-        assert.deepEqual(hosts, ["lrclib.net", "www.pesni.net", "www.pesni.net", "lyricsnet.ru", "api.lyrics.ovh"]);
+        assert.deepEqual(hosts, ["lrclib.net", "www.lyricsify.com", "www.pesni.net", "www.pesni.net",
+            "txtsong.ru", "txtsong.ru", "lyricsnet.ru", "api.lyrics.ovh"]);
     }
 });
 
 test("secondary service provides explicitly estimated timing, unavailable and instrumental results stay empty", async () => {
     const lookup = createLyricsLookup(async url => {
         if (String(url).startsWith("https://lrclib.net/")) throw new Error("offline");
-        if (["www.pesni.net", "lyricsnet.ru"].includes(new URL(url).hostname)) return new Response(null, { status: 404 });
+        if (["www.pesni.net", "lyricsnet.ru", "txtsong.ru", "www.lyricsify.com"].includes(new URL(url).hostname))
+            return new Response(null, { status: 404 });
         assert.equal(new URL(url).hostname, "api.lyrics.ovh");
         return Response.json({ lyrics: "A\n\nB\nC" });
     });

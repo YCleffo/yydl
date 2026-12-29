@@ -12,6 +12,10 @@ const props = defineProps({
 });
 const emit = defineEmits(["close"]);
 const dialog = useTemplateRef("dialog");
+const art = useTemplateRef("art");
+const closing = ref(false);
+let motion = [];
+let origin;
 const drag = ref(null);
 const error = ref("");
 const dom = globalThis.appYaYandexDom;
@@ -45,29 +49,94 @@ async function setTime(event) {
     drag.value = null;
     error.value = ok ? "" : "Не удалось перемотать трек";
 }
-function outside(event) {
-    const { left, right, top, bottom } = dialog.value.getBoundingClientRect();
-    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) emit("close");
+function animate(leaving) {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return [];
+    // Reverse a click during the transition without jumping to either end.
+    if (motion.some(item => item.playState === "running")) {
+        for (const item of motion) item.reverse();
+        return motion;
+    }
+    const from = props.cover?.isConnected && props.cover.getBoundingClientRect();
+    const to = art.value.getBoundingClientRect();
+    const linked = from?.width > 0 && from.height > 0 && to.width && to.height &&
+        from.right > 0 && from.bottom > 0 && from.left < innerWidth && from.top < innerHeight;
+    if (linked && origin !== props.cover) {
+        origin?.removeAttribute("data-appya-lyrics-origin");
+        origin = props.cover;
+        origin.setAttribute("data-appya-lyrics-origin", "");
+    }
+    const x = linked ? from.left + from.width / 2 - to.left - to.width / 2 : 0;
+    const y = linked ? from.top + from.height / 2 - to.top - to.height / 2 : 32;
+    const scale = linked ? Math.min(from.width / to.width, from.height / to.height) : .96;
+    const options = {
+        duration: leaving ? 260 : 350,
+        easing: leaving ? "cubic-bezier(.55,.02,.75,.96)" : "cubic-bezier(.22,.8,.22,1)",
+        direction: leaving ? "reverse" : "normal",
+        fill: leaving ? "both" : "none",
+    };
+    const enter = (element, first, last) => element.animate([first, last], options);
+    const fade = Array.from(dialog.value.querySelectorAll(
+        ":scope > header, .appYa-song-tools, .appYa-song-title, .appYa-song-position, .appYa-song-playback, .appYa-full-lyrics, .appYa-lyrics-editor"
+    ), node => node.animate([
+        { opacity: 0, transform: "translateY(22px)" },
+        { opacity: 0, transform: "translateY(17px)", offset: .4 },
+        { opacity: 1, transform: "none" },
+    ], options));
+    motion = [
+        dialog.value.querySelector(".appYa-song-scene").animate([
+            { opacity: 0 }, { opacity: 1, offset: .55 }, { opacity: 1 },
+        ], options),
+        enter(art.value, { transform: `translate(${x}px,${y}px) scale(${scale})`, opacity: linked ? 1 : 0 },
+            { transform: "none", opacity: 1 }),
+        ...fade,
+    ];
+    return motion;
 }
 
-onMounted(() => dialog.value.showModal());
-onBeforeUnmount(() => dialog.value?.close());
+async function dismiss() {
+    if (closing.value) return;
+    closing.value = true;
+    // Keep the dialog in the top layer (and its focus trap active) until
+    // the cover has returned to its original location.
+    await Promise.allSettled(animate(true).map(item => item.finished));
+    if (closing.value && dialog.value?.open) emit("close");
+}
+
+defineExpose({
+    reopen() {
+        if (!closing.value) return;
+        closing.value = false;
+        animate(false);
+    },
+});
+onMounted(() => {
+    dialog.value.showModal();
+    animate(false);
+});
+onBeforeUnmount(() => {
+    origin?.removeAttribute("data-appya-lyrics-origin");
+    for (const item of motion) item.cancel();
+    dialog.value?.close();
+});
 </script>
 
 <template>
     <dialog id="appYa-lyrics-dialog" ref="dialog" class="appYa-lyrics-dialog" aria-labelledby="appYa-lyrics-heading"
-            @cancel.prevent="emit('close')" @click.self="outside" @keydown.stop>
+            @cancel.prevent="dismiss" :data-closing="closing || undefined" @keydown.stop>
+        <div class="appYa-song-scene" aria-hidden="true">
+            <img v-if="poster" :src="poster" alt="" referrerpolicy="no-referrer">
+        </div>
         <header>
             <AppIcon name="recognition" :size="23" />
             <strong id="appYa-lyrics-heading">Текст песни</strong>
             <span v-if="source" role="status">{{ source }}</span>
-            <button type="button" aria-label="Закрыть" title="Закрыть (Esc)" autofocus @click="emit('close')">
-                <AppIcon name="close" :size="21" />
+            <button type="button" aria-label="Свернуть текст песни" title="Свернуть (Esc)" autofocus @click="dismiss">
+                <AppIcon name="down" :size="26" />
             </button>
         </header>
         <div class="appYa-song-layout">
             <section class="appYa-song-player" aria-label="Сейчас играет">
-                <div class="appYa-song-art">
+                <div ref="art" class="appYa-song-art">
                     <img v-if="poster" :src="poster" alt="" referrerpolicy="no-referrer">
                     <AppIcon v-else name="note" :size="38" />
                 </div>

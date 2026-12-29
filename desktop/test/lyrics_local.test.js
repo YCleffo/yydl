@@ -12,6 +12,7 @@ const { createAudioAnalyzer } = require("../mod/lyrics-audio");
 const { observePlayer } = require("../mod/wallpaper-player");
 const { normalizeUpdate } = require("../mod/wallpaper");
 const { DownloadManager } = require("../mod/downloader");
+const { StorageManager } = require("../mod/storage");
 
 const row = "Первое учебное предложение";
 const words = row.split(" ").map((text, i) => ({ text, start: 1 + .4 * i, end: 1.3 + .4 * i }));
@@ -30,15 +31,17 @@ test("offline pass mixes stereo, keeps a short tail and invalidates a late reply
         assert.equal(new Float32Array(frame.pcm)[0], .375);
         lengths.push(frame.pcm.byteLength / 64000);
         if (lengths.length === 3) active = false;
-        return words;
+        assert.equal(frame.verify, true);
+        return { words, check: words };
     });
     await createLocalAnalyzer({ analyzeLyricsAudio })(track, target, () => active);
     assert.deepEqual(lengths, [8, 8, 4]);
-    assert.deepEqual(target.value.lines.map(line => line.fromSec), [1, 7]);
+    assert.equal(target.checked, 14);
+    assert.equal(target.value, null);
     assert.equal(target.scanned, undefined);
     target.match(words, 0, 3);
-    assert.equal(target.value.lines.length, 2);
-    assert.equal(normalizeUpdate({ ...track, lyrics: target.value }).lyricsProvider, "TinyASR · черновик");
+    assert.equal(target.value, null);
+    assert.equal(normalizeUpdate({ ...track, lyrics: { ...plain, draft: true } }).lines, undefined);
 });
 
 function mockAudio(t) {
@@ -72,8 +75,11 @@ for (const missing of [true, false]) {
         const recognizeLyrics = async frame => {
             if (!frame) return true;
             frames++;
-            if (frames === 1) return new Promise(resolve => { finish = resolve; });
-            return [];
+            assert.equal(frame.verify, missing);
+            const heard = frames === 1 ? await new Promise(resolve => { finish = resolve; })
+                : ["Вторая учебная строка", "Последняя проверочная фраза"][frames - 2].split(" ")
+                    .map((text, i) => ({ ...words[i], text }));
+            return missing ? { words: heard, check: heard } : heard;
         };
         observePlayer({
             getSettings: async () => ({ wallpaper: true }),
@@ -96,7 +102,13 @@ for (const missing of [true, false]) {
         const result = updates.findLast(update => update.lyrics).lyrics;
         assert.equal(result.lines[0].fromSec, 1);
         assert.equal(result.lines[0].text, row);
-        assert.equal(result.provider, missing ? "TinyASR · черновик" : plain.provider);
+        assert.equal(result.provider, missing ? "Авторасшифровка" : plain.provider);
+        if (missing) {
+            assert.equal(result.generated, true);
+            assert.equal(normalizeUpdate({ ...track, lyrics: result }).lyricsProvider, result.provider);
+            assert.deepEqual(result.lines.map(line => line.fromSec), [1, 7, 13]);
+            assert.ok(updates.every(item => !item.lyrics || item.lyrics === result));
+        }
         assert.equal(frames, missing ? 3 : 1);
         assert.deepEqual(reads, ["2"]);
         assert.deepEqual(queries, [{ title: "Тест 2", artist: track.artist, duration: 16 }]);
@@ -109,7 +121,7 @@ for (const missing of [true, false]) {
             queueState.index.value = 1;
             t.mock.timers.tick(250);
             assert.equal(updates.findLast(item => item.lyrics).lyrics, result);
-            assert.equal(frames, 3, "a completed local draft is reused on repeat");
+            assert.equal(frames, 3, "a completed transcription is reused on repeat");
             assert.deepEqual(reads, ["2"]);
         }
         root.fullscreenPlayer = { syncLyrics: { currentTrackId: 2, isResolved: true, lines: [{ text: "Родной", fromSec: 3 }] } };
@@ -119,7 +131,7 @@ for (const missing of [true, false]) {
     });
 }
 
-test("a slow catalog response transfers a running background pass to plain lyrics", async t => {
+test("the next track waits for its catalog response and only runs timing when text was found", async t => {
     t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
     const { data, queueState, root, doc } = queueFixture();
     const reads = [], updates = [];
@@ -131,15 +143,16 @@ test("a slow catalog response transfers a running background pass to plain lyric
         recognizeLyrics: async () => true,
         analyzeLyricsAudio: async (request, report) => {
             reads.push(request.id);
+            assert.equal(request.verify, false);
             assert.ok(report(words, 0, 8, 50));
             await new Promise(resolve => { deliver = resolve; });
-            report(words, 6, 8, 100);
+            report(words, 6, 8, 88);
             return true;
         },
         sendWallpaper: update => updates.push(update),
     }, doc);
     await flush();
-    assert.deepEqual(reads, ["2"], "local analysis starts before a catalog response");
+    assert.deepEqual(reads, [], "file decoding must wait for the catalog");
     lookup({ ...plain, lines: [...plain.lines, { text: row, fromSec: 7 }] });
     await flush();
     root.sonataState.entityMeta = data[1];
@@ -156,7 +169,7 @@ test("a slow catalog response transfers a running background pass to plain lyric
     settings({ externalLyrics: false });
 });
 
-test("the first live window runs during a slow lookup and aligns a late text without replay", async t => {
+test("a slow lookup buffers the intro without decoding it until the reference arrives", async t => {
     t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
     const ctx = { sampleRate: 48000, state: "running", currentTime: 0,
         createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.1) }) };
@@ -184,15 +197,19 @@ test("the first live window runs during a slow lookup and aligns a late text wit
         t.mock.timers.tick(250);
         await flush();
     }
-    assert.deepEqual(frames, [2]);
-    assert.equal(updates.findLast(item => item.lyrics).lyrics.draft, true);
+    assert.deepEqual(frames, []);
+    assert.ok(!updates.some(item => item.lyrics), "do not flash a draft before the pending catalog response");
     finish(plain);
     await flush();
+    ctx.currentTime = element.currentTime = 2.75;
+    t.mock.timers.tick(250);
+    await flush();
+    assert.deepEqual(frames, [2.75]);
     const approved = updates.findLast(item => item.lyrics).lyrics;
     assert.equal(approved.provider, plain.provider);
     assert.equal(approved.adjusted, "voice");
     assert.equal(approved.lines[0].fromSec, 1);
-    assert.equal(element.currentTime, 2.5);
+    assert.equal(element.currentTime, 2.75);
     assert.equal(element.playbackRate, 1);
     settings({ wallpaper: false, lyricsAnalysis: false });
 });
@@ -256,4 +273,37 @@ test("only an unchanged file for an exact completed track ID is readable", async
     assert.equal(Buffer.from(await manager.readLyricsAudio("2")).toString(), "sample");
     fs.writeFileSync(file, "changed");
     assert.equal(await manager.readLyricsAudio("2"), null);
+});
+
+test("the exact saved file remains available after restart without exposing its path in settings", async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appya-audio-index-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const filename = path.join(dir, "demo.mp3");
+    fs.writeFileSync(filename, "same local file");
+    const make = () => new DownloadManager({}, new StorageManager(dir), { defaultMusicDir: dir });
+    make().rememberLyricsAudio("22", filename, fs.statSync(filename));
+    const restarted = make();
+    assert.equal(Buffer.from(await restarted.readLyricsAudio("22")).toString(), "same local file");
+    assert.ok(!JSON.stringify(restarted.storage.getSettings()).includes("demo.mp3"));
+    assert.equal(await restarted.readLyricsAudio("23"), null);
+    fs.writeFileSync(filename, "different local file");
+    assert.equal(await make().readLyricsAudio("22"), null);
+    fs.writeFileSync(restarted.storage.audioIndexPath, "broken");
+    assert.equal(await make().readLyricsAudio("22"), null);
+});
+
+test("older local recordings require a unique exact name in the configured folder", async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appya-local-audio-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const music = path.join(dir, "Music");
+    fs.mkdirSync(music);
+    const manager = new DownloadManager({}, { getSettings: () => ({ downloadFolder: music }) });
+    const song = { title: "Тест", artist: "Пример" };
+    fs.writeFileSync(path.join(dir, "Пример - Тест.mp3"), "outside");
+    assert.equal(await manager.readLyricsAudio("1", { ...song, artist: "../Пример" }), null);
+    assert.equal(await manager.readLyricsAudio("1", song), null);
+    fs.writeFileSync(path.join(music, "Пример - Тест.mp3"), "test");
+    assert.equal(Buffer.from(await manager.readLyricsAudio("1", song)).toString(), "test");
+    fs.writeFileSync(path.join(music, "Пример - Тест.flac"), "other");
+    assert.equal(await manager.readLyricsAudio("1", song), null);
 });

@@ -15,30 +15,48 @@ const track = { id: "4", title: "Qartez", artist: "Kami Friends, Iveta Mukuchyan
 const words = text => text.split(" ").map((word, i) => ({ text: word, start: 1 + .3 * i, end: 1.27 + .3 * i }));
 const sentence = "Այսօր լավ եղանակ է։";
 
-test("Latin song credits do not select English ASR, unknown or mismatched speech stays unpublished", () => {
+test("language is selected up front from local metadata, with Russian as the default", () => {
+    const drafts = [
+        [{ title: "vesna", artist: "интакто" }, "ru"],
+        [{ title: "123", artist: "Example" }, "ru"],
+        [{ title: "Test", artist: "Example" }, "ru"],
+        [{ title: "Into You", artist: "Example" }, "en"],
+        [track, "hy"],
+        [{ title: "Լույս", artist: "Example" }, "hy"],
+        [{ title: "Example", artist: "Հայ" }, "hy"],
+    ];
+    for (const [metadata, expected] of drafts) {
+        const draft = createTranscript({ ...metadata, duration: 120 });
+        assert.equal(draft.language, expected);
+        assert.equal(draft.selection, expected);
+        assert.equal("detect" in draft, false);
+    }
+    assert.equal(createTranscript({ title: "Demo" }, undefined, { description: { text: "Армянская певица" } }).language, "hy");
+    assert.equal(createTranscript(track, "ru").language, "ru");
+    for (const code of ["auto", "uk", "fr", "constructor", "__proto__", null]) assert.equal(validLanguage(code, true), false);
+});
+
+test("a guess in the wrong script never appears, and Latin credits do not force English", () => {
     const draft = createTranscript(track);
-    assert.equal(draft.language, "auto");
-    assert.equal(draft.detect, true);
-    for (const language of [undefined, null, "hy", "constructor", "fr", "auto"]) {
+    for (const language of [undefined, null, "hy", "constructor", "fr", "auto", "en"]) {
         draft.match(words("unverified test phrase"), 0, 5, language);
         assert.equal(draft.value, null);
     }
-    draft.match(words("unverified test phrase"), 0, 5, "en");
-    draft.match(words("unverified test phrase"), 0, 8, "en");
-    assert.equal(draft.value, null, "a longer pass over the same start cannot confirm a guess");
     draft.match(words(sentence), 6, 8, "hy");
-    assert.equal(draft.language, "hy");
-    assert.deepEqual(draft.value.lines, [{ text: sentence, fromSec: 7 }]);
+    assert.equal(draft.heard, true);
+    assert.equal(draft.value, null);
     draft.match(words("Երևան և ջուր"), 12, 8, "hy");
-    assert.equal(draft.detect, false);
     draft.match(words("late wrong response"), 18, 8, "en");
-    assert.equal(draft.value.lines.length, 2);
-    const english = createTranscript(track);
+    draft.align({ match: tokens => assert.equal(tokens.map(w => w.text).join(" "), sentence + " Երևան և ջուր") });
+    assert.equal(draft.value, null);
+    const english = createTranscript({ ...track, title: "Into the night", artist: "Example" });
     english.match(words("computer sound check"), 0, 5, "en");
+    english.match(words("computer sound check"), 0, 8, "en");
+    assert.equal(english.confirmed, false, "a longer pass over the same start cannot confirm a guess");
     english.match(words("verification number two"), 3, 5, "en");
-    assert.equal(english.value.lines.length, 2);
-    assert.equal(english.detect, false);
-    const noise = createTranscript(track);
+    assert.equal(english.confirmed, true);
+    assert.equal(english.value, null);
+    const noise = createTranscript({ title: "Пример", duration: 30 });
     noise.match(words("ха ха ха ха ха"), 0, 8, "ru");
     assert.equal(noise.value, null);
 });
@@ -63,7 +81,7 @@ test("Armenian readings handle digraphs, initials, ligatures, punctuation and mi
 });
 
 test("Armenian timestamps align across spellings without transferring wrong-language scans", () => {
-    assert.equal(languageOf("Сьогодні"), "uk");
+    assert.equal(languageOf("Сегодня"), "ru");
     assert.equal(languageOf("Город"), "ru");
     assert.equal(languageOf("Test phrase"), "en");
     assert.equal(languageOf("こんにちは"), null);
@@ -75,7 +93,6 @@ test("Armenian timestamps align across spellings without transferring wrong-lang
     wrong.align(timing);
     assert.ok(!timing.scanned);
     const draft = createTranscript(track, "hy");
-    assert.equal(draft.detect, false);
     draft.match(words("Արեւ եւ ջուր"), 1, 8);
     draft.align(timing);
     assert.equal(timing.value.adjusted, "voice");
@@ -83,22 +100,26 @@ test("Armenian timestamps align across spellings without transferring wrong-lang
     assert.equal(timing.value.lines[0].text, "Արև և ջուր");
 });
 
-test("saved-file detection stops after agreement, silence is skipped and invalid requests never read a file", async () => {
+test("saved files go straight to the selected decoder, silence is skipped and invalid requests never read a file", async () => {
     const frames = [];
     const source = new Float32Array(24 * 16000);
     source.fill(.2, 8 * 16000);
     const buffer = { sampleRate: 16000, numberOfChannels: 1, getChannelData: () => source };
     const draft = createTranscript(track);
-    const completed = await analyzeBuffer(buffer, "auto", async ({ language, detect }) => {
-        frames.push([language, detect]);
-        return detect ? { language: "hy", words: words(sentence) } : words(sentence);
+    const completed = await analyzeBuffer(buffer, draft.language, async frame => {
+        frames.push(frame.language);
+        assert.equal("detect" in frame, false);
+        return words(sentence);
     }, (list, origin, length, _progress, code) => {
         draft.match(list, origin, length, code);
         return true;
-    }, true);
+    });
     assert.equal(completed, true);
-    assert.deepEqual(frames, [["auto", true], ["auto", true], ["hy", false]]);
-    assert.equal(draft.value.lines.length, 3);
+    assert.deepEqual(frames, ["hy", "hy", "hy"]);
+    assert.equal(draft.value, null);
+    let matched;
+    draft.align({ match: received => { matched = received; } });
+    assert.equal(matched.length, words(sentence).length * 3);
     assert.equal(validLanguage("auto", false), false);
     assert.equal(validLanguage(["hy"], false), false);
     assert.equal(validLanguage("__proto__", true), false);
@@ -109,8 +130,8 @@ test("saved-file detection stops after agreement, silence is skipped and invalid
 
 test("a manual language switch replaces old work, updates both views and yields to native Armenian text", async t => {
     t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
-    const meta = { id: 4, title: track.title, artists: [{ name: track.artist }] };
-    const root = { isRootModel: true, sonataState: { isPlaying: false, duration: 279, position: 0, entityMeta: meta } };
+    const meta = { id: 4, title: "Тест", artists: [{ name: "Студия" }] };
+    const root = { isRootModel: true, sonataState: { isPlaying: false, duration: 14, position: 0, entityMeta: meta } };
     const bar = { __reactFiber$test: { memoizedProps: { value: root } } };
     const doc = { querySelector: () => bar, addEventListener() {}, removeEventListener() {} };
     const old = globalThis.appYaCreateLyricsPanel;
@@ -130,24 +151,33 @@ test("a manual language switch replaces old work, updates both views and yields 
         sendWallpaper: msg => wallpaper.push(msg),
     }, doc);
     await flush();
-    assert.equal(jobs[0].request.language, "auto");
-    assert.equal(jobs[0].request.detect, true);
+    assert.equal(jobs[0].request.language, "ru");
+    assert.equal("detect" in jobs[0].request, false);
     lookup.chooseLanguage("hy");
     assert.equal(jobs[0].report(words("a delayed result"), 0, 8, 30, "en"), false);
     jobs[0].resolve(true);
     await flush();
     assert.equal(jobs[1].request.language, "hy");
-    assert.equal(jobs[1].request.detect, false);
-    assert.equal(jobs[1].report(words(sentence), 0, 8, 100), true);
+    assert.equal("detect" in jobs[1].request, false);
+    assert.equal(jobs[1].request.verify, true);
+    assert.equal(jobs[1].report(words(sentence), 0, 8, 57, "hy", words(sentence)), true);
+    await flush();
+    assert.equal(display, null);
+    const last = words("Սա մեր երկրորդ օրինակն է։");
+    assert.equal(jobs[1].report(last, 6, 8, 100, "hy", last), true);
+    await flush();
+    assert.equal(display, null, "100% without decoder success is not a finished file");
+    assert.ok(wallpaper.every(frame => !frame.lyrics));
     jobs[1].resolve(true);
     await flush();
     t.mock.timers.tick(250);
+    assert.equal(display.generated, true);
     assert.equal(display.lines[0].text, sentence);
     assert.equal(display.lines[0].reading, "Айсор лав еганак э.");
     assert.equal(wallpaper.findLast(data => data.lyrics).lyrics, display);
     root.fullscreenPlayer = { syncLyrics: { currentTrackId: 4, isResolved: true, lines: [{ text: "Երևան", fromSec: 9 }] } };
     t.mock.timers.tick(250);
-    assert.equal(display.draft, undefined);
+    assert.equal(display.generated, undefined);
     assert.deepEqual(display.lines[0], { text: "Երևան", fromSec: 9, reading: "Ереван" });
     assert.equal(lookup, null);
     settings({ wallpaper: false, externalLyrics: false });

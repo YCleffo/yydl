@@ -999,6 +999,110 @@ function animateTrackHeading(title, artist, direction, motion) {
     }
 }
 
+// The live strip stays inexpensive while playing. Once the user turns
+// the wheel, mount a complete reading list and keep it in source order.
+// Timing updates and track progress do not reset a manual scroll position.
+function createLyricNavigation(doc, ipc, motion) {
+    const viewport = doc.getElementById("lyrics");
+    const history = doc.getElementById("lyrics-history");
+    const back = doc.getElementById("lyrics-back");
+    let track, layout, reviewing = false, selected, extent, frame;
+    function report() {
+        frame = null;
+        let area;
+        if (track && !viewport.hidden && motion.interactiveLyrics !== false && !motion.paused && track.lines?.length) {
+            const box = viewport.getBoundingClientRect();
+            const bottom = reviewing ? back.getBoundingClientRect().bottom : box.bottom;
+            const scale = window.devicePixelRatio;
+            extent = bottom - box.top;
+            area = { id: track.id, x: Math.round(box.x * scale), y: Math.round(box.y * scale),
+                width: Math.floor(box.width * scale), height: Math.floor(extent * scale) };
+        }
+        const key = JSON.stringify(area);
+        if (layout === key) return;
+        layout = key;
+        ipc.send("appya:wallpaper:bounds", area ?? null);
+    }
+    function schedule() {
+        if (!frame) frame = requestAnimationFrame(report);
+    }
+    function resume() {
+        reviewing = false;
+        selected?.classList.remove("active");
+        selected = null;
+        viewport.removeAttribute("data-browsing");
+        schedule();
+    }
+    function syncRows() {
+        const rows = track.lines;
+        rows.forEach((line, index) => {
+            let row = history.children[index];
+            if (!row) {
+                row = doc.createElement("div");
+                row.dataset.line = index;
+                history.appendChild(row);
+            }
+            const text = line.reading ? line.text + "\n" + line.reading : line.text;
+            if (row.textContent !== text) row.textContent = text;
+        });
+        while (history.children.length > rows.length) history.lastChild.remove();
+    }
+    function highlight() {
+        const index = Number(viewport.querySelector("#lyric-strip .active")?.dataset.line);
+        const next = history.children[index];
+        if (next !== selected) {
+            selected?.classList.remove("active");
+            next?.classList.add("active");
+            selected = next;
+        }
+    }
+    function review(delta) {
+        if (!reviewing) {
+            reviewing = true;
+            viewport.setAttribute("data-browsing", "");
+            syncRows();
+            highlight();
+            history.scrollTop = Math.max(0, (selected?.offsetTop || 0) - history.clientHeight / 5);
+            schedule();
+        }
+        history.scrollTop -= delta / 120 * history.clientHeight * .4;
+    }
+    ipc.on("appya:wallpaper:gesture", (_event, action) => {
+        if (!track || action.id !== track.id || motion.paused || viewport.hidden ||
+            motion.interactiveLyrics === false || !track.lines?.length) return;
+        if (action.delta) return review(action.delta);
+        const box = viewport.getBoundingClientRect();
+        const y = box.top + action.ratio * extent;
+        if (reviewing && y >= box.bottom) return resume();
+        const container = reviewing ? history : doc.getElementById("lyric-strip");
+        const row = doc.elementFromPoint(box.left + box.width / 2, y)?.closest("[data-line]");
+        if (!row || row.parentElement !== container || row.classList.contains("leaving")) return;
+        const index = Number(row.dataset.line);
+        if (index < 0 || index >= track.lines.length) return;
+        ipc.send("appya:wallpaper:seek", { id: track.id, index });
+        if (reviewing) resume();
+    });
+    new ResizeObserver(schedule).observe(viewport);
+    return data => {
+        if (motion.paused) return report();
+        if (!data.title) {
+            if (reviewing && data.playing !== undefined) highlight();
+            return;
+        }
+        if (track?.id !== data.id || data.seek || viewport.hidden || !data.lines?.length || motion.interactiveLyrics === false) {
+            resume();
+            history.replaceChildren();
+            selected = null;
+        }
+        track = data;
+        if (reviewing) {
+            syncRows();
+            highlight();
+        }
+        schedule();
+    };
+}
+
 function createView(doc, motion = createMotion(doc)) {
     const byId = (id) => doc.getElementById(id);
     const lyrics = byId("lyrics");
@@ -1105,7 +1209,8 @@ function createView(doc, motion = createMotion(doc)) {
             if (changed && track) animateTrackHeading(title, artist, direction, motion);
             const credit = byId("lyrics-credit");
             credit.hidden = !data.lyricsProvider || motion.lyrics === false;
-            const timing = data.untimed ? " · начало не определено" : data.estimated ? " · время AppYa" : "";
+            const timing = data.untimed ? " · без меток времени" : data.approximate ? " · время примерное"
+                : data.estimated ? " · время AppYa" : "";
             credit.textContent = credit.hidden ? "" : data.lyricsProvider + timing;
             if (changed || showLyrics !== motion.lyrics || showCountdown !== motion.countdown ||
                 track.hasLyrics !== data.hasLyrics || track.text !== data.text || track.untimed !== data.untimed ||
@@ -1208,9 +1313,11 @@ if (typeof document === "undefined" && typeof module !== "undefined") {
         const motion = createMotion(document);
         const light = createLiquid(document.getElementById("liquid"), motion);
         const draw = query.get("view") === "clock" ? createClock(document, motion) : createView(document, motion);
+        const navigate = query.get("view") !== "clock" && createLyricNavigation(document, ipcRenderer, motion);
         let presented = false;
         bindWallpaper(document, ipcRenderer, motion, light, data => {
             draw(data);
+            if (navigate) navigate(data);
             if (presented || motion.paused || !data.title) return;
             presented = true;
             // Allow Chromium to composite a populated frame before exposing the window.

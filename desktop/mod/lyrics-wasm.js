@@ -35,35 +35,6 @@ function createWasm(checked) {
         }
     }
 
-    function initDetector() {
-        const bytes = checked("tinylid.bin.gz");
-        const ptr = copy(bytes);
-        const lid = api.tinylid_load(ptr, bytes.length);
-        api.tinyasr_dealloc(ptr, bytes.length);
-        if (!lid || api.tinylid_set_vad(lid, vadPtr, vad.length) !== 0) throw Error("TinyLID initialization failed");
-        const codes = Array.from({ length: api.tinylid_num_languages(lid) }, (_, index) => {
-            const name = api.tinylid_language(lid, index);
-            return Buffer.from(api.memory.buffer, name, 32).toString().split("\0")[0];
-        });
-        const output = api.tinylid_alloc(codes.length * 4);
-        return (input, length) => {
-            const speech = api.tinylid_alloc(length * 4);
-            try {
-                const count = Number(api.tinylid_speech(lid, input, length, speech));
-                if (count < 16000 || api.tinylid_predict(lid, speech, count, 16000, 0, output) !== 0) return null;
-                // Do not normalize over the installed languages. Another language,
-                // silence or a weak prediction must be able to win without any text.
-                const scores = new Float32Array(api.memory.buffer, output, codes.length);
-                let best = 0;
-                for (let i = 1; i < scores.length; i++) if (scores[i] > scores[best]) best = i;
-                return { language: codes[best], score: scores[best], count };
-            } finally {
-                api.tinylid_dealloc(speech, length * 4);
-            }
-        };
-    }
-
-    let detectLanguage;
     function recognize(input, length, language) {
         const code = copy(Buffer.from(language + "\0"));
         const error = api.tinyasr_alloc(512);
@@ -92,10 +63,6 @@ function createWasm(checked) {
     return {
         backend: "wasm",
         load(name) { decoder(name); },
-        detect(samples) {
-            detectLanguage ??= initDetector();
-            return run(samples, detectLanguage);
-        },
         recognize(samples, language) {
             return run(samples, (p, n) => recognize(p, n, language));
         },

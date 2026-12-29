@@ -720,6 +720,7 @@ static LRESULT CALLBACK InstallerWndProc(HWND window, UINT msg, WPARAM wParam, L
 int RunWallpaper(BOOL still);
 int AttachWallpaper(void);
 int WatchWallpaperVisibility(void);
+int RunWallpaperLyrics(void);
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) {
     if (wcscmp(pCmdLine, L"/wallpaper") == 0) {
@@ -733,6 +734,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     }
     if (wcscmp(pCmdLine, L"/wallpaper-window") == 0) {
         return AttachWallpaper();
+    }
+    if (wcscmp(pCmdLine, L"/wallpaper-lyrics") == 0) {
+        return RunWallpaperLyrics();
     }
     InitCommonControls();
     InitThemeSupport();

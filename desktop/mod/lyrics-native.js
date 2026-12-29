@@ -3,8 +3,8 @@
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 
-// The recognizer serializes requests. Keep a single local child and stream
-// PCM over its private pipes, with no file paths or song metadata in the API.
+// Requests to each decoder are serialized. Stream PCM over its private
+// pipes with no file paths or song metadata in the API.
 async function createNative(executable, checked) {
     const child = spawn(executable, [], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
     const output = createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -44,7 +44,6 @@ async function createNative(executable, checked) {
     }
     try {
         await request("VD", checked("silero_vad.onnx.gz"));
-        await request("ID", checked("tinylid.bin.gz"));
     } catch (error) {
         close();
         throw error;
@@ -57,12 +56,6 @@ async function createNative(executable, checked) {
             if (active === name) return;
             await request("AS", checked(name));
             active = name;
-        },
-        async detect(samples) {
-            const [result] = await request("??", samples);
-            if (!result) return null;
-            const [count, score, language] = result;
-            return { count, score, language };
         },
         async recognize(samples, language) {
             const rows = await request(language, samples);

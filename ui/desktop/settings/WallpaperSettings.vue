@@ -34,6 +34,7 @@ const clock = [
 ];
 const player = [
     ["lyrics", "Текст песни"], ["countdown", "Отсчёт до первой строки", "lyrics"],
+    ["interactiveLyrics", "Прокрутка и перемотка по строкам", "lyrics"],
     ["progress", "Прогресс трека"], ["listeners", "Число слушателей"],
 ];
 
