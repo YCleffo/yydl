@@ -104,7 +104,7 @@ test("manifest and worker load source definitions before site backgrounds and ad
 
 test("extension has no account-management routes", () => {
 	const dispatcher = read("js/background/dispatcher.js");
-	const popup = read("js/popup.js");
+	const popup = fs.readdirSync(path.join(__dirname, "../ui/popup")).map(file => read("ui/popup/" + file)).join("\n");
 	assert.equal(dispatcher.includes("appya.auth."), false);
 	assert.equal(popup.includes("core.auth"), false);
 	assert.equal(

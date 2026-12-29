@@ -5,8 +5,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { MockElement } = require("../../test/fixtures/yandex-player.js");
-const studioDocument = { createElement: (tag) => new MockElement(tag) };
+const { compileEmbedded } = require("../../test/helpers/embedded.js");
+let embedded;
+require("node:test").before(async () => { embedded = await compileEmbedded("desktop"); });
 
 const script = fs.readFileSync(
 	path.join(__dirname, "../../js/sites/yandex/equalizer.js"),
@@ -109,19 +110,21 @@ function loadEqualizer(storage = new Map(), document = undefined, { worklet = fa
 	return { eq: context.appYaEqualizer, AudioContext, storage };
 }
 
-test("desktop equalizer keeps the extension's 20 bands, presets and saved controls", () => {
+test("desktop equalizer keeps the extension's 20 bands, presets and saved controls", async () => {
 	const { eq, storage } = loadEqualizer();
 	assert.equal(eq.frequencies.length, 20);
-	assert.equal(eq.createStudio(studioDocument).querySelectorAll(".yandex-studio-band").length, 20);
+	const { document, one } = embedded.mount({ appYaEqualizer: eq });
+	eq.toggleDesktopModal();
+	assert.equal(document.querySelectorAll(".yandex-studio-band").length, 20);
 	assert.ok(eq.presets.some((preset) => preset.id === "system-bass"));
 	eq.saveCustomPreset("<script>alert(1)</script>");
-	const menu = new MockElement("div");
-	menu.ownerDocument = studioDocument;
-	eq.renderPresetMenuItems(menu);
-	for (const container of [menu, eq.createStudio(studioDocument)]) {
+	one(".yandex-studio-preset-trigger").click();
+	await Promise.resolve();
+	for (const container of [one(".yandex-studio-presets-menu"), one(".yandex-studio-preset-text")]) {
 		assert.equal(container.querySelector("script"), null);
 		assert.ok(container.textContent.includes("<script>alert(1)</script>"));
 	}
+	eq.toggleDesktopModal();
 	eq.setBand(3, 40);
 	assert.equal(eq.bands[3], 15);
 	eq.setPreamp(-8);
@@ -133,21 +136,13 @@ test("desktop equalizer keeps the extension's 20 bands, presets and saved contro
 });
 
 test("desktop settings open and close the extension styled equalizer panel", () => {
-	const body = new MockElement("body");
-	const document = {
-		...studioDocument,
-		body,
-		querySelector: (selector) => body.querySelector(selector),
-		querySelectorAll: (selector) => body.querySelectorAll(selector),
-		addEventListener() {},
-		removeEventListener() {},
-	};
-	const { eq } = loadEqualizer(new Map(), document);
+	const { eq } = loadEqualizer();
+	const { one } = embedded.mount({ appYaEqualizer: eq });
 	eq.toggleDesktopModal();
-	assert.ok(body.querySelector(".appya-vibe-settings-overlay"));
-	assert.ok(body.querySelector(".yandex-studio-bands-track"));
-	body.querySelector(".appya-vibe-settings-close").dispatchEvent("click");
-	assert.equal(body.querySelector(".appya-vibe-settings-overlay"), null);
+	assert.ok(one(".appya-vibe-settings-overlay"));
+	assert.ok(one(".yandex-studio-bands-track"));
+	one(".appya-vibe-settings-close").click();
+	assert.equal(one(".appya-vibe-settings-overlay"), null);
 });
 
 test("desktop equalizer inserts the DSP chain into WebAudio playback", () => {
@@ -204,8 +199,11 @@ test("boosting bass and manual preamp never triggers static volume cancellation"
 	assert.ok(Math.abs(eq.effectivePreampDb - meta.effectivePreampDb) < 1e-8);
 	const preamp = source.connections[0].connections[1];
 	assert.ok(Math.abs(preamp.gain.value - Math.pow(10, 15.1 / 20)) < 1e-8);
-	assert.doesNotMatch(eq.createStudio(studioDocument).innerHTML, /yandex-opt-normalize|Фактический Preamp/);
-	assert.match(eq.createStudio(studioDocument).innerHTML, /Защита от перегруза/);
+	const { document } = embedded.mount({ appYaEqualizer: eq });
+	eq.toggleDesktopModal();
+	assert.doesNotMatch(document.body.innerHTML, /yandex-opt-normalize|Фактический Preamp/);
+	assert.match(document.body.textContent, /Защита от перегруза/);
+	eq.toggleDesktopModal();
 });
 
 test("no boost means no accidental volume penalty; bypass switches are respected", () => {

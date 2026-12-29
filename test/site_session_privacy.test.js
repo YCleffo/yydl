@@ -374,7 +374,8 @@ test("old credential containers are removed without reading or migration", () =>
 });
 
 test("runtime has no extension OAuth, credential manager, or credential bridge", () => {
-	const runtime = ["js", "html", "css"].flatMap((dir) => {
+	const runtime = ["js", "css", "ui/components", "ui/options", "ui/popup", "ui/renderer.js"].flatMap((dir) => {
+		if (dir.endsWith(".js")) return [dir];
 		const visit = (folder) =>
 			fs
 				.readdirSync(path.join(root, folder), { withFileTypes: true })
@@ -386,7 +387,7 @@ test("runtime has no extension OAuth, credential manager, or credential bridge",
 		return visit(dir);
 	});
 	const source = runtime
-		.filter((file) => /\.(js|html|css)$/.test(file))
+		.filter((file) => /\.(js|vue|html|css)$/.test(file))
 		.map((file) => read(file))
 		.join("\n");
 	for (const forbidden of [
@@ -414,7 +415,7 @@ test("runtime has no extension OAuth, credential manager, or credential bridge",
 		"js/oauth_callback.js",
 	])
 		assert.equal(fs.existsSync(path.join(root, removed)), false, removed);
-	assert.equal(read("js/popup.js").includes("core.auth"), false);
+	assert.equal(source.includes("core.auth"), false);
 	assert.equal(
 		read("js/sites/yandex/main.js").includes("monitorFetchRequests"),
 		false,

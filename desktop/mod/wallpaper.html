@@ -374,7 +374,8 @@
 
         #lyrics {
             --line-gap: 1.2vmin;
-            --line-step: calc(1.32em + var(--line-gap));
+            --line-height: 1.32em;
+            --line-step: calc(var(--line-height) + var(--line-gap));
             contain: strict;
             min-width: 0;
             width: 100%;
@@ -391,18 +392,18 @@
             position: relative;
             display: grid;
             grid-template-columns: minmax(0, 1fr);
-            grid-template-rows: repeat(5, 1.32em);
+            grid-template-rows: repeat(5, var(--line-height));
             gap: var(--line-gap);
         }
 
         #lyrics p {
             margin: 0;
-            height: 1.32em;
+            height: var(--line-height);
             display: flex;
             align-items: center;
             min-width: 0;
             opacity: .53;
-            transition: opacity .32s ease;
+            transition: opacity .18s ease;
         }
 
         #lyrics p.leaving {
@@ -420,6 +421,21 @@
         #lyrics .active {
             opacity: 1;
         }
+
+        #lyrics.with-readings {
+            --line-height: 2.38em;
+            --line-gap: .85vmin;
+            font-size: min(1.72vw, 2.63vh);
+        }
+
+        #lyrics.with-readings p {
+            flex-direction: column;
+            justify-content: center;
+            align-items: start;
+        }
+
+        #lyrics.with-readings p > span { max-width: 100%; }
+        #lyrics .reading { opacity: .8; font-size: .73em; font-weight: 450; }
 
         #lyrics-credit {
             position: absolute;
@@ -637,7 +653,11 @@
             clip-path: inset(0 -.04em);
         }
 
-        #lyrics .countdown .digit:has(.outgoing),
+        #lyrics .countdown .digit {
+            height: 100%;
+            overflow: hidden;
+        }
+
         #clock-time .digit:has(.outgoing) {
             mask-image: linear-gradient(transparent, #000 13%, #000 87%, transparent);
         }
@@ -660,17 +680,19 @@
             margin: 6.5vh 0 0;
             padding: 0;
             list-style: none;
+            overflow: hidden;
+            isolation: isolate;
         }
 
         #queue li {
             position: relative;
             height: var(--row-height);
-            overflow: hidden;
-            opacity: .65;
         }
 
         #queue .track {
             position: absolute;
+            opacity: .65;
+            z-index: 1;
             inset: 0;
             display: grid;
             grid-template-columns: 5.4vh minmax(0, 1fr) 2.6vh;
@@ -679,8 +701,8 @@
             padding: .85vh 4.8vh .85vh 1.4vh;
         }
 
+        #queue li[aria-current] .track { opacity: 1; }
         #queue li[aria-current] {
-            opacity: 1;
             background: #ffffff14;
             border-radius: 1.5vh;
         }
@@ -719,15 +741,20 @@
         }
 
         #meter {
+            /* Round the columns before layout. Independent scale transforms on
+               fractional flex boxes made the edges shimmer at non-integer DPI. */
+            --meter-width: round(nearest, max(2px, .38vh), var(--pixel));
             position: absolute;
+            z-index: 2;
             right: 1.4vh;
-            top: 50%;
-            transform: translateY(-50%);
-            display: flex;
-            align-items: flex-end;
-            justify-content: space-between;
-            width: 1.8vh;
-            height: 1.85vh;
+            bottom: round(nearest, 2.625vh, var(--pixel));
+            display: grid;
+            grid-template-columns: repeat(3, var(--meter-width));
+            grid-template-rows: 100%;
+            gap: round(nearest, max(1px, .34vh), var(--pixel));
+            align-items: end;
+            height: round(nearest, max(8px, 1.85vh), var(--pixel));
+            contain: layout paint;
             opacity: 0;
             transition: opacity .25s ease;
         }
@@ -735,13 +762,12 @@
         .playing #meter { opacity: 1; }
 
         #meter i {
-            width: 22%;
-            height: 100%;
-            border-radius: 2px;
+            width: var(--meter-width);
+            height: 18%;
+            min-height: 2px;
+            border-radius: 1px;
             background: white;
-            transform-origin: bottom;
-            transform: scaleY(.18);
-            transition: transform 100ms ease-out;
+            transition: height 100ms ease-out;
         }
 
         [hidden] {
@@ -754,7 +780,7 @@
             }
 
             #meter i {
-                transform: scaleY(.5) !important;
+                height: 50% !important;
                 transition: none;
             }
 
@@ -793,6 +819,7 @@
             #lyrics {
                 font-size: 3.5vw;
             }
+            #lyrics.with-readings { font-size: min(3.35vw, 2.25vh); }
         }
     </style>
 </head>

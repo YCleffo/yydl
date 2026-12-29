@@ -49,12 +49,12 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		}
 	}
 
-	before(() => {
+	before(async () => {
 		assert.ok(
 			fs.existsSync(appyaExe),
 			"dist/desktop/AppYa.exe must be compiled before running tests!",
 		);
-		modules = buildDesktopModules();
+		modules = await buildDesktopModules();
 
 		if (fs.existsSync(testBaseDir)) {
 			fs.rmSync(testBaseDir, { recursive: true, force: true });

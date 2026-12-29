@@ -1,4 +1,4 @@
-const { test, describe } = require("node:test");
+const { test, describe, before } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -6,54 +6,10 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 
-class Element {
-	constructor(tag = "div") {
-		this.tagName = tag;
-		this.children = [];
-		this.dataset = {};
-		this.listeners = {};
-		this.hidden = false;
-		this.className = "";
-		this.value = "";
-		this._text = "";
-	}
-	set textContent(value) {
-		this._text = String(value);
-		this.children = [];
-	}
-	get textContent() {
-		return (
-			this._text +
-			this.children.map((child) => child.textContent).join("")
-		);
-	}
-	append(...children) {
-		this.children.push(...children);
-	}
-	replaceChildren(...children) {
-		this._text = "";
-		this.children = children;
-	}
-	get childElementCount() {
-		return this.children.filter((child) => child.tagName !== "#text")
-			.length;
-	}
-	addEventListener(type, handler) {
-		this.listeners[type] = handler;
-	}
-	async click() {
-		return this.listeners.click?.({ target: this });
-	}
-}
-
-function find(node, predicate) {
-	if (predicate(node)) return node;
-	for (const child of node.children) {
-		const found = find(child, predicate);
-		if (found) return found;
-	}
-	return null;
-}
+const { compilePage, change, flush } = require("./helpers/ui.js");
+let mount;
+before(async () => { mount = await compilePage("popup"); });
+const find = (node, predicate) => [...node.querySelectorAll("*")].find(predicate) || null;
 
 function deferred() {
 	let resolve;
@@ -61,23 +17,7 @@ function deferred() {
 	return { promise, resolve };
 }
 
-const flush = () => new Promise((resolve) => setImmediate(resolve));
-
 function setup(url, pageContext, { usePort = false } = {}) {
-	const ids = Object.fromEntries(
-		[
-			"popup",
-			"sourceBadge",
-			"mainView",
-			"queueView",
-			"settingsView",
-			"settingsButton",
-			"homeButton",
-			"siteOptions",
-			"saveHistory",
-			"historyCount",
-		].map((id) => [id, new Element()]),
-	);
 	const calls = { oauth: [], page: [], downloads: [] };
 	const timers = new Map();
 	const events = {};
@@ -85,18 +25,7 @@ function setup(url, pageContext, { usePort = false } = {}) {
 	const port = {
 		onMessage: { addListener: (fn) => { events.message = fn; } },
 		onDisconnect: { addListener: (fn) => { events.disconnect = fn; } },
-	};
-	ids.settingsView.hidden = true;
-	const document = {
-		readyState: "loading",
-		getElementById: (id) => ids[id],
-		createElement: (tag) => new Element(tag),
-		createTextNode: (value) => {
-			const el = new Element("#text");
-			el.textContent = value;
-			return el;
-		},
-		addEventListener: (key, listener) => { events[key] = listener; },
+		disconnect() { events.closed = true; events.disconnect?.(); },
 	};
 	const chrome = {
 		tabs: {
@@ -110,8 +39,8 @@ function setup(url, pageContext, { usePort = false } = {}) {
 				return pageContext;
 			},
 			create: (value) => calls.oauth.push(value),
-			onActivated: { addListener: (fn) => { events.activated = fn; } },
-			onUpdated: { addListener: (fn) => { events.updated = fn; } },
+			onActivated: { addListener: (fn) => { events.activated = fn; }, removeListener: fn => { if (fn === events.activated) delete events.activated; } },
+			onUpdated: { addListener: (fn) => { events.updated = fn; }, removeListener: fn => { if (fn === events.updated) delete events.updated; } },
 		},
 		storage: {
 			local: { get: async () => ({}) },
@@ -125,52 +54,147 @@ function setup(url, pageContext, { usePort = false } = {}) {
 			openOptionsPage() {},
 		},
 	};
-	const context = vm.createContext({
-		document,
+	const { context, document, entry } = mount({
 		chrome,
-		URL,
-		Date,
-		console,
 		setTimeout: (fn, delay) => { timers.set(++timerId, { fn, delay }); return timerId; },
-		clearTimeout: (id) => timers.delete(id),
+		clearTimeout: id => timers.delete(id),
 	});
-	for (const file of [
-		"js/core/sources.js",
-		"js/generated/source-catalog.js",
-		"js/core/url-policy.js",
-		"js/core/media.js",
-		"js/core/format-planner.js",
-		"js/core/runtime.js",
-		"js/core/job-state.js",
-		"js/sites/youtube/media.js",
-		"js/sites/instagram/media.js",
-		"js/sites/yandex/media.js",
-		"js/popup.js",
-	]) {
-		vm.runInContext(
-			fs.readFileSync(path.join(root, file), "utf8"),
-			context,
-			{ filename: file },
-		);
-	}
-	return { context, ids, calls, timers, events };
+	const ids = new Proxy({}, { get: (_, id) => document.getElementById(id) });
+	return { context, popup: entry.popup, ids, calls, timers, events };
 }
+
+test("Popup renders all available video qualities (including adaptive 1080p/4K) in quality-select dropdown", async () => {
+	const entity = {
+		source: "youtube",
+		id: "mkbhdvideo1",
+		title: "Apple Homeview Impressions: Not Convinced!",
+		items: [
+			{
+				id: "video:0",
+				index: 0,
+				kind: "video",
+				representations: [
+					{
+						id: "18",
+						kind: "video",
+						url: "https://r.googlevideo.com/videoplayback?itag=18",
+						height: 360,
+						quality: "360p",
+						hasAudio: true,
+						hasVideo: true,
+					},
+				],
+			},
+		],
+		metadata: {
+			adaptiveFormats: [
+				{
+					id: "140",
+					kind: "audio",
+					url: "https://r.googlevideo.com/videoplayback?itag=140",
+					mime: "audio/mp4",
+					container: "m4a",
+					hasAudio: true,
+				},
+				{
+					id: "313",
+					kind: "video",
+					url: "https://r.googlevideo.com/videoplayback?itag=313",
+					height: 2160,
+					quality: "2160p",
+				},
+				{
+					id: "137",
+					kind: "video",
+					url: "https://r.googlevideo.com/videoplayback?itag=137",
+					height: 1080,
+					quality: "1080p",
+				},
+				{
+					id: "136",
+					kind: "video",
+					url: "https://r.googlevideo.com/videoplayback?itag=136",
+					height: 720,
+					quality: "720p",
+				},
+				{
+					id: "140",
+					kind: "audio",
+					url: "https://r.googlevideo.com/videoplayback?itag=140",
+				},
+			],
+		},
+		bestThumbnail: {
+			url: "https://i.ytimg.com/vi/mkbhdvideo1/maxres.jpg",
+			width: 1280,
+			height: 720,
+		},
+	};
+
+	const env = setup("https://www.youtube.com/watch?v=mkbhdvideo1", {
+		supported: true, source: "youtube", entity,
+		capabilities: { downloadVideo: true, downloadAudio: true, downloadThumbnail: true },
+	});
+	await env.popup.refresh();
+	const { ids } = env;
+	const select = find(ids.mainView, (item) => item.localName === "select");
+	assert.ok(select, "Select element must be rendered");
+
+	// Verify options exist for 2160p, 1080p, 720p, 360p
+	const options = [...select.children].map((opt) => opt.value);
+	assert.ok(options.includes("313"), "2160p option exists");
+	assert.ok(options.includes("137"), "1080p option exists");
+	assert.ok(options.includes("136"), "720p option exists");
+	assert.ok(options.includes("18"), "360p option exists");
+
+	// Verify audio button is rendered
+	const audioBtn = find(
+		ids.mainView,
+		(item) => item.dataset.label === "Скачать аудио",
+	);
+	assert.ok(audioBtn, "Audio download button must be rendered");
+});
+
+test("closing the popup releases the port, tab listeners and all timers even when a context is late", async () => {
+    const env = setup("https://www.youtube.com/watch?v=abcdefghijk", youtubeContext(), { usePort: true });
+    await flush();
+    const late = deferred();
+    env.context.chrome.tabs.sendMessage = () => late.promise;
+    const pending = env.popup.pollContext();
+    env.context.dispatchEvent(new env.context.Event("pagehide"));
+    late.resolve(youtubeContext("Discard"));
+    await pending;
+    await flush();
+    assert.equal(env.events.closed, true);
+    assert.equal(env.events.activated, undefined);
+    assert.equal(env.events.updated, undefined);
+    assert.equal(env.timers.size, 0);
+    assert.equal(env.ids.popup, null);
+});
+
+test("popup renders page metadata as text, never as HTML", async () => {
+    const title = '<img src="bad"><b>Song</b>';
+    const env = setup("https://www.youtube.com/watch?v=abcdefghijk", youtubeContext(title));
+    await flush();
+    assert.equal(env.ids.mainView.querySelector(".preview-title").textContent, title);
+    assert.equal(env.ids.mainView.querySelector(".preview-title img"), null);
+});
 
 test("progress polling keeps the popup's preview and progress nodes and requests the exact task", async () => {
 	const entity = { source: "youtube", type: "video", id: "abcdefghijk", title: "Stable preview" };
 	const job = { source: "youtube", entityId: entity.id, kind: "video", taskId: "video-task", state: "downloading", phase: "video", percent: 10 };
 	const env = setup("https://www.youtube.com/watch?v=abcdefghijk", { source: "youtube", supported: true, entity, capabilities: { downloadVideo: true }, job });
-	await env.context.appYaPopup.refresh();
-	await env.context.appYaPopup.pollJob();
+	await env.popup.refresh();
+	await env.popup.pollJob();
 	const preview = find(env.ids.mainView, (item) => item.className === "preview");
-	const progress = find(env.ids.mainView, (item) => item.tagName === "progress");
+	const progress = find(env.ids.mainView, (item) => item.localName === "progress");
 	let request;
 	env.context.chrome.runtime.sendMessage = async (message) => { request = message; return { success: true, job: { ...job, percent: 23 } }; };
-	await env.context.appYaPopup.pollJob();
+	await env.popup.pollJob();
 	assert.equal(request.data.taskId, "video-task");
 	assert.equal(request.data.kind, "video");
 	assert.equal(find(env.ids.mainView, (item) => item.className === "preview"), preview);
-	assert.equal(find(env.ids.mainView, (item) => item.tagName === "progress"), progress);
+	assert.equal(find(env.ids.mainView, (item) => item.localName === "progress"), progress);
 	assert.equal(progress.value, 23);
 });
 
@@ -187,26 +211,26 @@ const youtubeContext = (title = "Stable preview") => ({
 test("popup continues polling when a detected video has no entity, then renders its formats", async () => {
 	const later = youtubeContext("Resolved after opening");
 	const env = setup("https://www.youtube.com/watch?v=abcdefghijk", { ...later, entity: null });
-	await env.context.appYaPopup.refresh();
+	await env.popup.refresh();
 	assert.match(env.ids.mainView.textContent, /Видео обнаружено/);
-	const timer = env.timers.get(env.context.appYaPopup.state.contextTimer);
+	const timer = env.timers.get(env.popup.state.contextTimer);
 	assert.ok(timer, "opening before format discovery must schedule an update");
 	env.context.chrome.tabs.sendMessage = async () => ({ ...later, resolver: { state: "ready" } });
 	await timer.fn();
 	assert.match(env.ids.mainView.textContent, /Resolved after opening/);
-	assert.ok(find(env.ids.mainView, (item) => item.tagName === "select"));
+	assert.ok(find(env.ids.mainView, (item) => item.localName === "select"));
 });
 
 test("same-track Yandex poll updates progress and keeps the preview node mounted", async () => {
 	const context = { supported: true, source: "yandex", entity: { source: "yandex", id: "1", type: "audio", title: "Song" },
 		capabilities: { downloadAudio: true } };
 	const env = setup("https://music.yandex.ru/home", context);
-	await env.context.appYaPopup.refresh();
+	await env.popup.refresh();
 	const preview = find(env.ids.mainView, (item) => item.className === "preview");
-	const progress = find(env.ids.mainView, (item) => item.tagName === "progress");
+	const progress = find(env.ids.mainView, (item) => item.localName === "progress");
 	env.context.chrome.tabs.sendMessage = async () => ({ ...context, job: { source: "yandex", entityId: "1", taskId: "song", kind: "audio",
 		state: "downloading", phase: "downloading", bytesReceived: 950, percent: 49 } });
-	await env.context.appYaPopup.pollContext();
+	await env.popup.pollContext();
 	assert.equal(progress.value, 49);
 	assert.equal(progress.dataset.visible, "true");
 	assert.equal(find(env.ids.mainView, (item) => item.className === "preview"), preview);
@@ -219,7 +243,7 @@ test("a slow refresh and an old task reply cannot replace the active tab or pain
 	const url = "https://www.youtube.com/watch?v=abcdefghijk";
 	const env = setup(url, youtubeContext("Original"));
 	const chrome = env.context.chrome;
-	const popup = env.context.appYaPopup;
+	const popup = env.popup;
 	await popup.refresh();
 	await popup.pollJob();
 	const job = { source: "youtube", entityId: "abcdefghijk", taskId: "same-task", kind: "video", state: "downloading", phase: "video", percent: 75 };
@@ -242,22 +266,22 @@ test("a slow refresh and an old task reply cannot replace the active tab or pain
 
 test("popup port ignores other tabs, emits live progress on existing nodes, and falls back after disconnect", async () => {
 	const env = setup("https://www.youtube.com/watch?v=abcdefghijk", youtubeContext(), { usePort: true });
-	env.events.DOMContentLoaded();
 	await flush();
-	const findProgress = () => find(env.ids.mainView, (item) => item.tagName === "progress");
+	const findProgress = () => find(env.ids.mainView, (item) => item.localName === "progress");
 	const progress = findProgress();
-	const select = find(env.ids.mainView, (item) => item.tagName === "select");
+	const select = find(env.ids.mainView, (item) => item.localName === "select");
 	const valid = { taskId: "clip", source: "youtube", entityId: "abcdefghijk", tabId: 11, kind: "video",
 		state: "downloading", phase: "video", percent: 23 };
 	const emit = (job) => env.events.message({ action: "appya.media-popup-update", job });
 	emit({ ...valid, tabId: 22, percent: 81 });
-	assert.equal(progress.value, "");
+	assert.equal(progress.hasAttribute("value"), false);
 	emit(valid);
+	await flush();
 	assert.equal(progress.value, 23);
 	env.context.chrome.tabs.sendMessage = async () => youtubeContext();
-	await env.context.appYaPopup.pollContext();
+	await env.popup.pollContext();
 	assert.equal(findProgress(), progress, "identical context poll must not rebuild progress or quality controls");
-	assert.equal(find(env.ids.mainView, (item) => item.tagName === "select"), select);
+	assert.equal(find(env.ids.mainView, (item) => item.localName === "select"), select);
 	env.context.chrome.runtime.sendMessage = async (message) => ({
 		success: true, ...(message.action === "appya.media.job.get" && { job: { ...valid, percent: 44 } }),
 	});
@@ -274,12 +298,11 @@ test("queue progress from the port is not undone by an older queue snapshot", as
 	env.context.chrome.runtime.sendMessage = async (message) => message.action === "appya.media.queue.get"
 		? stalePoll?.promise || { success: true, jobs: [job] }
 		: { success: true };
-	env.events.DOMContentLoaded();
 	await flush();
 	const row = env.ids.queueView.children[1];
 	stalePoll = deferred();
 	env.events.message({ action: "appya.media-popup-update", job: null });
-	const timer = env.timers.get(env.context.appYaPopup.state.queueTimer);
+	const timer = env.timers.get(env.popup.state.queueTimer);
 	const request = timer.fn();
 	await flush();
 	env.events.message({ action: "appya.media-popup-update", job: { ...job, revision: 2, percent: 72 } });
@@ -297,58 +320,56 @@ test("an old cancel acknowledgment cannot cancel a new generation of the same po
 		if (message.action === "appya.media.cancel") { cancel = message.data; return ack.promise; }
 		return { success: true };
 	};
-	env.events.DOMContentLoaded();
 	await flush();
 	const emit = (job) => env.events.message({ action: "appya.media-popup-update", job });
 	const first = { taskId: "clip", generation: 1, revision: 3, title: "Clip", kind: "video", source: "youtube",
 		entityId: "abcdefghijk", state: "downloading", phase: "video", percent: 10, tabId: 11 };
 	emit(first);
-	const cancelButton = find(env.ids.mainView, (item) => item.tagName === "button" && item.textContent === "Отменить");
-	const cancelled = cancelButton.click();
+	await flush();
+	const cancelButton = find(env.ids.mainView, (item) => item.localName === "button" && item.textContent === "Отменить");
+	cancelButton.click();
 	emit({ ...first, generation: 2, revision: 1, state: "queued", phase: "queued", percent: null });
 	ack.resolve({ success: true });
-	await cancelled;
+	await flush();
 	assert.equal(cancel.generation, 1);
-	assert.equal(env.context.appYaPopup.state.context.job.generation, 2);
-	assert.equal(env.context.appYaPopup.state.context.job.state, "queued");
+	assert.equal(env.popup.state.context.job.generation, 2);
+	assert.equal(env.popup.state.context.job.state, "queued");
 });
 
 test("latest quality choice wins despite a delayed emit and an older selection acknowledgment", async () => {
 	const env = setup("https://www.youtube.com/watch?v=abcdefghijk", youtubeContext());
-	await env.context.appYaPopup.refresh();
-	const select = find(env.ids.mainView, (item) => item.tagName === "select");
+	await env.popup.refresh();
+	const select = find(env.ids.mainView, (item) => item.localName === "select");
 	const first = deferred();
 	const last = deferred();
 	const staleContext = deferred();
 	env.context.chrome.tabs.sendMessage = (_id, message) => message.action === "appya.get-page-context"
 		? staleContext.promise : message.formatId === "22" ? first.promise : last.promise;
-	const pagePoll = env.context.appYaPopup.pollContext();
-	select.value = "22";
-	const firstSelection = select.listeners.change();
-	select.value = "18";
-	const finalSelection = select.listeners.change();
+	const pagePoll = env.popup.pollContext();
+	const firstSelection = change(select, "22");
+	const finalSelection = change(select, "18");
 	last.resolve({ success: true, formatId: "18" });
 	await finalSelection;
 	first.resolve({ success: true, formatId: "22" });
 	await firstSelection;
 	staleContext.resolve({ ...youtubeContext(), selectedFormatId: "22" });
 	await pagePoll;
-	assert.equal(env.context.appYaPopup.state.context.selectedFormatId, "18");
+	assert.equal(env.popup.state.context.selectedFormatId, "18");
 	assert.equal(select.value, "18");
-	assert.equal(find(env.ids.mainView, (item) => item.tagName === "select"), select);
+	assert.equal(find(env.ids.mainView, (item) => item.localName === "select"), select);
 });
 
-test("queue progress updates keep rows and label video and audio separately", () => {
+test("queue progress updates keep rows and label video and audio separately", async () => {
 	const env = setup("https://example.com", {});
-	env.ids.settingsView.hidden = true;
-	const state = env.context.appYaPopup.state;
+	await flush();
+	const state = env.popup.state;
 	state.queue = [{ taskId: "v", title: "Reel", kind: "video", state: "downloading", percent: 12 }, { taskId: "a", title: "Reel", kind: "audio", state: "queued", position: 2 }];
-	env.context.appYaPopup.renderQueue();
+	await flush();
 	const row = env.ids.queueView.children[1];
 	assert.match(row.textContent, /Видео/);
 	assert.match(env.ids.queueView.children[2].textContent, /Аудио/);
-	state.queue[0].percent = 55;
-	env.context.appYaPopup.renderQueue();
+	state.queue = [{ ...state.queue[0], percent: 55 }, state.queue[1]];
+	await flush();
 	assert.equal(env.ids.queueView.children[1], row);
 	assert.match(row.textContent, /55%/);
 });
@@ -357,10 +378,11 @@ test("Instagram Reel popup offers a separate audio-track download", async () => 
 	const entity = { source: "instagram", id: "AudioReel", type: "video", title: "Caption", items: [{ id: "AudioReel:1", kind: "video", representations: [] }] };
 	const env = setup("https://www.instagram.com/reel/AudioReel/", { source: "instagram", supported: true, entity,
 		activeItemId: "AudioReel:1", capabilities: { downloadMedia: true, downloadVideo: true, downloadAudio: true } });
-	await env.context.appYaPopup.refresh();
+	await env.popup.refresh();
 	const audio = find(env.ids.mainView, (item) => item.dataset.label === "Скачать аудиодорожку");
 	assert.ok(audio);
-	await audio.click();
+	audio.click();
+	await flush();
 	assert.deepEqual(env.calls.downloads, ["audio"]);
 });
 
@@ -384,12 +406,12 @@ describe("Site aware popup", () => {
 				requiresAuth: false,
 			},
 		});
-		await env.context.appYaPopup.refresh();
+		await env.popup.refresh();
 		assert.equal(env.ids.sourceBadge.textContent, "YouTube");
 		assert.match(env.ids.mainView.textContent, /Video title/);
 		assert.match(env.ids.mainView.textContent, /Author/);
 		assert.equal(
-			find(env.ids.mainView, (item) => item.tagName === "img").src,
+			find(env.ids.mainView, (item) => item.localName === "img").src,
 			entity.thumbnail,
 		);
 		assert.equal(
@@ -400,7 +422,8 @@ describe("Site aware popup", () => {
 			env.ids.mainView,
 			(item) => item.dataset.label === "Скачать видео",
 		);
-		await download.click();
+		download.click();
+		await flush();
 		assert.deepEqual(env.calls.downloads, ["video"]);
 		assert.match(env.ids.mainView.textContent, /Видео в очереди/);
 		assert.equal(env.calls.oauth.length, 0);
@@ -457,16 +480,16 @@ describe("Site aware popup", () => {
 				requiresAuth: false,
 			},
 		});
-		await env.context.appYaPopup.refresh();
+		await env.popup.refresh();
 		const select = find(
 			env.ids.mainView,
-			(item) => item.tagName === "select",
+			(item) => item.localName === "select",
 		);
 		assert.equal(select.value, "18");
 		assert.match(env.ids.mainView.textContent, /Видео: скачивание: 37%/);
 		assert.match(env.ids.mainView.textContent, /1280 × 720/);
 		assert.equal(
-			find(env.ids.mainView, (item) => item.tagName === "progress").value,
+			find(env.ids.mainView, (item) => item.localName === "progress").value,
 			37,
 		);
 	});
@@ -483,9 +506,9 @@ describe("Site aware popup", () => {
 				capabilities: { downloadAudio: true },
 				job: { taskId: "media:yandex:123:mp3", state: jobState, phase, percent: 99 },
 			});
-			await env.context.appYaPopup.refresh();
+			await env.popup.refresh();
 			assert.ok(env.ids.mainView.textContent.includes(label));
-			assert.equal(find(env.ids.mainView, (item) => item.tagName === "progress").value, "");
+			assert.equal(find(env.ids.mainView, (item) => item.localName === "progress").hasAttribute("value"), false);
 		}
 	});
 
@@ -509,13 +532,14 @@ describe("Site aware popup", () => {
 			},
 			capabilities: { downloadVideo: true },
 		});
-		await env.context.appYaPopup.refresh();
+		await env.popup.refresh();
 		const retry = find(
 			env.ids.mainView,
 			(item) => item.dataset?.label === "Повторить",
 		);
 		assert.ok(retry);
-		await retry.click();
+		retry.click();
+		await flush();
 		assert.deepEqual(env.calls.downloads, ["video"]);
 	});
 
@@ -526,8 +550,8 @@ describe("Site aware popup", () => {
 			entity: null,
 			capabilities: {},
 		});
-		await env.context.appYaPopup.refresh();
-		assert.equal(env.context.appYaPopup.state.auth, undefined);
+		await env.popup.refresh();
+		assert.equal(env.popup.state.auth, undefined);
 		assert.equal(
 			find(env.ids.mainView, (item) => item.className === "auth-card"),
 			null,
@@ -537,8 +561,8 @@ describe("Site aware popup", () => {
 
 	test("Unsupported site has generic screen without content message or OAuth", async () => {
 		const env = setup("https://github.com/example", null);
-		await env.context.appYaPopup.refresh();
-		assert.equal(env.context.appYaPopup.state.phase, "unsupported");
+		await env.popup.refresh();
+		assert.equal(env.popup.state.phase, "unsupported");
 		assert.match(env.ids.mainView.textContent, /На этой странице AppYa/);
 		assert.equal(env.calls.page.length, 0);
 		assert.equal(env.calls.oauth.length, 0);
@@ -551,7 +575,7 @@ describe("Site aware popup", () => {
 			entity: null,
 			capabilities: { requiresAuth: false },
 		});
-		await env.context.appYaPopup.refresh();
+		await env.popup.refresh();
 		assert.match(env.ids.mainView.textContent, /видео пока не обнаружено/);
 	});
 
@@ -564,7 +588,7 @@ describe("Site aware popup", () => {
 			resolver: { state: "unsupported", error: "Нет прямого URL потока" },
 			capabilities: { requiresAuth: false },
 		});
-		await env.context.appYaPopup.refresh();
+		await env.popup.refresh();
 		assert.match(env.ids.mainView.textContent, /Видео обнаружено/);
 		assert.match(env.ids.mainView.textContent, /Нет прямого URL потока/);
 	});
@@ -590,7 +614,7 @@ describe("Site aware popup", () => {
 				downloadTrack: true,
 			},
 		});
-		await env.context.appYaPopup.refresh();
+		await env.popup.refresh();
 		assert.equal(env.ids.sourceBadge.textContent, "Яндекс Музыка");
 		assert.match(env.ids.mainView.textContent, /Земфира/);
 
@@ -606,7 +630,8 @@ describe("Site aware popup", () => {
 		assert.ok(coverBtn, "Must show 'Скачать обложку' button");
 
 		// Cover download does not require OAuth
-		await coverBtn.click();
+		coverBtn.click();
+		await flush();
 		assert.deepEqual(env.calls.downloads, ["thumbnail"]);
 		assert.match(
 			env.ids.mainView.textContent,
@@ -614,7 +639,8 @@ describe("Site aware popup", () => {
 		);
 		assert.equal(env.calls.oauth.length, 0);
 
-		await audioBtn.click();
+		audioBtn.click();
+		await flush();
 		assert.deepEqual(env.calls.downloads, ["thumbnail", "audio"]);
 		assert.equal(env.calls.oauth.length, 0);
 	});
@@ -640,14 +666,15 @@ describe("Site aware popup", () => {
 				downloadTrack: true,
 			},
 		});
-		await env.context.appYaPopup.refresh();
+		await env.popup.refresh();
 
 		const audioBtn = find(
 			env.ids.mainView,
 			(item) => item.dataset?.label === "Скачать аудио",
 		);
 		assert.ok(audioBtn);
-		await audioBtn.click();
+		audioBtn.click();
+		await flush();
 		assert.deepEqual(env.calls.downloads, ["audio"]);
 		assert.match(env.ids.mainView.textContent, /Аудио в очереди/);
 		assert.equal(env.calls.oauth.length, 0);
@@ -701,12 +728,12 @@ describe("Site aware popup", () => {
 				requiresAuth: false,
 			},
 		});
-		await env.context.appYaPopup.refresh();
+		await env.popup.refresh();
 		assert.equal(env.ids.sourceBadge.textContent, "Instagram");
 		assert.match(env.ids.mainView.textContent, /Качество Instagram/);
 		const select = find(
 			env.ids.mainView,
-			(item) => item.tagName === "select",
+			(item) => item.localName === "select",
 		);
 		assert.ok(select);
 		assert.equal(select.value, "v720");
@@ -716,7 +743,8 @@ describe("Site aware popup", () => {
 			(item) => item.dataset?.label === "Скачать видео",
 		);
 		assert.ok(download);
-		await download.click();
+		download.click();
+		await flush();
 		const request = env.calls.page.find(
 			(message) => message.action === "appya.download-current-media",
 		);
@@ -763,14 +791,15 @@ describe("Site aware popup", () => {
 				},
 			},
 		);
-		await env.context.appYaPopup.refresh();
+		await env.popup.refresh();
 		assert.match(env.ids.mainView.textContent, /Аудиодорожка Instagram/);
 		const audio = find(
 			env.ids.mainView,
 			(item) => item.dataset?.label === "Скачать аудио",
 		);
 		assert.ok(audio);
-		await audio.click();
+		audio.click();
+		await flush();
 		assert.deepEqual(env.calls.downloads, ["audio"]);
 	});
 });
@@ -796,7 +825,7 @@ test("fixture adapter uses the generic popup without changing popup code", async
 		),
 		env.context,
 	);
-	await env.context.appYaPopup.refresh();
+	await env.popup.refresh();
 	assert.equal(env.ids.sourceBadge.textContent, "Fixture Site");
 	assert.match(env.ids.mainView.textContent, /Fixture Collection/);
 	const button = find(
@@ -804,7 +833,8 @@ test("fixture adapter uses the generic popup without changing popup code", async
 		(item) => item.dataset.label === "Скачать видео",
 	);
 	assert.ok(button);
-	await button.click();
+	button.click();
+	await flush();
 	assert.deepEqual(env.calls.downloads, ["video"]);
 });
 
@@ -868,8 +898,8 @@ test("Instagram popup shows one option per quality and prefers direct muxed vide
 		activeItemId: "QUALITY2:1",
 		capabilities: { downloadMedia: true, downloadVideo: true },
 	});
-	await env.context.appYaPopup.refresh();
-	const select = find(env.ids.mainView, (item) => item.tagName === "select");
+	await env.popup.refresh();
+	const select = find(env.ids.mainView, (item) => item.localName === "select");
 	assert.ok(select);
 	assert.equal(select.children.length, 2);
 	assert.equal(select.children[0].value, "direct720");

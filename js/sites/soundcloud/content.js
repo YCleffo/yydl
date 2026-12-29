@@ -1,12 +1,4 @@
 (() => {
-	function renderDownloadLabel(button, text) {
-		core.icons.render(button, "download");
-		const label = document.createElement("span");
-		label.className = "yyidl-sc-label";
-		label.textContent = text;
-		button.appendChild(label);
-	}
-
 	const core = (globalThis.appYaCore = globalThis.appYaCore || {});
 	const sites = (globalThis.appYaSites = globalThis.appYaSites || {});
 	const main = globalThis.appYaSoundcloudMain;
@@ -37,25 +29,19 @@
 		if (done < entry.done) return;
 		entry.done = done;
 		if (batch.pending > 0) {
-			if (button) core.setDownloadButtonState(button, "loading", {
-				progress: Math.floor(done * 100 / batch.accepted),
-				title: `Обработано треков: ${done} из ${batch.accepted}`,
-			});
+			adapter.paintBatch(button, "loading", "Обработано треков: " + done + " из " + batch.accepted,
+				Math.floor(done * 100 / batch.accepted));
 			return;
 		}
 		batches.delete(batch.batchId);
 		const title = core.jobState.describeBatchResult({ ...batch, skipped });
 		core.showToast?.(title);
-		if (button) {
-			const state = batch.cancelled ? "cancelled" : batch.failed || skipped ? "error" : "success";
-			core.setDownloadButtonState(button, state, { title });
-			setTimeout(() => {
-				if (button.dataset?.state === state) core.setDownloadButtonState(button, "idle");
-			}, 2500);
-		}
+		const state = batch.cancelled ? "cancelled" : batch.failed || skipped ? "error" : "success";
+		adapter.paintBatch(button, state, title);
 	}
 
 	const adapter = {
+		...globalThis.createSoundcloudControls({ core, main }),
 		id: "soundcloud",
 		label: "SoundCloud",
 		requiresAuth: false,
@@ -93,43 +79,6 @@
 				});
 			}
 			return this.session;
-		},
-
-		updateButtons() {
-			if (typeof document === "undefined") return;
-			this.rememberJob(this.currentJob);
-			const href = this.getPlayingTrackHref();
-			const key = href ? this.trackKey(href) : "";
-			const id = this.trackIdsByUrl.get(key) || main.trackCache?.get(key)?.id;
-			const job = this.pendingTracks.get(key) || this.jobsByTrack.get(String(id));
-			const playerBtn = document.querySelector(".yyidl-sc-player-button");
-			if (!playerBtn) return;
-			const { phase, percent } = core.jobState.presentation(job);
-			const titles = {
-				idle: "Скачать текущий трек (AppYa)", queued: "Трек в очереди",
-				resolving: "Получаем ссылку на трек…", downloading: "Скачивание трека",
-				processing: "Преобразование в MP3", tagging: "Записываем теги и обложку…",
-				handoff: "Передаём файл браузеру…", saving: "Сохраняем файл…",
-				completed: "Трек скачан", failed: "Ошибка скачивания. Нажмите, чтобы повторить",
-				interrupted: "Загрузка прервана. Нажмите, чтобы повторить",
-				cancelled: "Загрузка отменена", waiting_network: "Ожидаем сеть…",
-			};
-			const showPercent = ["downloading", "processing"].includes(phase) && percent !== null;
-			const label = showPercent ? `${percent}%` : phase === "processing" ? "MP3" : undefined;
-			const title = `${titles[phase] || "Подготавливаем трек…"}${showPercent ? `: ${percent}%` : ""}`;
-			const signature = JSON.stringify([key, phase, percent, title]);
-			if (playerBtn.dataset.scStatus === signature) return;
-			playerBtn.dataset.scStatus = signature;
-			// Tagging is an active processing phase; Core already owns its spinner/disabled state.
-			core.setDownloadButtonState(playerBtn, phase === "tagging" ? "processing" : phase === "handoff" ? "saving" : phase, {
-				icons: core.icons, progress: showPercent ? percent : null, label,
-				labelClassName: "yyidl-sc-progress", title,
-			});
-			playerBtn.dataset.phase = phase;
-			if (label) playerBtn.classList.add("yyidl-sc-has-progress");
-			else playerBtn.classList.remove("yyidl-sc-has-progress");
-			playerBtn.title = title;
-			playerBtn.setAttribute("aria-label", title);
 		},
 
 		matchesLocation(locationLike = globalThis.location) {
@@ -208,7 +157,6 @@
 			if (core.jobState.isActive(known)) return { success: true, pending: true, taskId: known.taskId };
 			this.pendingTracks.set(key, { state: "resolving", phase: "resolving" });
 			try {
-				if (button) core.setDownloadButtonState(button, "loading");
 				this.updateButtons();
 				const clientId = await main.getClientId();
 				const track = await main.resolveTrack(trackUrlOrId, clientId);
@@ -254,20 +202,11 @@
 				this.jobsByTrack.delete(String(track.id));
 				const result = await session.enqueuePlan(task);
 				this.pendingTracks.delete(key);
-				if (button && !button.classList.contains("yyidl-sc-player-button")) {
-					core.setDownloadButtonState(button, "loading");
-				}
 				this.updateButtons();
 				return result;
 			} catch (err) {
 				this.pendingTracks.set(key, { state: "failed", phase: "failed" });
 				console.error(`${LOG_PREFIX} downloadTrack error:`, err?.code || err?.name);
-				if (button && !button.classList.contains("yyidl-sc-player-button")) {
-					core.setDownloadButtonState(button, "error");
-					setTimeout(() => {
-						core.setDownloadButtonState(button, "idle");
-					}, 3000);
-				}
 				this.updateButtons();
 				core.showToast?.(err.message || "Ошибка при скачивании трека");
 				throw err;
@@ -279,7 +218,7 @@
 
 		async downloadPlaylist(playlistUrlOrId, button = null) {
 			try {
-				if (button) core.setDownloadButtonState(button, "loading");
+				this.paintBatch(button, "loading", "Подготавливаем плейлист…");
 				core.showToast?.("Определяем треки альбома/плейлиста…");
 
 				const clientId = await main.getClientId();
@@ -325,280 +264,15 @@
 					batches.set(batchId, { button, skipped: result.failed, done: 0 });
 					const snapshot = await session.request("appya.media.batch.get", { batchId }).catch(() => null);
 					if (snapshot?.batch) updateBatch(snapshot.batch);
-				} else if (button) core.setDownloadButtonState(button, "idle");
+				} else this.paintBatch(button, "idle");
 				return result;
 			} catch (err) {
-				if (button) {
-					core.setDownloadButtonState(button, "error");
-					setTimeout(() => {
-						core.setDownloadButtonState(button, "idle");
-					}, 3000);
-				}
+				this.paintBatch(button, "error", err.message);
 				core.showToast?.(
 					err.message || "Ошибка при скачивании плейлиста",
 				);
 				throw err;
 			}
-		},
-
-		syncUi() {
-			if (typeof document === "undefined") return;
-
-			// Clean up any improperly placed player buttons from prior versions
-			const strayButtons = document.querySelectorAll(
-				".playControls__elements > .yyidl-sc-player-button, .playControls > .yyidl-sc-player-button",
-			);
-			strayButtons.forEach((btn) => btn.remove());
-
-			// 1. Persistent Player Bar Button
-			const playerActions = document.querySelector(
-				".playbackSoundBadge__actions",
-			);
-			if (
-				playerActions &&
-				!playerActions.querySelector(".yyidl-sc-player-button")
-			) {
-				const playerBtn = document.createElement("button");
-				playerBtn.type = "button";
-				playerBtn.className =
-					"sc-button sc-button-secondary sc-button-small sc-button-icon sc-button-responsive sc-mr-1x yyidl-sc-player-button yyidl-owned";
-				playerBtn.dataset.yyidlOwned = "true";
-				playerBtn.title = "Скачать текущий трек (AppYa)";
-				playerBtn.setAttribute("aria-label", "Скачать текущий трек");
-				core.icons.render(playerBtn.appendChild(document.createElement("div")), "download");
-				playerBtn.addEventListener("click", async (e) => {
-					e.preventDefault();
-					e.stopPropagation();
-					if (playerBtn.disabled) return;
-					const playingHref = this.getPlayingTrackHref();
-					if (!playingHref) {
-						console.warn(
-							`${LOG_PREFIX} Player download button clicked, but playing track link was not found in DOM`,
-						);
-						core.showToast?.("Трек в плеере не обнаружен");
-						return;
-					}
-					await this.downloadTrack(playingHref, playerBtn).catch(() => {});
-				});
-
-				const queueBtn = playerActions.querySelector(
-					".playbackSoundBadge__showQueue",
-				);
-				if (queueBtn) {
-					playerActions.insertBefore(playerBtn, queueBtn);
-				} else {
-					playerActions.appendChild(playerBtn);
-				}
-			}
-
-			// 2. Playlist / Album Page Header Button
-			const pageKind = this.getPageKind();
-			if (pageKind === "playlist") {
-				const playlistActions = document.querySelector(
-					".listenSection .soundActions, .fullListenHero .soundActions, .sound__actions .soundActions",
-				);
-				if (
-					playlistActions &&
-					!playlistActions.querySelector(".yyidl-sc-collection-button")
-				) {
-					const collBtn = document.createElement("button");
-					collBtn.type = "button";
-					collBtn.className =
-						"yyidl-sc-collection-button sc-button sc-button-medium yyidl-owned";
-					collBtn.dataset.yyidlOwned = "true";
-					collBtn.title = "Скачать альбом/плейлист целиком";
-					renderDownloadLabel(collBtn, "Скачать все");
-					collBtn.addEventListener("click", async (e) => {
-						e.preventDefault();
-						e.stopPropagation();
-						await this.downloadPlaylist(
-							globalThis.location.href,
-							collBtn,
-						);
-					});
-					playlistActions.appendChild(collBtn);
-				}
-			}
-
-			// 3. Single Track Page Header Button
-			if (pageKind === "track") {
-				const heroActions = document.querySelector(
-					".fullListenHero .soundActions, .listenSection .soundActions, .sound__actions .soundActions, .soundActions",
-				);
-				if (
-					heroActions &&
-					!heroActions.querySelector(".yyidl-sc-hero-button") &&
-					!heroActions.querySelector(".yyidl-sc-collection-button")
-				) {
-					const heroBtn = document.createElement("button");
-					heroBtn.type = "button";
-					heroBtn.className =
-						"yyidl-sc-btn yyidl-sc-hero-button sc-button sc-button-medium yyidl-owned";
-					heroBtn.dataset.yyidlOwned = "true";
-					heroBtn.title = "Скачать трек";
-					renderDownloadLabel(heroBtn, "Скачать");
-					heroBtn.addEventListener("click", async (e) => {
-						e.preventDefault();
-						e.stopPropagation();
-						await this.downloadTrack(
-							globalThis.location.href,
-							heroBtn,
-						);
-					});
-					heroActions.appendChild(heroBtn);
-				}
-			}
-
-			// 4. Tracklist Rows in Playlists / Sets
-			const trackRows = document.querySelectorAll(
-				".trackItem, .trackList__item",
-			);
-			for (const row of trackRows) {
-				const rowActions = row.querySelector(
-					".trackItem__actions, .trackItem__additionalActions",
-				);
-				if (
-					rowActions &&
-					!rowActions.querySelector(".yyidl-sc-track-button")
-				) {
-					const rowBtn = document.createElement("button");
-					rowBtn.type = "button";
-					rowBtn.className =
-						"yyidl-sc-track-button sc-button sc-button-small yyidl-owned";
-					rowBtn.dataset.yyidlOwned = "true";
-					rowBtn.title = "Скачать этот трек";
-					core.icons.render(rowBtn, "download");
-					rowBtn.addEventListener("click", async (e) => {
-						e.preventDefault();
-						e.stopPropagation();
-						const link = row.querySelector(
-							".trackItem__trackTitle, a[href]",
-						);
-						const href =
-							link?.getAttribute("href") || link?.href || null;
-						if (!href) return;
-						const trackUrl = new URL(
-							href,
-							"https://soundcloud.com",
-						).href;
-						await this.downloadTrack(trackUrl, rowBtn);
-					});
-					rowActions.appendChild(rowBtn);
-				}
-			}
-
-			// 5. Track Cards in Stream / Charts / Search / Artist profiles / Library
-			const cards = document.querySelectorAll(
-				".playableTile, .audibleTile, .soundList__item, .searchList__item, .userStreamItem, .sound:not(.fullListenHero)",
-			);
-			for (const card of cards) {
-				// Modern SoundCloud Playable Tiles (e.g. /you/library, Discover, Charts)
-				if (
-					card.classList.contains("playableTile") ||
-					card.classList.contains("audibleTile") ||
-					card.querySelector(".playableTile__artwork")
-				) {
-					let actionWrapper = card.querySelector(
-						".playableTile__actionWrapper, .playableTile__actions",
-					);
-					if (!actionWrapper) {
-						const artwork = card.querySelector(".playableTile__artwork");
-						if (artwork) {
-							const actions = document.createElement("div");
-							actions.className = "playableTile__actions";
-							actionWrapper = document.createElement("div");
-							actionWrapper.className = "playableTile__actionWrapper";
-							actions.appendChild(actionWrapper);
-							artwork.appendChild(actions);
-						}
-					}
-					if (
-						actionWrapper &&
-						!actionWrapper.querySelector(".yyidl-sc-tile-button")
-					) {
-						const tileBtn = document.createElement("button");
-						tileBtn.type = "button";
-						tileBtn.className =
-							"sc-button sc-button-small sc-button-icon sc-button-secondary yyidl-sc-tile-button yyidl-owned";
-						tileBtn.dataset.yyidlOwned = "true";
-						tileBtn.title = "Скачать (AppYa)";
-						tileBtn.setAttribute("aria-label", "Скачать");
-						core.icons.render(tileBtn.appendChild(document.createElement("div")), "download");
-						tileBtn.addEventListener("click", async (e) => {
-							e.preventDefault();
-							e.stopPropagation();
-							const link = card.querySelector(
-								"a.playableTile__mainHeading, a.playableTile__heading, a.playableTile__image, a[href]",
-							);
-							const href =
-								link?.getAttribute("href") || link?.href || null;
-							if (!href) return;
-							const itemUrl = new URL(
-								href,
-								"https://soundcloud.com",
-							).href;
-							if (itemUrl.includes("/sets/")) {
-								await this.downloadPlaylist(itemUrl, tileBtn);
-							} else {
-								await this.downloadTrack(itemUrl, tileBtn);
-							}
-						});
-						if (actionWrapper.firstChild) {
-							actionWrapper.insertBefore(tileBtn, actionWrapper.firstChild);
-						} else {
-							actionWrapper.appendChild(tileBtn);
-						}
-					}
-					continue;
-				}
-
-				// Standard sound items (soundList__item, searchList__item, soundActions)
-				const cardActions = card.querySelector(
-					".soundActions, .sound__actions",
-				);
-				if (
-					cardActions &&
-					!cardActions.querySelector(".yyidl-sc-card-button") &&
-					!cardActions.querySelector(".yyidl-sc-collection-button")
-				) {
-					const cardBtn = document.createElement("button");
-					cardBtn.type = "button";
-					cardBtn.className =
-						"yyidl-sc-btn yyidl-sc-card-button sc-button sc-button-small sc-button-responsive yyidl-owned";
-					cardBtn.dataset.yyidlOwned = "true";
-					cardBtn.title = "Скачать";
-					renderDownloadLabel(cardBtn, "Скачать");
-					cardBtn.addEventListener("click", async (e) => {
-						e.preventDefault();
-						e.stopPropagation();
-						const titleLink = card.querySelector(
-							".soundTitle__title, a.soundTitle__title, .sound__header a[href]",
-						);
-						const href =
-							titleLink?.getAttribute("href") ||
-							titleLink?.href ||
-							null;
-						if (!href) return;
-						const itemUrl = new URL(
-							href,
-							"https://soundcloud.com",
-						).href;
-						if (itemUrl.includes("/sets/")) {
-							await this.downloadPlaylist(itemUrl, cardBtn);
-						} else {
-							await this.downloadTrack(itemUrl, cardBtn);
-						}
-					});
-					cardActions.appendChild(cardBtn);
-				}
-			}
-			this.updateButtons();
-		},
-
-		cleanup() {
-			document
-				.querySelectorAll(".yyidl-owned")
-				.forEach((node) => node.remove());
 		},
 	};
 

@@ -77,7 +77,7 @@ async function checkElectron() {
     });
     const wc = win.webContents;
     await win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
-    await wc.executeJavaScript(load("js/sites/instagram/player-controls.js"));
+    await wc.executeJavaScript(load("ui/injected/instagram/player-controls.js"));
     wc.debugger.attach();
     await wc.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
     const samples = await wc.executeJavaScript("(" + exercise + ")()");
@@ -105,7 +105,7 @@ async function checkBrowsers() {
             const errors = [];
             page.on("pageerror", e => errors.push(e.message));
             await page.goto("data:text/html;charset=utf-8," + encodeURIComponent(html));
-            await page.addScriptTag({ content: load("js/sites/instagram/player-controls.js") });
+            await page.addScriptTag({ content: load("ui/injected/instagram/player-controls.js") });
             verify(await page.evaluate(exercise));
             await page.screenshot({ path: path.join(out, name + ".png") });
             await page.evaluate(source => {

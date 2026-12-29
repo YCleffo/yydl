@@ -197,7 +197,7 @@ function createTestCoreContext() {
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
 		"js/extension/content-client.js",
-		"js/core/ui.js",
+		"ui/injected/actions.js",
 		"js/sites/youtube/media.js",
 		"js/sites/instagram/media.js",
 	]) {

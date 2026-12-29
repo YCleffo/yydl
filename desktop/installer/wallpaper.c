@@ -17,7 +17,7 @@ typedef struct {
     HBITMAP bitmap;
     HGDIOBJ previous;
     BYTE *pixels;
-    SIZE size;
+    SIZE size, display;
 } Wallpaper;
 
 static BOOL CALLBACK FindIconHost(HWND window, LPARAM result) {
@@ -49,17 +49,22 @@ static HWND DesktopLayer(HWND *above) {
     return FindWindowExW(NULL, host, L"WorkerW", NULL);
 }
 
-// Attach the hidden Electron window once. Chromium then presents directly to DWM.
-int AttachWallpaper(void) {
-    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
-    if (GetFileType(input) != FILE_TYPE_PIPE) return 1;
+static HWND ReadWallpaperWindow(HANDLE input) {
+    if (GetFileType(input) != FILE_TYPE_PIPE) return NULL;
     DWORD pid, count, owner;
     HWND window;
     if (!ReadFile(input, &pid, sizeof(pid), &count, NULL) || count != sizeof(pid) ||
         !ReadFile(input, &window, sizeof(window), &count, NULL) || count != sizeof(window) ||
-        !GetWindowThreadProcessId(window, &owner) || owner != pid || IsWindowVisible(window)) return 1;
+        !GetWindowThreadProcessId(window, &owner) || owner != pid) return NULL;
     wchar_t title[64];
-    if (!GetWindowTextW(window, title, ARRAYSIZE(title)) || wcscmp(title, L"AppYa Wallpaper")) return 1;
+    if (!GetWindowTextW(window, title, ARRAYSIZE(title)) || wcscmp(title, L"AppYa Wallpaper")) return NULL;
+    return window;
+}
+
+// Attach the hidden Electron window once. Chromium then presents directly to DWM.
+int AttachWallpaper(void) {
+    HWND window = ReadWallpaperWindow(GetStdHandle(STD_INPUT_HANDLE));
+    if (!window || IsWindowVisible(window)) return 1;
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HWND above;
@@ -74,7 +79,9 @@ int AttachWallpaper(void) {
     SetWindowLongW(window, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD | WS_CLIPSIBLINGS);
     SetWindowLongW(window, GWL_EXSTYLE, (extra & ~WS_EX_APPWINDOW) | WS_EX_NOACTIVATE |
         WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT);
-    if (!SetParent(window, parent) || GetParent(window) != parent) return 3;
+    // A formerly top-level window can have a null previous parent on success.
+    SetParent(window, parent);
+    if (GetParent(window) != parent) return 3;
     if (!SetWindowPos(window, above, bounds.left, bounds.top,
         bounds.right - bounds.left, bounds.bottom - bounds.top, SWP_NOACTIVATE | SWP_FRAMECHANGED)) return 4;
     return 0;
@@ -87,7 +94,13 @@ static LRESULT CALLBACK WallpaperProc(HWND window, UINT message, WPARAM wParam, 
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(window, &ps);
         Wallpaper *wall = (Wallpaper *)GetWindowLongPtrW(window, GWLP_USERDATA);
-        if (wall) {
+        if (wall && (wall->size.cx != wall->display.cx || wall->size.cy != wall->display.cy)) {
+            // capturePage can report a raster in DIP on a scaled display.
+            SetStretchBltMode(dc, HALFTONE);
+            SetBrushOrgEx(dc, 0, 0, NULL);
+            StretchBlt(dc, 0, 0, wall->display.cx, wall->display.cy,
+                wall->dc, 0, 0, wall->size.cx, wall->size.cy, SRCCOPY);
+        } else if (wall) {
             RECT r = ps.rcPaint;
             BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top,
                 wall->dc, r.left, r.top, SRCCOPY);
@@ -107,22 +120,30 @@ static void ReleaseSurface(Wallpaper *wall) {
     *wall = (Wallpaper){0};
 }
 
-static bool CreateSurface(Wallpaper *wall, const Frame *frame) {
-    HWND above;
-    HWND parent = DesktopLayer(&above);
+static bool CreateSurface(Wallpaper *wall, const Frame *frame, HWND live) {
+    // The still is an opaque sibling immediately below this monitor's live
+    // surface. It never replaces the OS wallpaper or captures desktop pixels.
+    HWND above = live;
+    HWND parent = live ? GetParent(live) : DesktopLayer(&above);
     if (!parent) return false;
 
-    POINT origin = {frame->monitorX, frame->monitorY};
-    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
-    if (!GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &monitor)) return false;
-    RECT bounds = monitor.rcMonitor;
+    RECT bounds;
+    if (live) {
+        if (!GetWindowRect(live, &bounds)) return false;
+    } else {
+        POINT origin = {frame->monitorX, frame->monitorY};
+        MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+        if (!GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &monitor)) return false;
+        bounds = monitor.rcMonitor;
+    }
     MapWindowPoints(NULL, parent, (POINT *)&bounds, 2);
-    wall->size = (SIZE){bounds.right - bounds.left, bounds.bottom - bounds.top};
-    if (frame->width != (uint32_t)wall->size.cx || frame->height != (uint32_t)wall->size.cy) return false;
+    wall->display = (SIZE){bounds.right - bounds.left, bounds.bottom - bounds.top};
+    if (!live && (frame->width != (uint32_t)wall->display.cx || frame->height != (uint32_t)wall->display.cy)) return false;
+    wall->size = (SIZE){(LONG)frame->width, (LONG)frame->height};
 
     wall->window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED,
         L"AppYaWallpaper", L"AppYa Wallpaper", WS_CHILD,
-        bounds.left, bounds.top, wall->size.cx, wall->size.cy, parent, NULL, GetModuleHandleW(NULL), NULL);
+        bounds.left, bounds.top, wall->display.cx, wall->display.cy, parent, NULL, GetModuleHandleW(NULL), NULL);
     if (!wall->window || !SetWindowPos(wall->window, above, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) return false;
 
@@ -194,7 +215,7 @@ int WatchWallpaperVisibility(void) {
     return 0;
 }
 
-static bool DrawFrame(Wallpaper *wall, HANDLE input, const Frame *frame) {
+static bool DrawFrame(Wallpaper *wall, HANDLE input, const Frame *frame, HWND live) {
     if (!frame->width || !frame->height || frame->width > 16384 || frame->height > 16384 ||
         !frame->dirtyWidth || !frame->dirtyHeight ||
         frame->x >= frame->width || frame->y >= frame->height ||
@@ -202,7 +223,7 @@ static bool DrawFrame(Wallpaper *wall, HANDLE input, const Frame *frame) {
         return false;
     if (!wall->window) {
         if (frame->width != frame->dirtyWidth || frame->height != frame->dirtyHeight) return false;
-        if (!CreateSurface(wall, frame)) {
+        if (!CreateSurface(wall, frame, live)) {
             fprintf(stderr, "Desktop surface %ld x %ld, frame %u x %u, error %lu\n",
                 wall->size.cx, wall->size.cy, frame->width, frame->height, GetLastError());
             return false;
@@ -220,18 +241,23 @@ static bool DrawFrame(Wallpaper *wall, HANDLE input, const Frame *frame) {
         }
     }
     RECT dirty = {frame->x, frame->y, frame->x + frame->dirtyWidth, frame->y + frame->dirtyHeight};
-    if (!IsWindowVisible(wall->window)) ShowWindow(wall->window, SW_SHOWNOACTIVATE);
-    InvalidateRect(wall->window, &dirty, FALSE);
+    if (!(GetWindowLongW(wall->window, GWL_STYLE) & WS_VISIBLE)) {
+        UINT flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+        if (!SetWindowPos(wall->window, live, 0, 0, 0, 0, flags | (live ? 0 : SWP_NOZORDER))) return false;
+    }
+    InvalidateRect(wall->window, live ? NULL : &dirty, FALSE);
     UpdateWindow(wall->window);
     return true;
 }
 
-int RunWallpaper(void) {
+int RunWallpaper(BOOL still) {
     HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     if (GetFileType(input) != FILE_TYPE_PIPE || GetFileType(output) != FILE_TYPE_PIPE) return 1;
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    HWND live = still ? ReadWallpaperWindow(input) : NULL;
+    if (still && (!live || !(GetWindowLongW(live, GWL_STYLE) & WS_CHILD))) return 1;
     WNDCLASSW cls = {
         .lpfnWndProc = WallpaperProc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"AppYaWallpaper"
     };
@@ -246,12 +272,13 @@ int RunWallpaper(void) {
         }
         DWORD available = 0;
         if (!PeekNamedPipe(input, NULL, 0, NULL, &available, NULL)) break;
-        if (!available) {
-            MsgWaitForMultipleObjects(0, NULL, FALSE, 12, QS_ALLINPUT);
+        if (!available && wall.window) {
+            // Stills arrive on occlusion rather than at video frame rates.
+            MsgWaitForMultipleObjects(0, NULL, FALSE, still ? 150 : 12, QS_ALLINPUT);
             continue;
         }
         Frame frame;
-        if (!ReadBytes(input, &frame, sizeof(frame)) || !DrawFrame(&wall, input, &frame)) {
+        if (!ReadBytes(input, &frame, sizeof(frame)) || !DrawFrame(&wall, input, &frame, live)) {
             result = 2;
             break;
         }

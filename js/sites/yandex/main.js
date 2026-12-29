@@ -352,7 +352,6 @@
 
 	const downloads = globalThis.createYandexDownloads({
 		icons: appYa.icons,
-		showNotice: showDownloadNotice,
 		submitTrack: (trackId) => submitYandexDownload({ type: "track", trackId }),
 		submitCollection: ({ type, title, trackIds }) => {
 			if (!trackIds?.length) throw new Error("Не удалось определить треки коллекции.");
@@ -360,22 +359,6 @@
 		},
 	});
 	const { setButtonState, renderTrackDownloadButton, requestTrack: downloadTrackById } = downloads;
-
-	let downloadNoticeTimer;
-	function showDownloadNotice(message, error = true) {
-		if (!document.body) return;
-		let notice = document.querySelector(".yandex-download-notice");
-		if (!notice) {
-			notice = document.createElement("div");
-			notice.className = "yandex-download-notice";
-			notice.dataset.appyaOwned = "true";
-			document.body.appendChild(notice);
-		}
-		notice.setAttribute("role", error ? "alert" : "status");
-		notice.textContent = message;
-		clearTimeout(downloadNoticeTimer);
-		downloadNoticeTimer = setTimeout(() => notice.remove(), 4500);
-	}
 
 	window.addEventListener?.("message", (event) => {
 		if (event.source !== window || event.origin !== location.origin ||
@@ -444,7 +427,7 @@
 		getCurrentCollectionInfo,
 		renderTrackDownloadButton,
 		syncCollectionButton: downloads.syncCollectionButton,
-		showDownloadNotice,
+		showDownloadNotice: downloads.showNotice,
 		downloadTrackById: (id, button) => appYa.downloadTrackById(id, button),
 		requestCollectionDownload: (info, button) => appYa.requestCollectionDownload(info, button),
 	});

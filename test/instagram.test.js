@@ -15,7 +15,8 @@ function runInContext(source, context, options) {
 		context.addEventListener = () => {};
 	if (source.includes('"InstagramAdapter"')) {
 		for (const [file, ready] of [
-			["js/sites/instagram/player-controls.js", () => context.appYaInstagramControls],
+			["ui/injected/instagram/player-controls.js", () => context.appYaInstagramControls],
+			["ui/injected/instagram/controls.js", () => context.createInstagramControls],
 			["js/core/sources.js", () => context.appYaCore?.assertCapabilities],
 			[
 				"js/generated/source-catalog.js",
@@ -49,7 +50,7 @@ function runInContext(source, context, options) {
 					context.appYaCore?.executeTabDownload,
 			],
 			[
-				"js/core/ui.js",
+				"ui/injected/actions.js",
 				() =>
 					context.appYaCore?.showToast &&
 					context.appYaCore?.createQualityMenu,
@@ -84,7 +85,7 @@ function makeContext() {
 		"js/core/page-bridge.js",
 		"js/core/download-runner.js",
 		"js/extension/download-output.js",
-		"js/core/ui.js",
+		"ui/injected/actions.js",
 		"js/core/runtime.js",
 		"js/sites/instagram/media.js",
 	]) {
@@ -635,17 +636,18 @@ test("Instagram story adapter uses one shared download path and one visual style
 		path.join(root, "js/sites/instagram/content.js"),
 		"utf8",
 	);
+	const controls = fs.readFileSync(path.join(root, "ui/injected/instagram/controls.js"), "utf8");
 	const css = fs.readFileSync(path.join(root, "css/instagram.css"), "utf8");
-	assert.match(source, /mountStoryToolbarButton/);
+	assert.match(controls, /mountStoryToolbarButton/);
 	assert.match(source, /downloadStoryFromScope/);
 	assert.match(source, /storyScopeFromNode/);
 	assert.match(
-		source,
+		controls,
 		/instagram-story-button instagram-story-fallback-button/,
 	);
 	assert.match(source, /aria-label="Регулировать громкость"/);
 	assert.match(source, /aria-label="Меню"/);
-	assert.match(source, /Скачать историю/);
+	assert.match(controls, /Скачать историю/);
 	assert.match(css, /\.instagram-story-button/);
 	assert.match(css, /\.instagram-story-fallback-button/);
 });
@@ -1219,9 +1221,10 @@ test("Instagram UI ships first-open native menu injection, Reel controls and qua
 	);
 	const css = fs.readFileSync(path.join(root, "css/instagram.css"), "utf8");
 	assert.match(source, /new MutationObserver/);
-	assert.match(source, /instagram-context-download/);
-	assert.match(source, /instagram-reel-controls/);
-	assert.match(source, /instagram-reel-quality/);
+	const controls = fs.readFileSync(path.join(root, "ui/injected/instagram/controls.js"), "utf8");
+	assert.match(controls, /instagram-context-download/);
+	assert.match(controls, /instagram-reel-controls/);
+	assert.match(controls, /instagram-reel-quality/);
 	assert.match(source, /appya\.set-instagram-quality/);
 	assert.match(source, /appya\.set-instagram-default-quality/);
 	assert.match(css, /\.instagram-context-download/);

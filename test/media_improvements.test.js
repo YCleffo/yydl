@@ -8,8 +8,9 @@ const run = (ctx, file) => vm.runInContext(fs.readFileSync(path.join(root, file)
 function context(extra = {}) {
 	const ctx = vm.createContext({ URL, TextEncoder, TextDecoder, Blob, Uint8Array, ArrayBuffer, DataView, console,
 		setTimeout: () => ({ unref() {} }), clearTimeout() {}, ...extra });
-	for (const file of ["sources", "url-policy", "media", "job-state", "format-planner", "filename-builder", "download-planner", "ui"])
+	for (const file of ["sources", "url-policy", "media", "job-state", "format-planner", "filename-builder", "download-planner"])
 		run(ctx, `js/core/${file}.js`);
+	run(ctx, "ui/injected/actions.js");
 	run(ctx, "js/generated/source-catalog.js");
 	run(ctx, "js/sites/instagram/media.js");
 	return ctx;

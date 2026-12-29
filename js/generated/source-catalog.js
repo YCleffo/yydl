@@ -30,18 +30,19 @@ globalThis.appYaSourceCatalog = [
       "js/generated/source-catalog.js",
       "js/core/url-policy.js",
       "js/core/media.js",
-      "js/core/icons.js",
+      "ui/injected/icons.js",
       "js/core/runtime.js",
-      "js/core/ui.js",
+      "ui/injected/actions.js",
       "js/core/job-state.js",
       "js/sites/yandex/download-common.js",
       "js/sites/yandex/player-dom.js",
-      "js/sites/yandex/download-ui.js",
-      "js/sites/yandex/player-ui.js",
+      "ui/injected/yandex/downloads.js",
+      "ui/injected/yandex/player.js",
       "js/sites/yandex/media.js",
       "js/sites/yandex/track-request.js",
       "js/sites/yandex/session-request.js",
       "js/sites/yandex/equalizer.js",
+      "ui/injected/yandex/equalizer.js",
       "js/sites/yandex/main.js"
     ],
     "styles": [
@@ -78,6 +79,7 @@ globalThis.appYaSourceCatalog = [
       "js/sites/youtube/media.js",
       "js/sites/youtube/progressive.js",
       "js/sites/youtube/main.js",
+      "ui/injected/youtube/controls.js",
       "js/sites/youtube/content.js"
     ],
     "pageScripts": [
@@ -165,7 +167,8 @@ globalThis.appYaSourceCatalog = [
     "contentScripts": [
       "js/sites/instagram/media.js",
       "js/sites/instagram/video-target.js",
-      "js/sites/instagram/player-controls.js",
+      "ui/injected/instagram/player-controls.js",
+      "ui/injected/instagram/controls.js",
       "js/sites/instagram/content.js"
     ],
     "pageScripts": [
@@ -247,6 +250,7 @@ globalThis.appYaSourceCatalog = [
       "js/sites/soundcloud/media.js",
       "js/sites/soundcloud/audio.js",
       "js/sites/soundcloud/main.js",
+      "ui/injected/soundcloud/controls.js",
       "js/sites/soundcloud/content.js"
     ],
     "pageScripts": [

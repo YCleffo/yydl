@@ -3,7 +3,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
 const esbuild = require("esbuild");
-const { minify: minifyHtml } = require("html-minifier-terser");
+const { pages, documentFor } = require("./extension-pages.js");
 const { zipSync } = require("fflate");
 
 const root = path.resolve(__dirname, "..");
@@ -39,7 +39,17 @@ function validatePackage(files, manifest) {
             }
             if (/<!--|<script\b(?![^>]*\bsrc=)/i.test(html)) throw new Error(`Inline script or comment in ${file}`);
         } else if (file.endsWith(".js")) {
-            new vm.Script(bytes.toString(), { filename: file });
+            if (file.startsWith("assets/ui-")) {
+                const { metafile } = esbuild.buildSync({
+                    stdin: { contents: bytes.toString(), sourcefile: file },
+                    bundle: true, write: false, format: "esm", external: ["*"], metafile: true,
+                });
+                for (const link of Object.values(metafile.inputs).flatMap(input => input.imports)) {
+                    if (link.kind !== "import-statement" || !/^\.\/ui-[\w-]+\.js$/.test(link.path))
+                        throw new Error("Non-local UI import " + link.path);
+                    requireFile(path.posix.join("assets", link.path));
+                }
+            } else new vm.Script(bytes.toString(), { filename: file });
             if (/\bimportScripts\s*\(/.test(bytes.toString())) throw new Error(`Unbundled import in ${file}`);
         }
     }
@@ -55,6 +65,10 @@ async function createPackages() {
     const notices = new Set();
     const inputs = new Set();
     const put = (file, value) => files.set(file, Buffer.isBuffer(value) ? value : Buffer.from(value));
+    const { buildExtensionUI, buildYandexUI } = await import("./build-ui.mjs");
+    const [ui, yandexUI] = await Promise.all([buildExtensionUI(), buildYandexUI()]);
+    for (const [file, contents] of ui.files) put("assets/" + file, contents);
+    for (const file of [...ui.sources, ...yandexUI.sources]) inputs.add(file);
     const siteFor = (entry) => catalog.find((source) => source.matches.some((match) => entry.matches.includes(match)));
     const entryName = (source, page = false) => `assets/${page ? "page" : "content"}-${source.id}.js`;
     const scriptsFor = (output, scripts) => [
@@ -72,8 +86,9 @@ async function createPackages() {
         if (file === "js/generated/source-catalog.js") return `globalThis.appYaSourceCatalog=${JSON.stringify(catalog)};`;
         return read(file).replaceAll('"js/sites/youtube/media.js"', '"assets/youtube-resolver.js"');
     };
-    const compileJs = (output, scripts, standalone = false) => {
-        const contents = scripts.filter((file) => standalone || !sharedScripts.has(file)).map(sourceText).join("\n;\n");
+    const compileJs = (output, scripts, standalone = false, surface) => {
+        const code = scripts.filter((file) => standalone || !sharedScripts.has(file)).map(sourceText).join("\n;\n");
+        const contents = surface ? ";(() => {\n" + surface.factory + "\n" + code + "\n})();" : code;
         const result = esbuild.transformSync(contents, {
             loader: "js", minify: true, legalComments: "external", charset: "utf8",
             target: ["chrome110", "firefox115"], sourcefile: output,
@@ -81,7 +96,7 @@ async function createPackages() {
         if (result.legalComments) notices.add(result.legalComments);
         put(output, result.code);
     };
-    const compileCss = (output, styles) => {
+    const compileCss = (output, styles, surface) => {
         styles.forEach((file) => inputs.add(file));
         const result = esbuild.buildSync({
             stdin: { contents: unique(styles).map((file) => `@import ${JSON.stringify(`./${file}`)};`).join("\n"), resolveDir: root, loader: "css" },
@@ -89,15 +104,15 @@ async function createPackages() {
             legalComments: "external", charset: "utf8", target: ["chrome110", "firefox115"],
         });
         for (const resultFile of result.outputFiles) {
-            if (resultFile.path.endsWith(".css")) put(output, Buffer.from(resultFile.contents));
+            if (resultFile.path.endsWith(".css")) put(output, resultFile.text + (surface?.css || ""));
             else if (resultFile.path.endsWith(".LEGAL.txt")) notices.add(resultFile.text);
             else throw new Error(`Unexpected CSS asset: ${resultFile.path}`);
         }
     };
     for (const [file, output] of sharedScripts) compileJs(output, [file], true);
     for (const source of catalog) {
-        const pages = originalPages.get(source.id);
-        if (pages.length) compileJs(entryName(source, true), pages);
+        const injected = originalPages.get(source.id);
+        if (injected.length) compileJs(entryName(source, true), injected, false, source.id === "yandex" ? yandexUI : null);
     }
     const content = chrome.content_scripts.map((entry) => {
         const source = siteFor(entry);
@@ -108,7 +123,7 @@ async function createPackages() {
         const next = { ...entry, js: scriptsFor(output, entry.js) };
         if (entry.css?.length) {
             const css = `assets/content-${source.id}.css`;
-            compileCss(css, entry.css);
+            compileCss(css, entry.css, source.id === "yandex" ? yandexUI : null);
             next.css = [css];
         }
         return next;
@@ -126,30 +141,14 @@ async function createPackages() {
     if (workerResult.legalComments) notices.add(workerResult.legalComments);
     put("assets/background.js", workerResult.code);
 
-    for (const name of ["popup", "options", "media-offscreen"]) {
-        const file = `html/${name}.html`;
-        inputs.add(file);
-        let html = read(file);
-        const scripts = [...html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>\s*<\/script>/gi)]
-            .map((match) => path.posix.normalize(path.posix.join("html", match[1])));
-        const styles = [...html.matchAll(/<link\b[^>]*>/gi)]
-            .filter((match) => getAttribute(match[0], "rel") === "stylesheet")
-            .map((match) => path.posix.normalize(path.posix.join("html", getAttribute(match[0], "href"))));
-        const js = `assets/${name}.js`;
-        compileJs(js, scripts);
-        html = html.replace(/<script\b[^>]*>\s*<\/script>/gi, "");
-        const tags = scriptsFor(js, scripts).map((script) => `<script src="../${script}"></script>`).join("");
-        html = html.replace(/<\/body>/i, `${tags}</body>`);
-        if (styles.length) {
-            const css = `assets/${name}.css`;
-            compileCss(css, styles);
-            html = html.replace(/<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*>/gi, "");
-            html = html.replace(/<\/head>/i, `<link rel="stylesheet" href="../${css}"></head>`);
-        }
-        put(file, await minifyHtml(html, { collapseWhitespace: true, removeComments: true, removeRedundantAttributes: true, useShortDoctype: true }));
+    for (const [name, page] of Object.entries(pages())) {
+        const js = "assets/" + name + ".js";
+        compileJs(js, page.scripts);
+        put("html/" + name + ".html", documentFor(name, page, scriptsFor(js, page.scripts)));
     }
     put("icons/logo.png", fs.readFileSync(path.join(root, "icons/logo.png")));
     for (const [input, output] of [
+        ["node_modules/vue/LICENSE", "licenses/vue.txt"],
         ["js/vendor/lamejs-LICENSE.txt", "licenses/lamejs.txt"],
         ["js/vendor/LGPL-3.0.txt", "licenses/LGPL-3.0.txt"],
         ["js/vendor/GPL-3.0.txt", "licenses/GPL-3.0.txt"],
@@ -157,6 +156,7 @@ async function createPackages() {
         ["js/sites/youtube/mediabunny-LICENSE.txt", "licenses/mediabunny.txt"],
     ]) put(output, read(input));
     put("licenses/THIRD_PARTY.txt", [
+        "Vue " + require("vue/package.json").version + " - MIT. https://github.com/vuejs/core",
         "lamejs 1.2.7 / LAME - LGPL-3.0. https://lame.sourceforge.net/",
         "Source: https://github.com/shijinyu/lamejs/tree/1fb0ef5fa177413107e2e107d054a9b994e3f79c and https://www.npmjs.com/package/@breezystack/lamejs/v/1.2.7",
         "The MP3 encoder remains separately replaceable at assets/mp3-encoder.js. Replacement must provide lamejs.Mp3Encoder.",

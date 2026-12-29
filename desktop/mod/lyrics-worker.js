@@ -8,16 +8,17 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { gunzipSync } = require("node:zlib");
 
-function checked(name, size, hash) {
-    const file = path.join(workerData, name);
+const { folder, models, assets } = workerData;
+function checked(name) {
+    const [size, hash] = assets[name];
+    const file = path.join(folder, name);
     if (statSync(file).size !== size) throw Error("Unexpected TinyASR file size");
     const bytes = readFileSync(file);
     if (createHash("sha256").update(bytes).digest("hex") !== hash) throw Error("Unexpected TinyASR file");
     return name.endsWith(".gz") ? gunzipSync(bytes, { maxOutputLength: 48 * 1024 * 1024 }) : bytes;
 }
 
-const wasm = checked("tinyasr.wasm", 885977, "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7");
-const api = new WebAssembly.Instance(new WebAssembly.Module(wasm), {
+const api = new WebAssembly.Instance(new WebAssembly.Module(checked("tinyasr.wasm")), {
     env: { now: () => performance.now() / 1000 },
 }).exports;
 
@@ -27,29 +28,71 @@ function copy(bytes) {
     return ptr;
 }
 
-function load() {
-    const data = checked("en-ru-uk.tzf.gz", 33400935, "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53");
-    const vad = checked("silero_vad.onnx.gz", 1936861, "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13");
-    const d = copy(data), v = copy(vad), error = api.tinyasr_alloc(512);
-    const model = api.tinyasr_load(d, data.length, v, vad.length, error, 512);
-    api.tinyasr_dealloc(d, data.length);
-    api.tinyasr_dealloc(v, vad.length);
-    api.tinyasr_dealloc(error, 512);
-    if (!model) throw Error("TinyASR initialization failed");
-    return model;
+const vad = checked("silero_vad.onnx.gz");
+const vadPtr = copy(vad);
+let active, model;
+
+// Keep only one decoder resident. Never substitute a different language model.
+function decoder(name) {
+    if (model && name === active) return model;
+    if (model) api.tinyasr_free(model);
+    model = null;
+    const data = checked(name);
+    const ptr = copy(data), error = api.tinyasr_alloc(512);
+    try {
+        model = api.tinyasr_load(ptr, data.length, vadPtr, vad.length, error, 512);
+        if (!model) throw Error("TinyASR initialization failed");
+        active = name;
+        return model;
+    } finally {
+        api.tinyasr_dealloc(ptr, data.length);
+        api.tinyasr_dealloc(error, 512);
+    }
 }
 
-const model = load();
-function recognize(samples, language) {
+function initDetector() {
+    const bytes = checked("tinylid.bin.gz");
+    const ptr = copy(bytes);
+    const lid = api.tinylid_load(ptr, bytes.length);
+    api.tinyasr_dealloc(ptr, bytes.length);
+    if (!lid || api.tinylid_set_vad(lid, vadPtr, vad.length) !== 0) throw Error("TinyLID initialization failed");
+    const codes = Array.from({ length: api.tinylid_num_languages(lid) }, (_, index) => {
+        const name = api.tinylid_language(lid, index);
+        return Buffer.from(api.memory.buffer, name, 32).toString().split("\0")[0];
+    });
+    const output = api.tinylid_alloc(codes.length * 4);
+    return (input, length, hint) => {
+        const speech = api.tinylid_alloc(length * 4);
+        try {
+            const count = Number(api.tinylid_speech(lid, input, length, speech));
+            if (count < 16000 || api.tinylid_predict(lid, speech, count, 16000, 0, output) !== 0) return null;
+            // Do not normalize over the installed languages. Another language,
+            // silence or a weak prediction must be able to win without any text.
+            const scores = new Float32Array(api.memory.buffer, output, codes.length);
+            let best = 0;
+            for (let i = 1; i < scores.length; i++) if (scores[i] > scores[best]) best = i;
+            const language = codes[best];
+            const agrees = hint === language && language !== "en";
+            if (!Object.hasOwn(models, language) || scores[best] < (agrees ? .55 : .70) ||
+                (!agrees && count < 32000)) return null;
+            return language;
+        } finally {
+            api.tinylid_dealloc(speech, length * 4);
+        }
+    };
+}
+
+const detectLanguage = initDetector();
+function recognize(input, length, language) {
+    const engine = decoder(models[language]);
     const code = copy(Buffer.from(language + "\0"));
     const error = api.tinyasr_alloc(512);
-    const file = api.tinyasr_file_new(model, code, 1, error, 512);
+    const file = api.tinyasr_file_new(engine, code, 1, error, 512);
     api.tinyasr_dealloc(code, 3);
     api.tinyasr_dealloc(error, 512);
     if (!file) return [];
-    const ptr = copy(new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength));
     try {
-        api.tinyasr_file_push(file, ptr, samples.length);
+        api.tinyasr_file_push(file, input, length);
         api.tinyasr_file_finish(file);
         const words = [];
         for (let p; (p = api.tinyasr_file_next(file));) {
@@ -63,11 +106,17 @@ function recognize(samples, language) {
         return words;
     } finally {
         api.tinyasr_file_free(file);
-        api.tinyasr_dealloc(ptr, samples.byteLength);
     }
 }
 
 parentPort.postMessage(true);
-parentPort.on("message", ({ samples, language }) => {
-    parentPort.postMessage(recognize(samples, language));
+parentPort.on("message", ({ samples, language, detect }) => {
+    const ptr = copy(new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength));
+    try {
+        const code = detect ? detectLanguage(ptr, samples.length, language) : language;
+        const words = code ? recognize(ptr, samples.length, code) : [];
+        parentPort.postMessage(detect ? { language: code, words } : words);
+    } finally {
+        api.tinyasr_dealloc(ptr, samples.byteLength);
+    }
 });

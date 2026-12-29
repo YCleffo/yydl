@@ -20,7 +20,7 @@ where node >nul 2>nul
 if errorlevel 1 (
     echo.
     echo [ERROR] Node.js is not found in PATH!
-    echo Requires Node.js 20 or higher.
+    echo Use Node.js 24 or newer for builds and tests.
     goto :fail
 )
 
@@ -48,7 +48,7 @@ if errorlevel 1 (
     goto :fail
 )
 
-call node --test --test-concurrency=1 test/wallpaper.test.js test/lyrics.test.js test/lyrics_timing.test.js test/lyrics_local.test.js
+call node --test --test-concurrency=1 test/vue_settings.test.js test/wallpaper.test.js test/queue_changes.test.js test/lyrics.test.js test/lyrics_timing.test.js test/lyrics_local.test.js test/lyrics_languages.test.js test/lyrics_stream.test.js
 if errorlevel 1 (
     echo [ERROR] Desktop wallpaper or lyric tests failed!
     goto :fail
@@ -121,7 +121,7 @@ if errorlevel 1 (
     goto :fail
 )
 
-link /nologo /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /MANIFESTFILE:..\build\desktop\AppYa.exe.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\desktop\AppYa.exe ..\build\desktop\main.obj ..\build\desktop\patcher.obj ..\build\desktop\mod_extractor.obj ..\build\desktop\wallpaper.obj ..\build\desktop\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
+link /nologo /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\desktop\AppYa.exe ..\build\desktop\main.obj ..\build\desktop\patcher.obj ..\build\desktop\mod_extractor.obj ..\build\desktop\wallpaper.obj ..\build\desktop\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
 if errorlevel 1 (
     echo [ERROR] Linking failed with link.exe!
     goto :fail

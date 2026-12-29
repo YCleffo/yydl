@@ -1,24 +1,18 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { buildPlan, replacePopupScripts } = require("../scripts/generate-loaders.js");
+const { buildPlan } = require("../scripts/generate-loaders.js");
+const { pages, documentFor } = require("../scripts/extension-pages.js");
 const { playerScripts } = require("../scripts/module-lists.js");
 
-test("popup loader generation accepts tabs and spaces and is repeatable", () => {
-	const sources = [{ popupScripts: ["js/sites/youtube/media.js"] }];
-	for (const indent of ["\t", "    "]) {
-		const original = `<main></main>\n${indent}<!-- BEGIN GENERATED SITE SCRIPTS -->\n` +
-			`${indent}<script src="../old.js"></script>\n` +
-			`${indent}<!-- END GENERATED SITE SCRIPTS -->\n<footer></footer>\n`;
-		const generated = replacePopupScripts(original, sources);
-		assert.match(generated, /\.\.\/js\/generated\/source-catalog\.js/);
-		assert.match(generated, /\.\.\/js\/sites\/youtube\/media\.js/);
-		assert.doesNotMatch(generated, /old\.js/);
-		assert.equal(replacePopupScripts(generated, sources), generated);
-	}
-	assert.throws(() => replacePopupScripts("<main></main>", sources),
-		/Popup script block not found/);
+test("the popup shell is reproducible and links each adapter only once", () => {
+    const file = "js/sites/youtube/media.js";
+    const { popup } = pages({ sources: [{ popupScripts: [file, file] }] });
+    const output = documentFor("popup", popup, popup.scripts);
+    assert.match(output, /\.\.\/js\/generated\/source-catalog\.js/);
+    assert.equal(output.split(file).length, 2);
+    assert.match(output, /<div id="app"><\/div>/);
+    assert.match(output, /type="module" src="\.\.\/assets\/ui-popup\.js"/);
+    assert.equal(documentFor("popup", popup, popup.scripts), output);
 });
 
 test("shared player and processing modules load once in the relevant contexts", () => {
@@ -28,7 +22,8 @@ test("shared player and processing modules load once in the relevant contexts", 
 	const page = plan.sources.find((source) => source.id === "yandex").pageScripts;
 	const player = playerScripts(yandex);
 	assert.deepEqual(page.filter((file) => player.includes(file)), player);
-	const offscreen = fs.readFileSync(path.resolve(__dirname, "../html/media-offscreen.html"), "utf8");
+	const processor = pages(plan)["media-offscreen"];
+	const offscreen = documentFor("media-offscreen", processor, processor.scripts);
 	const scripts = [...offscreen.matchAll(/src="\.\.\/([^"]+)"/g)].map((match) => match[1]);
 	assert.deepEqual(scripts, plan.offscreen);
 	assert.equal(new Set(scripts).size, scripts.length);

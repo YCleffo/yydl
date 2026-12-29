@@ -8,7 +8,7 @@ const { observePlayer } = require("../mod/wallpaper-player");
 
 const track = { id: "8", artist: "Студия", title: "Тест", duration: 100 };
 const lyrics = {
-    provider: "Песни.net", estimated: true,
+    provider: "Песни.net", estimated: true, untimed: true,
     lines: ["Первое тестовое предложение", "Вторая тестовая фраза", "Новый учебный пример", "Четвёртая учебная строка"]
         .map((text, i) => ({ text, fromSec: i * 25 })),
 };
@@ -30,6 +30,27 @@ test("anchors shift the intro, interpolate unmarked lines, persist only times an
     assert.equal(createTiming({ ...track, id: "9" }, lyrics, storage).value, lyrics);
     t.reset();
     assert.equal(createTiming(track, lyrics, storage).value, lyrics);
+});
+
+test("early and late controls persist a bounded offset without modifying catalog times or manual marks", () => {
+    let saved = "";
+    const storage = { getItem: () => saved, setItem: (_, value) => saved = value };
+    const catalog = { ...lyrics, estimated: false, untimed: false };
+    const t = createTiming(track, catalog, storage);
+    t.setOffset(-1.5);
+    assert.deepEqual(t.value.lines.map(line => line.fromSec), [0, 23.5, 48.5, 73.5]);
+    assert.equal(lyrics.lines[1].fromSec, 25);
+    assert.equal(t.mark(1, 21), true);
+    assert.equal(t.value.lines[1].fromSec, 21);
+    const next = createTiming(track, catalog, storage);
+    assert.equal(next.offset, -1.5);
+    assert.equal(next.value.lines[1].fromSec, 21);
+    next.setOffset(.5);
+    assert.equal(next.value.lines[1].fromSec, 23);
+    next.setOffset(-99);
+    assert.equal(next.offset, -30);
+    next.reset();
+    assert.equal(createTiming(track, catalog, storage).value, catalog);
 });
 
 test("voice anchors require phrase starts and never override explicit timing", () => {
@@ -116,7 +137,13 @@ test("warm only the confirmed next track, reuse on transition, honor native flag
         return: { dependencies: { firstContext: { memoizedValue: { state: { queueState } } } } } } };
     const doc = { querySelector: () => bar, addEventListener() {}, removeEventListener() {} };
     const lookups = [], wallpaper = [], warm = [];
-    let change;
+    let change, candidate;
+    const old = globalThis.appYaCreateLyricsPanel;
+    globalThis.appYaCreateLyricsPanel = () => (...args) => { candidate = args[5]; };
+    t.after(() => {
+        if (old) globalThis.appYaCreateLyricsPanel = old;
+        else delete globalThis.appYaCreateLyricsPanel;
+    });
     observePlayer({
         getSettings: async () => ({ wallpaper: true }),
         onSettingsChanged(fn) { change = fn; },
@@ -133,6 +160,10 @@ test("warm only the confirmed next track, reuse on transition, honor native flag
     queueState.index.value = 1;
     root.sonataState.entityMeta = data[1];
     t.mock.timers.tick(250);
+    assert.equal(wallpaper.at(-1).lyrics, null, "an unverified plain result waits for voice or explicit preview");
+    assert.equal(candidate.result, lyrics);
+    assert.equal(candidate.unverified, true);
+    candidate.showCandidate();
     assert.equal(wallpaper.at(-1).lyrics, lyrics);
     t.mock.timers.tick(1000);
     assert.deepEqual(lookups, ["Тест 2"]);
@@ -199,62 +230,53 @@ for (const source of ["external", "native"]) {
     });
 }
 
-test("analysis restarts the same track once, only after outstanding recognition finishes", async () => {
-    const { createAnalysis } = require("../mod/lyrics-timing");
+test("live words are delivered in overlapping windows without touching the player's clock or volume", async () => {
     const target = createTiming(track, lyrics);
-    const events = [];
-    let release, playing = false;
-    const sample = (now, _audio, pass) => {
-        if (now?.position === 1) pass.match(heard("Первое тестовое предложение"), 1, 5);
-    };
-    sample.active = () => true;
-    sample.finish = () => new Promise(resolve => { release = resolve; });
-    const pass = createAnalysis({ recognizeLyrics: async () => true }, sample, {
-        current: id => id === track.id, playing: () => playing,
-        seekStart: async () => { events.push("seek"); },
-        toggle: async () => { playing = !playing; events.push(playing ? "play" : "pause"); },
-    });
-    await pass.start(track, target, true);
-    for (let position = 0; position < 100; position++)
-        pass.poll({ ...track, playing, speed: 1, position }, null, target, true);
-    await Promise.resolve();
-    assert.deepEqual(events, ["seek", "play", "pause"]);
-    assert.equal(target.marks.length, 0);
-    assert.ok(pass.running);
-    release();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(events, ["seek", "play", "pause", "seek", "play"]);
-    assert.equal(target.value.lines[0].fromSec, 2);
-    assert.ok(!pass.running);
+    const frames = [], deliveries = [];
+    const sample = createSampler({
+        async recognizeLyrics(frame) {
+            frames.push(frame.pcm.byteLength / 64000);
+            return heard("Первое тестовое предложение");
+        },
+    }, owner => deliveries.push(owner.value.lines[0].fromSec));
+    const ctx = { sampleRate: 44100, state: "running", currentTime: 0,
+        createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.1) }) };
+    const source = { context: ctx, connect() {}, disconnect() {} };
+    const audio = Object.freeze({ currentTime: 19, playbackRate: 1, preservesPitch: true, volume: .65,
+        __appYaSourceNode: source, play: () => assert.fail("unexpected play"), pause: () => assert.fail("unexpected pause") });
+    for (let i = 0; i <= 32; i++) {
+        ctx.currentTime = i * .25;
+        sample({ ...track, speed: 1, position: ctx.currentTime, playing: true }, audio, target);
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(frames[0], 2.25);
+    assert.ok(frames.length >= 5);
+    assert.equal(deliveries.length, frames.length);
+    assert.ok(deliveries.every(value => value === 1), "the first mark stays stable across windows");
+    assert.equal(audio.currentTime, 19);
+    assert.equal(audio.volume, .65);
+    sample();
 });
 
-test("cancel, track change and a missing model cannot restart another song", async () => {
-    const { createAnalysis } = require("../mod/lyrics-timing");
-    const target = createTiming(track, lyrics);
-    let resolve, actions = 0, same = true;
-    const pass = createAnalysis({
-        recognizeLyrics: () => new Promise(done => { resolve = done; }),
-    }, () => {}, {
-        current: () => same, playing: () => true,
-        seekStart: async () => { actions++; },
-        toggle: async () => { actions++; },
-    });
-    const cancelled = pass.start(track, target, true);
-    pass.cancel();
-    resolve(true);
-    await cancelled;
-    await pass.start(track, target, false);
-    assert.match(target.status, /Включите TinyASR/);
-    const missing = pass.start(track, target, true);
-    resolve(null);
-    await missing;
-    assert.match(target.status, /встроенную модель/);
-    const stale = pass.start(track, target, true);
-    same = false;
-    resolve(true);
-    await stale;
-    assert.equal(actions, 0);
-    assert.equal(pass.running, false);
+test("a late live frame cannot change the lyrics after a track switch or stop", async () => {
+    const first = createTiming(track, lyrics), next = createTiming({ ...track, id: "9" }, lyrics);
+    const ctx = { sampleRate: 48000, state: "running", currentTime: 0,
+        createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.1) }) };
+    const audio = { __appYaSourceNode: { context: ctx, connect() {}, disconnect() {} } };
+    let release, redraws = 0;
+    const sample = createSampler({ recognizeLyrics: () => new Promise(resolve => { release = resolve; }) }, () => redraws++);
+    for (const owner of [first, next]) {
+        for (let i = 0; i < 11; i++) {
+            ctx.currentTime += .25;
+            sample({ ...track, speed: 1, position: i * .25, playing: true }, audio, owner);
+        }
+        if (owner === first) sample({ ...track, speed: 1, position: 0, playing: true }, audio, next);
+        else sample();
+        release(heard("Первое тестовое предложение"));
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(redraws, 0);
+    assert.equal(first.marks.length + next.marks.length, 0);
 });
 
 test("a missing or extra word still anchors a long line, preserving the previous word's end", () => {
@@ -275,14 +297,12 @@ test("a missing or extra word still anchors a long line, preserving the previous
     assert.ok(t.value.lines[1].fromSec >= words.at(-1).end);
 });
 
-test("repeat analysis retains unmatched anchors and respects manual corrections", () => {
+test("continuous listening retains unmatched anchors and respects manual corrections", () => {
     const target = createTiming(track, lyrics);
     target.match(heard("Первое тестовое предложение"), 2, 5);
     target.mark(1, 25);
-    const pass = target.fork();
-    pass.match(heard("Вторая тестовая фраза"), 21, 5);
-    pass.match(heard("Новый учебный пример"), 46, 5);
-    target.accept(pass);
+    target.match(heard("Вторая тестовая фраза"), 21, 5);
+    target.match(heard("Новый учебный пример"), 46, 5);
     assert.deepEqual(target.marks.map(([i, time, source]) => [i, time, source]), [
         [0, 3, "voice"], [1, 25, "manual"], [2, 47, "voice"],
     ]);
@@ -308,35 +328,20 @@ test("a 3x capture produces five seconds of original-speed PCM with original wor
     sample();
 });
 
-test("explicit fast pass restores speed, pitch and AppYa output on interruption", async t => {
-    const {createAnalysis} = require("../mod/lyrics-timing");
-    const context = { sampleRate: 44100 };
-    const output = { context, gain: { value: .65 } };
-    const original = globalThis.appYaEqualizer;
-    t.after(() => { globalThis.appYaEqualizer = original; });
-    globalThis.appYaEqualizer = { getPlaybackOutput: () => output };
-    const audio = { __appYaSourceNode: { context }, playbackRate: 1.25, preservesPitch: true };
-    const target = createTiming(track,lyrics);
-    const sample = () => {};
-    sample.active = () => true;
-    const pass = createAnalysis({recognizeLyrics: async () => true}, sample, {
-        current: id => id === track.id, playing: () => true, seekStart: async () => {},
-    });
-    const current = { ...track, position: 0, playing: true, speed: 1.25 };
-    for (const action of ["cancel", "seek", "change", "pause"]) {
-        await pass.start(track, target, true);
-        pass.poll({...current},audio,target,true);
-        assert.equal(audio.playbackRate,2.5);
-        assert.equal(audio.preservesPitch,false);
-        assert.equal(output.gain.value,0);
-        if (action === "cancel") pass.cancel();
-        if (action === "seek") pass.poll({...current, seek:true, position:72},audio,target,true);
-        if (action === "change") pass.poll({...current,id:"9"},audio,null,true);
-        if (action === "pause") pass.poll({...current,playing:false},audio,target,true);
-        assert.equal(audio.playbackRate,1.25);
-        assert.equal(audio.preservesPitch,true);
-        assert.equal(output.gain.value,.65);
-        assert.equal(pass.running,action === "pause");
-        pass.cancel();
+test("weak, repeated, and unrelated vocal fragments do not verify a mashup", () => {
+    const { needsConfirmation } = require("../mod/lyrics-timing");
+    for (const title of ["Test x Another", "Edition - slowed to perfection", "Song (Sped Up)", "Номер — ремикс"]) {
+        assert.equal(needsConfirmation(title), true);
     }
+    assert.equal(needsConfirmation("Example"), false);
+    const t = createTiming(track, lyrics);
+    for (let i = 0; i < 10; i++) t.match(heard("совсем чужая речь"), i, 5);
+    assert.equal(t.verified, false);
+    assert.equal(t.mismatch, false, "ten overlapping windows must not count as ten distinct phrases");
+    t.match(heard("Быстро меняются цифры завтра появится больше примеров другой длины"), 1, 7);
+    assert.equal(t.mismatch, true);
+    const verified = createTiming(track, lyrics);
+    verified.match(heard("Первое тестовое предложение"), 87, 5);
+    assert.equal(verified.verified, true, "content can agree before a reliable line timestamp is available");
+    assert.equal(verified.marks.length, 0);
 });

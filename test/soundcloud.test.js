@@ -36,7 +36,7 @@ function createTestContext(overrides = {}) {
 	});
 
 	const files = [
-		"js/core/icons.js",
+		"ui/injected/icons.js",
 		"js/core/sources.js",
 		"js/generated/source-catalog.js",
 		"js/core/url-policy.js",
@@ -49,7 +49,8 @@ function createTestContext(overrides = {}) {
 		"js/core/download-runner.js",
 		"js/extension/download-output.js",
 		"js/core/runtime.js",
-		"js/core/ui.js",
+		"ui/injected/actions.js",
+		"ui/injected/soundcloud/controls.js",
 		"js/core/media-session.js",
 		"js/extension/content-client.js",
 		"js/core/mp4-muxer.js",
@@ -763,10 +764,7 @@ describe("SoundCloud Integration Tests", () => {
 		assert.match(container.innerHTML, /yyidl-download-spinner/);
 
 		// 2. Verify media-offscreen.html includes soundcloud/media.js
-		const offscreenHtml = fs.readFileSync(
-			path.join(root, "html/media-offscreen.html"),
-			"utf8",
-		);
+		const offscreenHtml = require("../scripts/extension-pages").pages()["media-offscreen"].scripts;
 		assert.ok(
 			offscreenHtml.includes("js/sites/soundcloud/media.js"),
 			"media-offscreen.html must include soundcloud/media.js",
@@ -847,6 +845,83 @@ describe("SoundCloud Integration Tests", () => {
 		};
 		await adapter.downloadTrack("https://soundcloud.com/artist/retry");
 		assert.equal(adapter.jobsByTrack.get("2189301319").state, "queued", "retrying a failed track must work while another track is active");
+	});
+
+	test("feed controls follow the real job across retries, tagging, handoff and a recycled card", async t => {
+		const { JSDOM } = require("jsdom");
+		const { setImmediate: flush } = require("node:timers/promises");
+		const dom = new JSDOM('<div class="soundList__item"><a class="soundTitle__title" href="/artist/test"></a>' +
+			'<div class="soundActions"></div></div>', { url: "https://soundcloud.com/you/likes" });
+		t.after(() => dom.window.close());
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const { document, location } = dom.window;
+		const ctx = createTestContext({ document, location, console: { ...console, error() {} } });
+		ctx.appYaCore.showToast = () => {};
+		vm.runInContext(fs.readFileSync(path.join(root, "js/sites/soundcloud/content.js"), "utf8"), ctx);
+		const adapter = ctx.appYaSites.soundcloud;
+		const main = ctx.appYaSoundcloudMain;
+		let attempts = 0, queued = 0;
+		main.getClientId = async () => "fixture";
+		main.resolveTrack = async href => {
+			if (++attempts === 1) throw Error("offline");
+			return { id: 21, user: { username: "Studio" }, title: "Test", duration: 130000, permalink_url: href };
+		};
+		main.resolveMediaStream = async () => ({
+			streamUrl: "https://cf-media.sndcdn.com/audio.mp3", container: "mp3", ext: "mp3", mime: "audio/mpeg",
+		});
+		const update = (state, phase = state, percent) => {
+			adapter.rememberJob({ source: "soundcloud", taskId: "job-" + queued, itemId: "21", kind: "audio", state, phase, percent });
+			adapter.updateButtons();
+		};
+		adapter.session = {
+			getJob: () => null,
+			enqueuePlan: async () => { queued++; update("queued"); return { success: true }; },
+		};
+		adapter.syncUi();
+		adapter.syncUi();
+		const buttons = document.querySelectorAll(".yyidl-sc-card-button");
+		assert.equal(buttons.length, 1);
+		const button = buttons[0];
+		const check = (phase, busy) => {
+			assert.equal(button.dataset.phase, phase);
+			assert.equal(button.disabled, busy);
+			assert.equal(button.getAttribute("aria-busy"), String(busy));
+			assert.equal(button.title, button.getAttribute("aria-label"));
+			assert.equal(button.querySelectorAll("svg").length, 1);
+		};
+		check("idle", false);
+		button.click();
+		check("resolving", true);
+		button.click();
+		await flush();
+		check("failed", false);
+		assert.equal(attempts, 1);
+		button.click();
+		await flush();
+		check("queued", true);
+		update("downloading", "downloading", 47);
+		check("downloading", true);
+		assert.equal(button.textContent, "47%");
+		update("processing", "tagging");
+		check("tagging", true);
+		assert.match(button.title, /обложк/);
+		update("saving", "handoff");
+		check("handoff", true);
+		t.mock.timers.tick(2500);
+		check("handoff", true);
+		update("completed");
+		check("completed", false);
+		button.click();
+		await flush();
+		assert.equal(queued, 2);
+		check("queued", true);
+		document.querySelector("a").href = "/artist/replacement";
+		adapter.syncUi();
+		check("idle", false);
+		update("completed");
+		assert.equal(button.title, "Скачать");
+		adapter.cleanup();
+		assert.ok(!button.isConnected);
 	});
 
 	test("playlist popup waits for the queue, reports partial acceptance and allows retry", async () => {
@@ -1093,7 +1168,7 @@ describe("SoundCloud Integration Tests", () => {
 		const scripts = manifest.content_scripts.find((entry) => entry.js?.includes("js/sites/soundcloud/content.js")).js;
 		assert.ok(scripts.includes("js/vendor/lamejs.1.2.7.js"));
 		assert.ok(scripts.indexOf("js/sites/soundcloud/audio.js") > scripts.indexOf("js/sites/soundcloud/media.js"));
-		const offscreen = fs.readFileSync(path.join(root, "html/media-offscreen.html"), "utf8");
+		const offscreen = require("../scripts/extension-pages").pages()["media-offscreen"].scripts;
 		assert.ok(offscreen.includes("js/sites/soundcloud/audio.js"));
 	});
 

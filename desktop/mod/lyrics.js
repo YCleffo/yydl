@@ -1,10 +1,18 @@
 "use strict";
 
+const { createHash } = require("node:crypto");
+const { fromFirstPhrase, estimatedLines } = require("./lyrics-text.js");
+
 // Text-only services. No cookies, audio, player IDs or account credentials cross this boundary.
 const userAgent = "AppYa/yydl (https://github.com/YCleffo/yydl)";
 const clean = value => typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
 const key = value => clean(value).normalize("NFKC").toLowerCase().replace(/ё/g, "е")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+// Reject the same words even if a different catalog supplies other punctuation
+// or timestamps. This identifier stays in AppYa, never in a provider request.
+const reference = lines => createHash("sha256").update(key(lines.map(line => line.text).join(" "))).digest("hex");
+const acceptable = (track, lines) => lines.length && (!track.rejected.size || !track.rejected.has(reference(lines)));
 
 function parseLrc(value, duration) {
     if (typeof value !== "string") return [];
@@ -31,22 +39,7 @@ function parseLrc(value, duration) {
             if (last.text !== row.text) last.text = (last.text + " / " + row.text).slice(0, 500);
         } else lines.push(row);
     }
-    return lines;
-}
-
-function estimatedLines(value, duration) {
-    if (typeof value !== "string") return [];
-    const rows = value.slice(0, 32000).split(/\r\n?|\n/).map(line => clean(line).slice(0, 500))
-        .filter(line => line && !/^\[.*\]$/.test(line)).slice(0, 1000);
-    // Without timestamps this is only an estimate. Give longer lines more time.
-    const weights = rows.map(text => Math.min(60, Math.max(12, text.length)));
-    const total = weights.reduce((sum, n) => sum + n, 0);
-    let elapsed = 0;
-    return rows.map((text, i) => {
-        const fromSec = duration * elapsed / total;
-        elapsed += weights[i];
-        return { text, fromSec };
-    });
+    return fromFirstPhrase(lines);
 }
 
 // A.V.G / AVG, featured artists and reversed duet credits are common across catalogs.
@@ -226,7 +219,7 @@ async function findPlain(fetcher, track) {
             if (next < providers.length) timer = setTimeout(start, 300);
             search(request, track).catch(() => []).then(lines => {
                 active--;
-                if (lines.length) finish({ lines, provider, estimated: true });
+                if (acceptable(track, lines)) finish({ lines, provider, estimated: true });
                 else start();
             });
         }
@@ -246,14 +239,14 @@ async function findLyrics(fetcher, track, instrumental) {
                 Math.abs(a.duration - duration) - Math.abs(b.duration - duration));
         if (candidates[0]?.instrumental) return instrumental;
         let fallback;
-        for (const candidate of candidates.slice(0, 2)) {
+        for (const candidate of candidates.slice(0, Math.min(5, 2 + track.rejected.size))) {
             if (!candidate.hasSyncedLyrics && !candidate.hasPlainLyrics) continue;
             const record = await json(fetcher, "https://lrclib.net/api/get/" + candidate.id).catch(() => null);
             if (!matches(record, track) || record.instrumental) continue;
             const lines = parseLrc(record.syncedLyrics, duration);
-            if (lines.length) return { lines, provider: "LRCLIB", estimated: false };
+            if (acceptable(track, lines)) return { lines, provider: "LRCLIB", estimated: false };
             const plain = estimatedLines(record.plainLyrics, duration);
-            if (plain.length) fallback ||= { lines: plain, provider: "LRCLIB", estimated: true };
+            if (acceptable(track, plain)) fallback ||= { lines: plain, provider: "LRCLIB", estimated: true };
             if (fallback && !candidates[1]?.hasSyncedLyrics) break;
         }
         if (fallback) return fallback;
@@ -272,13 +265,24 @@ function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = f
         const id = JSON.stringify([key(artist), key(title), Math.round(duration)]);
         if (pending.has(id)) return pending.get(id);
         const entry = cache.get(id);
-        if (entry?.expires > Date.now() && (entry.value || input.retry !== true)) return entry.value;
+        const rejected = entry?.rejected || new Set();
+        const skip = input.reject && input.reject === entry?.value?.reference;
+        if (!skip && entry?.expires > Date.now() && (entry.value || input.retry !== true)) return entry.value;
+        if (skip) {
+            if (rejected.size >= 12) rejected.delete(rejected.values().next().value);
+            rejected.add(input.reject);
+            entry.value = null;
+            entry.expires = 0;
+        }
         if (pending.size >= 3) return null;
-        const result = findLyrics(fetcher, { artist, title, duration }, reportInstrumental ? { instrumental: true } : null);
+        const result = findLyrics(fetcher, { artist, title, duration, rejected }, reportInstrumental ? { instrumental: true } : null);
         const task = result.catch(() => null).then(value => {
             pending.delete(id);
+            if (value?.estimated) value.untimed = true;
+            if (value?.lines) value.reference = reference(value.lines);
+            cache.delete(id);
             if (cache.size >= 64) cache.delete(cache.keys().next().value);
-            cache.set(id, { value, expires: Date.now() + (value ? 3600000 : 120000) });
+            cache.set(id, { value, rejected, expires: Date.now() + (value ? 3600000 : 120000) });
             return value;
         });
         pending.set(id, task);

@@ -2,8 +2,17 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { MockElement } = require("./fixtures/yandex-player.js");
-const studioDocument = { createElement: (tag) => new MockElement(tag) };
+const { compileEmbedded } = require("./helpers/embedded.js");
+let embedded;
+test.before(async () => { embedded = await compileEmbedded(); });
+
+function studio(engine) {
+	const { ui, document } = embedded.mount();
+	const target = document.createElement("section");
+	document.body.append(target);
+	const app = ui.mountStudio(engine, target);
+	return { target, app };
+}
 
 // Mock browser DOM and Web Audio API environment
 class MockAudioNode {
@@ -80,7 +89,7 @@ global.localStorage = {
 };
 
 // Load icons, player, and equalizer
-require("../js/core/icons.js");
+require("../ui/injected/icons.js");
 require("../js/sites/yandex/equalizer.js");
 
 test("Equalizer Engine & UI Tests", async (t) => {
@@ -110,7 +119,6 @@ test("Equalizer Engine & UI Tests", async (t) => {
 				true,
 				"Anti-clipping dynamics must be enabled",
 			);
-			assert.doesNotMatch(eq.createStudio(studioDocument).innerHTML, /yandex-opt-normalize/);
 		},
 	);
 
@@ -234,7 +242,10 @@ test("Equalizer Engine & UI Tests", async (t) => {
 		"Studio markup omits redundant header and status meters",
 		() => {
 			const eq = global.appYa.equalizer;
-			const markup = eq.createStudio(studioDocument).innerHTML;
+			const { target, app } = studio(eq);
+			const markup = target.innerHTML;
+			app.remove();
+			assert.doesNotMatch(markup, /yandex-opt-normalize/);
 			assert.ok(
 				!markup.includes("yandex-studio-header"),
 				"Must not include duplicate studio header",
@@ -280,236 +291,81 @@ test("Equalizer Engine & UI Tests", async (t) => {
 		},
 	);
 
-	await t.test(
-		"Right click on a studio band resets only that band to 0 dB",
-		() => {
-			const eq = global.appYa.equalizer;
-			eq.bands = Array(20).fill(0);
-			eq.bands[0] = 15;
 
-			const slider = {
-				value: "15",
-				listeners: {},
-				addEventListener(type, fn) {
-					this.listeners[type] = fn;
-				},
-			};
-			const valLabel = { textContent: "+15,0 дБ", title: "+15,0 дБ" };
-			const band = {
-				dataset: { bandIndex: "0" },
-				listeners: {},
-				addEventListener(type, fn) {
-					this.listeners[type] = fn;
-				},
-				querySelector(sel) {
-					if (sel === ".yandex-studio-slider") return slider;
-					if (sel === ".yandex-studio-band-val") return valLabel;
-					return null;
-				},
-			};
-			const container = {
-				querySelector() {
-					return null;
-				},
-				querySelectorAll(sel) {
-					return sel === ".yandex-studio-band" ? [band] : [];
-				},
-			};
+	await t.test("Right click resets only one band, with live labels and no native context menu", async () => {
+		const eq = global.appYa.equalizer;
+		eq.setEnabled(true);
+		eq.resetEqualizer();
+		eq.setBand(0, 15);
+		eq.setBand(1, -3);
+		const { target, app } = studio(eq);
+		const band = target.querySelector(".yandex-studio-band");
+		const slider = band.querySelector("input");
+		const label = band.querySelector(".yandex-studio-band-val");
+		const { MouseEvent, WheelEvent } = target.ownerDocument.defaultView;
+		assert.equal(Number(slider.value), 15);
+		let bubbled = false;
+		target.addEventListener("contextmenu", () => { bubbled = true; });
+		const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+		band.dispatchEvent(event);
+		await Promise.resolve();
+		assert.ok(event.defaultPrevented);
+		assert.equal(bubbled, false);
+		assert.equal(eq.bands[0], 0);
+		assert.equal(eq.bands[1], -3);
+		assert.equal(Number(slider.value), 0);
+		assert.equal(label.textContent, "0,0");
+		assert.equal(label.title, "0,0 дБ");
+		slider.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, altKey: true }));
+		assert.equal(eq.bands[0], .05);
+		await Promise.resolve();
+		slider.dispatchEvent(new MouseEvent("dblclick"));
+		assert.equal(eq.bands[0], 0);
+		app.remove();
+	});
 
-			eq.bindStudioEvents(container);
-			assert.equal(
-				typeof band.listeners.contextmenu,
-				"function",
-				"Band must listen for right click",
-			);
-
-			let prevented = false;
-			let stopped = false;
-			band.listeners.contextmenu({
-				preventDefault() {
-					prevented = true;
-				},
-				stopPropagation() {
-					stopped = true;
-				},
-			});
-
-			assert.equal(
-				prevented,
-				true,
-				"Native context menu must be prevented",
-			);
-			assert.equal(stopped, true, "Context menu event must not bubble");
-			assert.equal(
-				eq.bands[0],
-				0,
-				"Right click must reset current band to 0 dB",
-			);
-			assert.equal(eq.bands[1], 0, "Other bands must remain unchanged");
-			assert.equal(
-				Number(slider.value),
-				0,
-				"Slider UI must reset to zero",
-			);
-			assert.equal(
-				valLabel.textContent,
-				"0,0 дБ",
-				"Value label must show zero",
-			);
-			assert.equal(
-				valLabel.title,
-				"0,0 дБ",
-				"Value label tooltip must show zero",
-			);
-		},
-	);
-
-	await t.test(
-		"replaceNativeModalEqualizer hides native 10-band equalizer and binds to native switch",
-		() => {
-			const eq = global.appYa.equalizer;
-			eq.setEnabled(true);
-
-			// Mock a modal element with Yandex's native switch and 10-band container
-			const nativeSwitch = {
-				attrs: { role: "switch", "aria-checked": "false" },
-				listeners: {},
-				getAttribute(k) {
-					return this.attrs[k];
-				},
-				setAttribute(k, v) {
-					this.attrs[k] = String(v);
-				},
-				addEventListener(evt, fn) {
-					this.listeners[evt] = fn;
-				},
-				click() {
-					const cur = this.attrs["aria-checked"] === "true";
-					this.attrs["aria-checked"] = String(!cur);
-					if (this.listeners.click) this.listeners.click();
-				},
-			};
-
-			const nativeEq = {
-				className: "Equalizer_equalizer__M9Utp",
-				classList: { add() {} },
-				style: {
-					properties: {},
-					setProperty(k, v) {
-						this.properties[k] = v;
-					},
-				},
-				attrs: {},
-				setAttribute(k, v) {
-					this.attrs[k] = v;
-				},
-				parentElement: null,
-				previousElementSibling: {
-					querySelector(sel) {
-						if (sel.includes("switch")) return nativeSwitch;
-						return null;
-					},
-					matches() {
-						return false;
-					},
-				},
-			};
-
-			const modal = {
-				children: [nativeEq],
-				ownerDocument: {
-					createElement() {
-						return {
-							style: {},
-							setAttribute() {},
-							querySelector() {
-								return null;
-							},
-							querySelectorAll() {
-								return [];
-							},
-						};
-					},
-				},
-				querySelector(sel) {
-					if (
-						sel.includes("Equalizer_equalizer") ||
-						sel.includes(".Equalizer_equalizer__M9Utp")
-					)
-						return nativeEq;
-					if (sel.includes("switch")) return nativeSwitch;
-					return null;
-				},
-				querySelectorAll(sel) {
-					if (
-						sel.includes("Equalizer_equalizer") ||
-						sel.includes(".Equalizer_equalizer__M9Utp")
-					)
-						return [nativeEq];
-					if (sel.includes("switch")) return [nativeSwitch];
-					return [];
-				},
-			};
-			nativeEq.parentElement = modal;
-			nativeEq.parentNode = {
-				insertBefore(newEl) {
-					modal.children.unshift(newEl);
-				},
-			};
-
-			global.document = {
-				...studioDocument,
-				addEventListener() {},
-				querySelectorAll(sel) {
-					if (sel.includes("QualitySettingsModal")) return [modal];
-					if (sel.includes("yandex-native-eq-replacement")) {
-						return modal.children.filter(
-							(c) =>
-								c.className &&
-								c.className.includes(
-									"yandex-native-eq-replacement",
-								),
-						);
-					}
-					return [];
-				},
-			};
-
-			eq.replaceNativeModalEqualizer(modal);
-
-			// Assert native equalizer was hidden
-			assert.equal(
-				nativeEq.style.properties.display,
-				"none",
-				"Native equalizer must be hidden with display: none",
-			);
-
-			// Verify collapse when disabled
-			eq.setEnabled(false);
-			const wrapper = modal.children[0];
-			assert.equal(
-				wrapper.style.display,
-				"none",
-				"Wrapper must collapse to display: none when disabled",
-			);
-
-			// Verify expand when enabled
-			eq.setEnabled(true);
-			assert.equal(
-				wrapper.style.display,
-				"",
-				"Wrapper must expand when enabled",
-			);
-		},
-	);
+	await t.test("Native switch and Vue studio stay in sync and detach on modal removal", async () => {
+		const eq = global.appYa.equalizer;
+		const original = eq.subscribe;
+		let subscriptions = 0;
+		eq.subscribe = fn => {
+			const stop = original(fn);
+			subscriptions++;
+			return () => { subscriptions--; stop(); };
+		};
+		const markup = '<section class="QualitySettingsModal_root__fixture"><div class="QualitySettings_equalizer__fixture">' +
+			'<header class="Equalizer_header__fixture"><button role="switch" aria-checked="true"></button></header>' +
+			'<div class="Equalizer_equalizer__fixture"></div><div class="EqualizerPresets_root__fixture"></div></div></section>';
+		const { one, document } = embedded.mount({ appYaEqualizer: eq }, markup);
+		const native = one('button[role="switch"]');
+		native.onclick = () => native.setAttribute("aria-checked", String(native.getAttribute("aria-checked") !== "true"));
+		assert.equal(one(".Equalizer_equalizer__fixture").style.display, "none");
+		assert.equal(one(".EqualizerPresets_root__fixture").hidden, true);
+		assert.equal(document.querySelectorAll(".yandex-studio-slider").length, 20);
+		assert.equal(subscriptions, 2);
+		eq.setEnabled(false);
+		await Promise.resolve();
+		assert.equal(native.getAttribute("aria-checked"), "false");
+		assert.ok(one(".yandex-native-eq-replacement").classList.contains("yandex-eq-collapsed"));
+		assert.equal(one(".yandex-studio-eq-root"), null);
+		native.click();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(eq.enabled, true);
+		assert.equal(one(".yandex-native-eq-replacement").classList.contains("yandex-eq-collapsed"), false);
+		one(".yandex-studio-reset-btn").click();
+		assert.equal(eq.bands[1], 0);
+		one("section").remove();
+		await new Promise(resolve => setTimeout(resolve, 120));
+		assert.equal(subscriptions, 0);
+		eq.subscribe = original;
+	});
 
 	await t.test(
 		"CSS stylesheet contains clean 20-band studio equalizer styles and no dead classes",
 		() => {
 			const css = fs.readFileSync(
-				path.resolve(__dirname, "../css/yandex.css"),
-				"utf8",
-			);
+				path.resolve(__dirname, "../css/yandex.css"), "utf8",
+			) + fs.readFileSync(path.resolve(__dirname, "../ui/yandex/equalizer.css"), "utf8");
 			assert.ok(
 				css.includes(".yandex-studio-bands-scroll"),
 				"Must contain .yandex-studio-bands-scroll",

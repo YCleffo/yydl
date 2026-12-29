@@ -58,8 +58,11 @@ test("release ZIPs contain only runtime assets and notices, with a root manifest
 			assert.ok(/^(?:manifest\.json|assets\/|html\/|icons\/|licenses\/)/.test(file), file);
 			assert.doesNotMatch(file, /node_modules|(?:^|\/)test\/|\.map$|package-lock|config\/|scripts\//);
 			assert.deepEqual(Buffer.from(entries[file]), bytes);
-			if (/\.(?:js|css|html)$/.test(file)) assert.doesNotMatch(bytes.toString(), /\/\*!|<!--/);
+			// Vue includes a literal empty SSR placeholder in JS. Only HTML parses it as a comment.
+			if (/\.(?:js|css|html)$/.test(file)) assert.doesNotMatch(bytes.toString(), /\/\*!/);
+			if (/^assets\/ui-.*\.js$/.test(file)) assert.doesNotMatch(bytes.toString(), /\.innerHTML\s*=[^=]|\beval\s*\(|\bnew Function\s*\(/);
 			if (file.endsWith(".html")) {
+				assert.doesNotMatch(bytes.toString(), /<!--/);
 				assert.ok(bytes.toString().split("\n").length <= 2);
 				assert.ok([...bytes.toString().matchAll(/rel=stylesheet/g)].length <= 1);
 			}
@@ -104,6 +107,24 @@ test("bundled content scripts start for all four services without changing globa
 			const tagged = vm.runInContext("appYaCore.tagAudioBuffer(releaseAudio,{title:'Release',artist:'Artist'},'mp3')", context);
 			assert.equal(Buffer.from(tagged).subarray(0, 3).toString(), "ID3");
 		}
+	}
+});
+
+test("the two generated pages share one precompiled Vue module and the offscreen pipeline stays independent", () => {
+	for (const { files } of result.packages) {
+		const shared = [...files.keys()].filter(name => /^assets\/ui-shared-[\w-]+\.js$/.test(name));
+		assert.equal(shared.length, 1);
+		assert.ok(files.has("licenses/vue.txt"));
+		for (const name of ["options", "popup"]) {
+			const page = files.get("html/" + name + ".html").toString();
+			assert.ok(page.includes('<div id="app"></div>'));
+			assert.ok(page.includes('<script type="module" src="../assets/ui-' + name + '.js"></script>'));
+			assert.doesNotMatch(page, /<(?:button|label|input|template|select)\b|<script\s*>|https?:\/\//);
+			const entry = files.get("assets/ui-" + name + ".js").toString();
+			assert.ok(entry.includes("./" + path.basename(shared[0])));
+		}
+		for (const name of ["html/media-offscreen.html", "assets/media-offscreen.js", "assets/background.js"])
+			assert.doesNotMatch(files.get(name).toString(), /ui-(?:shared|popup|options)|data-v-app/);
 	}
 });
 

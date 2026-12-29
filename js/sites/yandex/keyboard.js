@@ -10,7 +10,8 @@
 				? target
 				: target?.parentElement;
 		if (!el) return false;
-		if (el.closest?.(".appYa-modal-overlay, .appya-vibe-settings-overlay, .yandex-radio-modal-overlay")) return true;
+		if (el.closest?.(".appYa-modal-overlay, .appya-vibe-settings-overlay, .yandex-radio-modal-overlay, " +
+			".appYa-lyrics-dialog, .appYa-vocal, .appYa-lyrics button, .appYa-full-lyrics button, .appya-vibe-cover-lyrics")) return true;
 		const tag = String(el.tagName || "").toLowerCase();
 		if (tag === "textarea") return true;
 		const role = String(el.getAttribute?.("role") || "").toLowerCase();

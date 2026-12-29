@@ -24,8 +24,8 @@
 			"modelScripts": ["js/sites/yandex/download-common.js"],
 			"playerScripts": [
 				"js/sites/yandex/player-dom.js",
-				"js/sites/yandex/download-ui.js",
-				"js/sites/yandex/player-ui.js"
+				"ui/injected/yandex/downloads.js",
+				"ui/injected/yandex/player.js"
 			],
 			"contentScripts": [
 				"js/sites/yandex/player-dom.js",
@@ -36,6 +36,7 @@
 				"js/sites/yandex/track-request.js",
 				"js/sites/yandex/session-request.js",
 				"js/sites/yandex/equalizer.js",
+				"ui/injected/yandex/equalizer.js",
 				"js/sites/yandex/main.js"
 			],
 			"backgroundScripts": ["js/sites/yandex/background.js"],
@@ -73,6 +74,7 @@
 			"processingScripts": ["js/sites/youtube/progressive.js"],
 			"contentScripts": [
 				"js/sites/youtube/main.js",
+				"ui/injected/youtube/controls.js",
 				"js/sites/youtube/content.js"
 			],
 			"pageScripts": ["js/sites/youtube/capture.js"],
@@ -136,7 +138,8 @@
 			"mediaScript": "js/sites/instagram/media.js",
 			"contentScripts": [
 				"js/sites/instagram/video-target.js",
-				"js/sites/instagram/player-controls.js",
+				"ui/injected/instagram/player-controls.js",
+				"ui/injected/instagram/controls.js",
 				"js/sites/instagram/content.js"
 			],
 			"pageScripts": [
@@ -205,6 +208,7 @@
 			"processingScripts": ["js/sites/soundcloud/audio.js"],
 			"contentScripts": [
 				"js/sites/soundcloud/main.js",
+				"ui/injected/soundcloud/controls.js",
 				"js/sites/soundcloud/content.js"
 			],
 			"pageScripts": ["js/sites/soundcloud/capture.js"],

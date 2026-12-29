@@ -103,10 +103,11 @@ test("YouTube content runtime answers page context and popup download through th
 		"js/extension/content-client.js",
 		"js/core/download-runner.js",
 		"js/extension/download-output.js",
-		"js/core/ui.js",
+		"ui/injected/actions.js",
 		"js/core/runtime.js",
 		"js/sites/youtube/media.js",
 		"js/sites/youtube/main.js",
+		"ui/injected/youtube/controls.js",
 		"js/sites/youtube/content.js",
 	]) {
 		vm.runInContext(

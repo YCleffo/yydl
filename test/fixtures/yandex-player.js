@@ -110,6 +110,14 @@ class MockElement {
 		this.childNodes = [];
 	}
 
+	get nodeValue() {
+		return this.nodeType === 3 ? this.textContent : null;
+	}
+
+	set nodeValue(value) {
+		if (this.nodeType === 3) this.textContent = value;
+	}
+
 	get innerHTML() {
 		return this._innerHTML || "";
 	}
@@ -456,6 +464,9 @@ function setupPlayerDom() {
 	mockDoc.appendChild(body);
 	global.document = {
 		createElement: (tag) => new MockElement(tag),
+		createElementNS: (_ns, tag) => new MockElement(tag),
+		createTextNode: (text) => Object.assign(new MockElement("#text"), { nodeType: 3, textContent: text }),
+		createComment: () => Object.assign(new MockElement("#comment"), { nodeType: 8 }),
 		getElementById: (id) => elementsById.get(id) || null,
 		querySelector: (sel) => mockDoc.querySelector(sel),
 		querySelectorAll: (sel) => mockDoc.querySelectorAll(sel),

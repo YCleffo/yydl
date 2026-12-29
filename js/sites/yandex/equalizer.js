@@ -3,10 +3,10 @@
 	if (globalThis.__APPYA_YANDEX_EQUALIZER_INITIALIZED__) return;
 	globalThis.__APPYA_YANDEX_EQUALIZER_INITIALIZED__ = true;
 	const appYa = (globalThis.appYa ||= {});
-	function findNativeSoundSettingsButton() {
-		return globalThis.appYaYandexDom?.findNativeSoundSettingsButton() || null;
+	const listeners = new Set();
+	function publish(type) {
+		for (const listener of listeners) listener(type);
 	}
-	// --- Equalizer Studio & DSP ---
 
 	const EQ_BAND_FREQUENCIES_HZ = [
 		31, 43, 63, 87, 125, 175, 250, 350, 500, 700, 1000, 1400, 2000, 2800,
@@ -223,10 +223,10 @@
 
 	const dbToGain = (db) => Math.pow(10, (Number(db) || 0) / 20);
 
-	const formatDb = (val, alwaysSign = false) => {
+	const formatDb = val => {
 		const rounded = Math.round((Number(val) || 0) * 10) / 10;
 		if (rounded === 0) return "0,0 дБ";
-		const sign = rounded > 0 ? (alwaysSign ? "+" : "+") : "";
+		const sign = rounded > 0 ? "+" : "";
 		return `${sign}${rounded.toFixed(1).replace(".", ",")} дБ`;
 	};
 
@@ -466,7 +466,7 @@
 				limiter.port.onmessage = ({ data }) => {
 					if (Number.isFinite(data?.reductionDb)) {
 						this.reductionDb = Math.max(0, data.reductionDb);
-						appYa.equalizer?.updateProtectionViews();
+						publish("protection");
 					}
 				};
 				this.limiterNode = limiter;
@@ -481,7 +481,7 @@
 				this.useNativeLimiter(error);
 			} finally {
 				if (moduleUrl) URL.revokeObjectURL(moduleUrl);
-				appYa.equalizer?.updateProtectionViews();
+				publish("protection");
 			}
 		}
 
@@ -496,7 +496,7 @@
 			this.limiterMode = "fallback";
 			if (appYa.equalizer) this.applySettings(appYa.equalizer.getSettingsSnapshot());
 			globalThis.console?.warn("[AppYa/equalizer] Peak limiter fallback:", error.message);
-			appYa.equalizer?.updateProtectionViews();
+			publish("protection");
 		}
 
 		isInternalNode(node) {
@@ -656,7 +656,9 @@
 		presetId: "system-flat",
 		presets: [...SYSTEM_PRESETS],
 		effectivePreampDb: 0,
-		_modalOpen: false,
+		formatDb,
+		bandRange: { min: EQ_BAND_MIN_DB, max: EQ_BAND_MAX_DB },
+		preampRange: { min: EQ_PREAMP_MIN_DB, max: EQ_PREAMP_MAX_DB },
 
 		init() {
 			this.loadSettings();
@@ -684,7 +686,6 @@
 						.querySelectorAll("audio")
 						.forEach((a) => this.connectMediaElement(a));
 				}
-				this.initNativeModalObserver?.();
 			}
 		},
 
@@ -706,12 +707,9 @@
 			return reduction >= 0.1 ? `Сдерживание пиков: ${formatDb(-reduction)}` : "Защита включена · потолок −1 дБ";
 		},
 
-		updateProtectionViews() {
-			if (typeof document === "undefined") return;
-			const text = this.getProtectionLabel();
-			document.querySelectorAll(".yandex-studio-protection-status").forEach((element) => {
-				if (element.textContent !== text) element.textContent = text;
-			});
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
 		},
 
 		getSettingsSnapshot() {
@@ -836,12 +834,12 @@
 			if (detectPreset) this.detectMatchingPreset();
 			this.saveSettings();
 			this.applyAudioSettings();
-			this.updateUiViews();
+			publish("settings");
 		},
 
 		setBand(index, val) {
 			const idx = Number(index);
-			if (idx < 0 || idx >= 20) return;
+			if (!Number.isInteger(idx) || idx < 0 || idx >= this.bands.length) return;
 			this.bands[idx] = clamp(val, EQ_BAND_MIN_DB, EQ_BAND_MAX_DB);
 			this._updateAndSync(true);
 		},
@@ -868,9 +866,9 @@
 			const preset = this.presets.find((p) => p.id === presetId);
 			if (!preset) return;
 			this.presetId = preset.id;
-			this.preampDb = Number.isFinite(preset.preamp) ? preset.preamp : 0;
-			this.bands = Array.isArray(preset.bands)
-				? [...preset.bands]
+			this.preampDb = clamp(preset.preamp, EQ_PREAMP_MIN_DB, EQ_PREAMP_MAX_DB);
+			this.bands = Array.isArray(preset.bands) && preset.bands.length === ZERO_BANDS.length
+				? preset.bands.map(value => clamp(value, EQ_BAND_MIN_DB, EQ_BAND_MAX_DB))
 				: [...ZERO_BANDS];
 			this._updateAndSync();
 		},
@@ -911,7 +909,7 @@
 			});
 			this.presetId = id;
 			this.saveSettings();
-			this.updateUiViews();
+			publish("settings");
 		},
 
 		deletePreset(id) {
@@ -921,7 +919,7 @@
 				if (this.presetId === id) this.applyPreset("system-flat");
 				else {
 					this.saveSettings();
-					this.updateUiViews();
+					publish("settings");
 				}
 			}
 		},
@@ -929,655 +927,8 @@
 		resetEqualizer() {
 			this.applyPreset("system-flat");
 		},
-
-		createStudio(doc = document) {
-			const root = doc.createElement("div");
-			root.className = "yandex-studio-eq-root";
-			root.innerHTML = `
-				<div class="yandex-studio-preamp-row">
-					<div class="yandex-studio-preamp-head">
-						<span class="yandex-studio-preamp-title">Предусиление (Preamp)</span>
-						<span class="yandex-studio-preamp-val"></span>
-					</div>
-					<div class="yandex-studio-preamp-slider-row">
-						<span class="yandex-studio-limit">-25 дБ</span>
-						<button type="button" class="yandex-studio-step-btn yandex-preamp-step-down">-</button>
-						<div class="yandex-studio-preamp-slider-wrap">
-							<input type="range" class="yandex-studio-preamp-slider" step="0.1" aria-label="Предусиление">
-						</div>
-						<button type="button" class="yandex-preamp-step-btn yandex-studio-step-btn yandex-preamp-step-up">+</button>
-						<span class="yandex-studio-limit">+20 дБ</span>
-					</div>
-					<div class="yandex-studio-protection-status"></div>
-				</div>
-				<div class="yandex-studio-bands-scroll"><div class="yandex-studio-bands-track"></div></div>
-				<div class="yandex-studio-presets-row">
-					<div class="yandex-studio-preset-dropdown-wrap">
-						<button type="button" class="yandex-studio-preset-trigger" aria-expanded="false">
-							<span class="yandex-studio-preset-text"></span>
-							<svg class="yandex-eq-chevron" viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><path d="M4.2 6.3a.75.75 0 0 1 1.06 0L8 9.04l2.74-2.74a.75.75 0 1 1 1.06 1.06l-3.27 3.27a.75.75 0 0 1-1.06 0L4.2 7.36a.75.75 0 0 1 0-1.06z"/></svg>
-						</button>
-						<div class="yandex-studio-presets-menu" hidden></div>
-					</div>
-					<button type="button" class="yandex-studio-btn-add-preset" title="Сохранить текущие настройки как пресет">+</button>
-				</div>
-				<div class="yandex-studio-dynamics-panel">
-					<div class="yandex-studio-dynamics-toggles">
-						<label class="yandex-studio-check-label"><input type="checkbox" class="yandex-opt-bands"><span>Полосы</span></label>
-						<label class="yandex-studio-check-label"><input type="checkbox" class="yandex-opt-dynamics"><span title="Сдерживает пики после эквалайзера. Не выравнивает громкость разных треков.">Защита от перегруза</span></label>
-					</div>
-					<div class="yandex-studio-audio-help">Предусиление меняет громкость. Защита приглушает пики, когда сигнал слишком громкий.</div>
-				</div>`;
-			const preamp = root.querySelector(".yandex-studio-preamp-slider");
-			preamp.min = EQ_PREAMP_MIN_DB;
-			preamp.max = EQ_PREAMP_MAX_DB;
-			const track = root.querySelector(".yandex-studio-bands-track");
-			EQ_BAND_LABELS.forEach((label, index) => {
-				const band = doc.createElement("div");
-				band.className = "yandex-studio-band";
-				band.dataset.bandIndex = index;
-				band.title = `ПКМ — сбросить ${label} в 0 дБ`;
-				band.innerHTML = `
-					<div class="yandex-studio-band-val"></div>
-					<button type="button" class="yandex-studio-step-btn yandex-studio-step-up">+</button>
-					<div class="yandex-studio-slider-wrap">
-						<div class="yandex-studio-serif"></div>
-						<input type="range" class="yandex-studio-slider" step="0.1">
-					</div>
-					<button type="button" class="yandex-studio-step-btn yandex-studio-step-down">-</button>
-					<span class="yandex-studio-band-label"></span>`;
-				const slider = band.querySelector("input");
-				slider.min = EQ_BAND_MIN_DB;
-				slider.max = EQ_BAND_MAX_DB;
-				slider.setAttribute("aria-label", label);
-				const up = band.querySelector(".yandex-studio-step-up");
-				const down = band.querySelector(".yandex-studio-step-down");
-				up.title = label + " +";
-				down.title = label + " -";
-				up.setAttribute("aria-label", label + " увеличить");
-				down.setAttribute("aria-label", label + " уменьшить");
-				band.querySelector(".yandex-studio-band-label").textContent = label;
-				track.appendChild(band);
-			});
-			this.syncStudio(root);
-			return root;
-		},
-
-		bindStudioEvents(container) {
-			if (!container) return;
-
-			container
-				.querySelector(".yandex-eq-switch")
-				?.addEventListener("click", () =>
-					this.setEnabled(!this.enabled),
-				);
-			container
-				.querySelector(".yandex-studio-reset-btn")
-				?.addEventListener("click", () => this.resetEqualizer());
-
-			const preampSlider = container.querySelector(
-				".yandex-studio-preamp-slider",
-			);
-			const preampVal = container.querySelector(
-				".yandex-studio-preamp-val",
-			);
-			if (preampSlider) {
-				preampSlider.addEventListener("input", (e) => {
-					const val = parseFloat(e.target.value);
-					this.setPreamp(val);
-					if (preampVal) preampVal.textContent = formatDb(val, true);
-				});
-				preampSlider.addEventListener("dblclick", () => {
-					preampSlider.value = 0;
-					this.setPreamp(0);
-					if (preampVal) preampVal.textContent = formatDb(0, true);
-				});
-				preampSlider.addEventListener(
-					"wheel",
-					(e) => {
-						e.preventDefault();
-						const step = e.altKey ? 0.05 : 0.2;
-						const next = clamp(
-							parseFloat(preampSlider.value) +
-								(e.deltaY < 0 ? step : -step),
-							EQ_PREAMP_MIN_DB,
-							EQ_PREAMP_MAX_DB,
-						);
-						preampSlider.value = next;
-						this.setPreamp(next);
-						if (preampVal)
-							preampVal.textContent = formatDb(next, true);
-					},
-					{ passive: false },
-				);
-			}
-
-			container
-				.querySelector(".yandex-preamp-step-up")
-				?.addEventListener("click", (e) => {
-					const next = clamp(
-						this.preampDb + (e.altKey ? 0.1 : 0.5),
-						EQ_PREAMP_MIN_DB,
-						EQ_PREAMP_MAX_DB,
-					);
-					if (preampSlider) preampSlider.value = next;
-					this.setPreamp(next);
-				});
-			container
-				.querySelector(".yandex-preamp-step-down")
-				?.addEventListener("click", (e) => {
-					const next = clamp(
-						this.preampDb - (e.altKey ? 0.1 : 0.5),
-						EQ_PREAMP_MIN_DB,
-						EQ_PREAMP_MAX_DB,
-					);
-					if (preampSlider) preampSlider.value = next;
-					this.setPreamp(next);
-				});
-
-			container
-				.querySelectorAll(".yandex-studio-band")
-				.forEach((bandEl) => {
-					const idx = Number(bandEl.dataset.bandIndex);
-					const slider = bandEl.querySelector(".yandex-studio-slider");
-					const valLabel = bandEl.querySelector(
-						".yandex-studio-band-val",
-					);
-
-					const resetBand = () => {
-						if (slider) slider.value = 0;
-						this.setBand(idx, 0);
-						if (valLabel) {
-							valLabel.textContent = formatDb(0, true);
-							valLabel.title = formatDb(0, true);
-						}
-					};
-
-					bandEl.addEventListener("contextmenu", (e) => {
-						e.preventDefault();
-						e.stopPropagation();
-						resetBand();
-					});
-
-					if (slider) {
-						slider.addEventListener("input", (e) => {
-							const val = parseFloat(e.target.value);
-							this.setBand(idx, val);
-							if (valLabel)
-								valLabel.textContent = formatDb(val, true);
-						});
-						slider.addEventListener("dblclick", resetBand);
-						slider.addEventListener(
-							"wheel",
-							(e) => {
-								e.preventDefault();
-								const step = e.altKey ? 0.05 : 0.2;
-								const next = clamp(
-									parseFloat(slider.value) +
-										(e.deltaY < 0 ? step : -step),
-									EQ_BAND_MIN_DB,
-									EQ_BAND_MAX_DB,
-								);
-								slider.value = next;
-								this.setBand(idx, next);
-								if (valLabel)
-									valLabel.textContent = formatDb(next, true);
-							},
-							{ passive: false },
-						);
-					}
-
-					bandEl
-						.querySelector(".yandex-studio-step-up")
-						?.addEventListener("click", (e) => {
-							const next = clamp(
-								this.bands[idx] + (e.altKey ? 0.1 : 0.5),
-								EQ_BAND_MIN_DB,
-								EQ_BAND_MAX_DB,
-							);
-							if (slider) slider.value = next;
-							this.setBand(idx, next);
-						});
-					bandEl
-						.querySelector(".yandex-studio-step-down")
-						?.addEventListener("click", (e) => {
-							const next = clamp(
-								this.bands[idx] - (e.altKey ? 0.1 : 0.5),
-								EQ_BAND_MIN_DB,
-								EQ_BAND_MAX_DB,
-							);
-							if (slider) slider.value = next;
-							this.setBand(idx, next);
-						});
-				});
-
-			const presetTrigger = container.querySelector(
-				".yandex-studio-preset-trigger",
-			);
-			const presetMenu = container.querySelector(
-				".yandex-studio-presets-menu",
-			);
-			if (presetTrigger && presetMenu) {
-				presetTrigger.addEventListener("click", (e) => {
-					e.stopPropagation();
-					const open = !presetMenu.hidden;
-					presetMenu.hidden = open;
-					presetTrigger.setAttribute("aria-expanded", String(!open));
-					if (!open) this.renderPresetMenuItems(presetMenu);
-				});
-				container.__appYaOutsidePresetClick = (e) => {
-					if (!container.contains(e.target)) {
-						presetMenu.hidden = true;
-						presetTrigger.setAttribute("aria-expanded", "false");
-					}
-				};
-				document.addEventListener(
-					"click",
-					container.__appYaOutsidePresetClick,
-				);
-			}
-
-			container
-				.querySelector(".yandex-studio-btn-add-preset")
-				?.addEventListener("click", () => {
-					const name = prompt(
-						"Название нового пресета:",
-						`Мой пресет ${this.presets.length + 1}`,
-					);
-					if (name) this.saveCustomPreset(name);
-				});
-
-			container
-				.querySelector(".yandex-opt-bands")
-				?.addEventListener("change", (e) =>
-					this.setBandsEnabled(e.target.checked),
-				);
-			container
-				.querySelector(".yandex-opt-dynamics")
-				?.addEventListener("change", (e) =>
-					this.setDynamicsEnabled(e.target.checked),
-				);
-		},
-
-		renderPresetMenuItems(menuEl) {
-			const doc = menuEl.ownerDocument || document;
-			menuEl.textContent = "";
-			for (const preset of this.presets) {
-				const item = doc.createElement("div");
-				item.className = "yandex-eq-preset-item";
-				item.dataset.presetId = preset.id;
-				item.innerHTML = '<span></span><div class="yandex-preset-item-actions"></div>';
-				item.querySelector("span").textContent = preset.name;
-				const actions = item.querySelector(".yandex-preset-item-actions");
-				if (preset.id === this.presetId) {
-					item.classList.add("yandex-eq-preset-active");
-					actions.innerHTML = '<svg class="yandex-eq-preset-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8.5l3.5 3.5 6.5-7"/></svg>';
-				}
-				if (!preset.system) {
-					const del = doc.createElement("button");
-					del.type = "button";
-					del.className = "yandex-preset-del";
-					del.dataset.delId = preset.id;
-					del.title = "Удалить";
-					del.textContent = "×";
-					actions.insertBefore(del, actions.firstChild);
-				}
-				menuEl.appendChild(item);
-				item.addEventListener("click", (e) => {
-					const delBtn = e.target.closest(".yandex-preset-del");
-					if (delBtn) {
-						e.stopPropagation();
-						if (confirm("Удалить этот пресет?"))
-							this.deletePreset(delBtn.dataset.delId);
-						return;
-					}
-					const id = item.dataset.presetId;
-					if (id) {
-						this.applyPreset(id);
-						menuEl.hidden = true;
-						menuEl.parentElement
-							?.querySelector(".yandex-studio-preset-trigger")
-							?.setAttribute("aria-expanded", "false");
-					}
-				});
-			}
-		},
-
-		syncStudio(root) {
-			root.classList.toggle("yandex-eq-disabled", !this.enabled);
-			const pv = root.querySelector(".yandex-studio-preamp-val");
-			const ps = root.querySelector(
-				".yandex-studio-preamp-slider",
-			);
-			if (pv) pv.textContent = formatDb(this.preampDb, true);
-			if (ps) ps.value = this.preampDb;
-			const status = root.querySelector(".yandex-studio-protection-status");
-			if (status) status.textContent = this.getProtectionLabel();
-			root.querySelectorAll(".yandex-studio-band").forEach(
-				(bandEl) => {
-					const idx = Number(bandEl.dataset.bandIndex);
-					const val =
-						this.bands[idx] !== undefined
-							? this.bands[idx]
-							: 0;
-					const sl = bandEl.querySelector(
-						".yandex-studio-slider",
-					);
-					const vl = bandEl.querySelector(
-						".yandex-studio-band-val",
-					);
-					if (sl) sl.value = val;
-					if (vl) {
-						vl.textContent = formatDb(val, true);
-						vl.title = formatDb(val, true);
-					}
-				},
-			);
-			const pt = root.querySelector(".yandex-studio-preset-text");
-			if (pt) pt.textContent = this.getPresetName();
-			root.querySelector(".yandex-opt-bands").checked = this.bandsEnabled;
-			root.querySelector(".yandex-opt-dynamics").checked = this.dynamicsEnabled;
-		},
-
-		syncToggle(toggle) {
-			toggle.classList.toggle("yandex-eq-switch-active", this.enabled);
-			toggle.setAttribute("aria-checked", String(this.enabled));
-			toggle.setAttribute("aria-label", `${this.enabled ? "Выключить" : "Включить"} эквалайзер`);
-		},
-
-		updateUiViews() {
-			if (typeof document === "undefined") return;
-			document.querySelectorAll(".yandex-eq-switch").forEach((toggle) => this.syncToggle(toggle));
-			document.querySelectorAll(".yandex-studio-eq-root").forEach((root) => this.syncStudio(root));
-			document
-				.querySelectorAll(".yandex-native-eq-replacement")
-				.forEach((w) => {
-					w.classList.toggle("yandex-eq-collapsed", !this.enabled);
-					w.style.display = this.enabled ? "" : "none";
-				});
-			document
-				.querySelectorAll(".yandex-studio-reset-btn")
-				.forEach((b) => {
-					b.classList.toggle("yandex-hidden", !this.enabled);
-				});
-			this.syncNativeSwitch();
-		},
-
-		hideNativeElements(modalEl) {
-			if (!modalEl) return;
-			const hide = (el) => {
-				el.classList.add("yandex-native-hidden");
-				el.style?.setProperty?.("display", "none", "important");
-				el.setAttribute("hidden", "");
-				el.setAttribute("aria-hidden", "true");
-			};
-			modalEl
-				.querySelectorAll(
-					'.Equalizer_equalizer__M9Utp, [class*="Equalizer_equalizer__"], [class*="EqualizerPresets_"]',
-				)
-				.forEach(hide);
-		},
-
-		findNativeEqualizerSwitch(modalEl) {
-			if (!modalEl) return null;
-			for (const h of modalEl.querySelectorAll(
-				'[class*="Equalizer_header__"], [class*="Equalizer_title__"]',
-			)) {
-				const sw =
-					h.querySelector('button[role="switch"]') ||
-					h.parentElement?.querySelector('button[role="switch"]');
-				if (sw) return sw;
-			}
-			for (const sw of modalEl.querySelectorAll(
-				'button[role="switch"]',
-			)) {
-				let p = sw.parentElement;
-				for (let i = 0; i < 4 && p && p !== modalEl; i++) {
-					if (/эквалайзер/i.test(p.textContent || "")) return sw;
-					p = p.parentElement;
-				}
-			}
-			const eqContainer = modalEl.querySelector(
-				'.Equalizer_equalizer__M9Utp, [class*="Equalizer_equalizer__"]',
-			);
-			if (eqContainer) {
-				let prev = eqContainer.previousElementSibling;
-				while (prev) {
-					const sw =
-						prev.querySelector('button[role="switch"]') ||
-						(prev.matches?.('button[role="switch"]') ? prev : null);
-					if (sw) return sw;
-					prev = prev.previousElementSibling;
-				}
-			}
-			return modalEl.querySelector('button[role="switch"]') || null;
-		},
-
-		syncNativeSwitch() {
-			if (typeof document === "undefined" || this._userTogglingSwitch)
-				return;
-			for (const modal of document.querySelectorAll(
-				'[class*="QualitySettingsModal_root__"], [role="dialog"][class*="QualitySettingsModal"], [class*="QualitySettingsModal_modalContent__"]',
-			)) {
-				const sw = this.findNativeEqualizerSwitch(modal);
-				if (
-					sw &&
-					(sw.getAttribute("aria-checked") === "true") !==
-						this.enabled
-				) {
-					try {
-						this._syncingNativeSwitch = true;
-						sw.click();
-					} catch (_) {
-					} finally {
-						this._syncingNativeSwitch = false;
-					}
-				}
-			}
-		},
-
-		replaceNativeModalEqualizer(modalEl) {
-			if (!modalEl) return;
-
-			const nativeSwitch = this.findNativeEqualizerSwitch(modalEl);
-			if (nativeSwitch && !nativeSwitch.__appYaHooked) {
-				nativeSwitch.__appYaHooked = true;
-				nativeSwitch.addEventListener("click", () => {
-					if (this._syncingNativeSwitch) return;
-					const wasChecked =
-						nativeSwitch.getAttribute("aria-checked") === "true";
-					this._userTogglingSwitch = true;
-					try {
-						this.setEnabled(!wasChecked);
-					} finally {
-						setTimeout(() => {
-							this._userTogglingSwitch = false;
-						}, 120);
-					}
-				});
-				if (typeof MutationObserver !== "undefined") {
-					const observer = new MutationObserver(() => {
-						if (
-							this._syncingNativeSwitch ||
-							this._userTogglingSwitch
-						)
-							return;
-						const checked =
-							nativeSwitch.getAttribute("aria-checked") ===
-							"true";
-						if (checked !== this.enabled) this.setEnabled(checked);
-					});
-					observer.observe(nativeSwitch, {
-						attributes: true,
-						attributeFilter: ["aria-checked"],
-					});
-				}
-				const isChecked =
-					nativeSwitch.getAttribute("aria-checked") === "true";
-				if (isChecked !== this.enabled) this.setEnabled(isChecked);
-			}
-
-			const eqHeader =
-				modalEl.querySelector(
-					'.Equalizer_header__oL2Ii, [class*="Equalizer_header__"]',
-				) || (nativeSwitch ? nativeSwitch.parentElement : null);
-			if (eqHeader && nativeSwitch) {
-				let resetBtn = eqHeader.querySelector(
-					".yandex-studio-reset-btn",
-				);
-				const doc =
-					typeof document !== "undefined"
-						? document
-						: modalEl.ownerDocument || null;
-				if (!resetBtn && doc?.createElement) {
-					resetBtn = doc.createElement("button");
-					resetBtn.type = "button";
-					resetBtn.className = "yandex-studio-reset-btn";
-					resetBtn.title = "Сбросить в ноль";
-					resetBtn.textContent = "Сброс";
-					eqHeader.insertBefore(resetBtn, nativeSwitch);
-					resetBtn.addEventListener("click", (e) => {
-						e.stopPropagation();
-						this.resetEqualizer();
-					});
-				}
-			}
-
-			const eqParent = modalEl.querySelector(
-				'.QualitySettings_equalizer__bt11k, [class*="QualitySettings_equalizer__"]',
-			);
-			const eqContainer = modalEl.querySelector(
-				'.Equalizer_equalizer__M9Utp, [class*="Equalizer_equalizer__"], [class*="Equalizer_root__"]',
-			);
-			let wrapper = modalEl.querySelector(".yandex-native-eq-replacement");
-			const doc =
-				typeof document !== "undefined"
-					? document
-					: modalEl.ownerDocument || null;
-			if (wrapper) {
-				wrapper.classList.toggle("yandex-eq-collapsed", !this.enabled);
-			} else if (doc?.createElement && (eqContainer || eqParent)) {
-				wrapper = doc.createElement("div");
-				wrapper.className = `yandex-native-eq-replacement ${!this.enabled ? "yandex-eq-collapsed" : ""}`;
-				if (eqContainer?.parentNode)
-					eqContainer.parentNode.insertBefore(wrapper, eqContainer);
-				else if (eqParent) eqParent.appendChild(wrapper);
-				wrapper.appendChild(this.createStudio(doc));
-				this.bindStudioEvents(wrapper);
-			}
-			if (wrapper) this.hideNativeElements(modalEl);
-		},
-
-		initNativeModalObserver() {
-			if (
-				typeof document === "undefined" ||
-				!document.body ||
-				this._nativeModalObserverInitialized
-			)
-				return;
-			let scanTimer = null;
-			const scan = () => {
-				document
-					.querySelectorAll(
-						'[class*="QualitySettingsModal_root__"], [role="dialog"][class*="QualitySettingsModal"], [class*="QualitySettingsModal_modalContent__"]',
-					)
-					.forEach((m) => this.replaceNativeModalEqualizer(m));
-			};
-			scan();
-			if (typeof MutationObserver !== "undefined") {
-				this._nativeModalObserverInitialized = true;
-				const observer = new MutationObserver((mutations) => {
-					const relevant = mutations.some((m) =>
-						Array.from(m.addedNodes).some(
-							(n) =>
-								n.nodeType === 1 &&
-								(n.matches?.(
-									'[class*="QualitySettingsModal"], [class*="Equalizer_"]',
-								) ||
-									n.querySelector?.(
-										'[class*="QualitySettingsModal"], [class*="Equalizer_"]',
-									)),
-						),
-					);
-					if (relevant) {
-						if (scanTimer) clearTimeout(scanTimer);
-						scanTimer = setTimeout(scan, 60);
-					}
-				});
-				observer.observe(document.body, {
-					childList: true,
-					subtree: true,
-				});
-			}
-		},
-
-		toggleModal() {
-			const existingModal = document.querySelector(
-				'[class*="QualitySettingsModal_root__"], [role="dialog"][class*="QualitySettingsModal"]',
-			);
-			if (existingModal) {
-				const closeBtn = existingModal.querySelector(
-					'button[aria-label*="Закрыть" i], [class*="closeButton"], [class*="CloseButton"]',
-				);
-				if (closeBtn) {
-					closeBtn.click();
-					return;
-				}
-			}
-			const nativeBtn = findNativeSoundSettingsButton();
-			if (nativeBtn) {
-				nativeBtn.click();
-			}
-		},
-
-		syncUi() {
-			this.initNativeModalObserver();
-		},
 	};
 
-	appYa.equalizer.toggleDesktopModal = function (trigger) {
-		const existing = document.querySelector(".appya-vibe-settings-overlay");
-		if (existing) {
-			existing.__appYaClose?.();
-			return;
-		}
-		const overlay = document.createElement("div");
-		overlay.className = "appya-vibe-settings-overlay";
-		const dialog = document.createElement("div");
-		dialog.className = "appya-vibe-settings-dialog";
-		dialog.setAttribute("role", "dialog");
-		dialog.setAttribute("aria-modal", "true");
-		dialog.setAttribute("aria-label", "Эквалайзер AppYa");
-		dialog.innerHTML = `<div class="appya-vibe-settings-header"><h2>Настройки звука</h2><button type="button" class="appya-vibe-settings-close" aria-label="Закрыть настройки звука">×</button></div><div class="appya-vibe-settings-toggle"><h3>Эквалайзер</h3><button type="button" class="yandex-studio-reset-btn">Сброс</button><button type="button" class="yandex-eq-switch" role="switch"><span class="yandex-eq-switch-track"><span class="yandex-eq-switch-thumb"></span></span></button></div>`;
-		this.syncToggle(dialog.querySelector(".yandex-eq-switch"));
-		dialog.appendChild(this.createStudio());
-		overlay.appendChild(dialog);
-		document.body.appendChild(overlay);
-		this.bindStudioEvents(dialog);
-		const close = () => {
-			document.removeEventListener("keydown", onKeyDown);
-			if (dialog.__appYaOutsidePresetClick) {
-				document.removeEventListener(
-					"click",
-					dialog.__appYaOutsidePresetClick,
-				);
-			}
-			overlay.remove();
-			trigger?.focus?.();
-		};
-		overlay.__appYaClose = close;
-		const onKeyDown = (event) => {
-			if (event.key === "Escape") close();
-		};
-		dialog
-			.querySelector(".appya-vibe-settings-close")
-			.addEventListener("click", close);
-		overlay.addEventListener("click", (event) => {
-			if (event.target === overlay) close();
-		});
-		document.addEventListener("keydown", onKeyDown);
-		dialog.querySelector(".appya-vibe-settings-close")?.focus?.();
-	};
 	appYa.equalizer.init();
 	globalThis.appYaEqualizer = appYa.equalizer;
 	if (typeof module !== "undefined" && module.exports)

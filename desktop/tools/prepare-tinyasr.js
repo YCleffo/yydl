@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { assets } = require("../mod/lyrics-models");
 
 const root = path.resolve(__dirname, "../..");
 const folder = path.join(root, "models/tinyasr");
@@ -10,9 +11,8 @@ const output = path.join(root, "build/desktop/tinyasr.asar");
 const telegram = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/fd84d0d9d53869464859e521b7e783ddae89f056/models/";
 const runtime = "https://raw.githubusercontent.com/dkaraush/tinyasr/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/";
 const files = [
-    ["en-ru-uk.tzf.gz", telegram + "en-ru-uk.tzf.gz", "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"],
-    ["silero_vad.onnx.gz", telegram + "silero_vad.onnx.gz", "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"],
-    ["tinyasr.wasm", runtime + "web/tinyasr.wasm", "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7"],
+    ...Object.entries(assets).map(([name, [, digest]]) => [name,
+        name.endsWith(".wasm") ? runtime + "web/" + name : telegram + name, digest]),
     ["LICENSE.tinyasr", runtime + "LICENSE", "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"],
     ["LICENSE.silero", "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE",
         "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"],
@@ -46,7 +46,7 @@ async function prepare() {
         add(name, bytes);
     }
     add("NOTICE.txt", Buffer.from([
-        "TinyASR by Telegram Messenger, GNU GPL v3. See LICENSE.tinyasr.",
+        "TinyASR (en/ru/uk, ka/hy) and TinyLID by Telegram Messenger, GNU GPL v3. See LICENSE.tinyasr.",
         "https://huggingface.co/TelegramMessenger/TinyASR/tree/fd84d0d9d53869464859e521b7e783ddae89f056",
         "https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0",
         "Silero VAD (MIT, see LICENSE.silero) https://github.com/snakers4/silero-vad",

@@ -41,11 +41,14 @@ test("display settings and window coverage apply per monitor and resume the late
 	const original = require.cache[filename];
 	delete require.cache[filename];
 	let visibility;
+	const stills = [];
 	t.mock.method(childProcess, "spawn", (_exe, [arg]) => {
 		const child = new EventEmitter();
 		child.stdin = new PassThrough();
 		child.stdout = new PassThrough();
+		child.stderr = new PassThrough();
 		if (arg === "/wallpaper-visibility") visibility = child;
+		else if (arg === "/wallpaper-still") stills.push(child);
 		else queueMicrotask(() => child.emit("close", 0));
 		return child;
 	});
@@ -67,10 +70,22 @@ test("display settings and window coverage apply per monitor and resume the late
 	assert.equal(player.query.view, "player");
 	assert.equal(clock.query.view, "clock");
 	assert.ok(windows.every(win => !win.visible), "HTML alone cannot be shown");
+	let captures = 0;
+	player.webContents.capturePage = async () => ({
+		isEmpty: () => false, getScaleFactors: () => [1], getSize: () => ({ width: 2, height: 2 }),
+		toBitmap: () => Buffer.alloc(16, ++captures),
+	});
 	for (const win of windows) win.webContents.emit("ipc-message", {}, "appya:wallpaper:ready");
 	assert.ok(windows.every(win => win.visible));
 	wallpaper.update(sender, null);
 	t.mock.timers.tick(500);
+	await new Promise(setImmediate);
+	assert.equal(stills.length, 1, "one native still host for the direct compositor");
+	const [still] = stills;
+	assert.equal(still.stdin.read(12).readUInt32LE(), process.pid);
+	assert.equal(still.stdin.read(32).readUInt32LE(), 2);
+	assert.deepEqual(still.stdin.read(16), Buffer.alloc(16, 1));
+	still.stdout.write("1");
 	wallpaper.update(sender, { id: "1", title: "First", playing: true });
 	assert.equal(windows.length, 2);
 	assert.ok(windows.every(win => !win.closed));
@@ -89,6 +104,11 @@ test("display settings and window coverage apply per monitor and resume the late
 	wallpaper.update({}, { backdropOnly: true, cover: "avatars.yandex.net/other/%%" });
 	assert.equal(player.messages.length, paints);
 	t.mock.timers.tick(600);
+	await new Promise(setImmediate);
+	assert.equal(stills.length, 1, "covering reuses the same still surface");
+	assert.equal(still.stdin.read(32).readUInt32LE(), 2);
+	assert.deepEqual(still.stdin.read(16), Buffer.alloc(16, 2));
+	still.stdout.write("1");
 	visibility.stdout.write(Buffer.from([0, 1]));
 	const firstReveal = wallpaper.getScreens()[0].resumeRequest;
 	assert.ok(firstReveal > 0);
@@ -129,7 +149,25 @@ test("display settings and window coverage apply per monitor and resume the late
 	assert.ok(windows.slice(2).every((win) => win.closed));
 	wallpaper.update(sender, null);
 	t.mock.timers.tick(3000);
+	assert.ok(!player.closed, "a missing track cannot reveal the OS wallpaper");
+	assert.equal(player.messages.at(-1)[1].playing, false);
+	wallpaper.setSettings({ ...settings, wallpaper: false });
 	assert.ok(player.closed);
+	assert.ok(still.stdin.destroyed);
+	// If we start while maximized, Windows can report coverage before
+	// loadFile and attachment have completed. A static frame is still needed.
+	wallpaper.setSettings(settings);
+	wallpaper.update(sender, { id: "3", title: "Covered from launch", playing: true });
+	visibility.stdout.write(Buffer.from([1, 1]));
+	await new Promise(setImmediate);
+	for (const win of windows.slice(-2)) {
+		assert.equal(win.messages.at(-2)[1].paused, false);
+		assert.equal(win.messages.at(-1)[1].title, "Covered from launch");
+		win.webContents.emit("ipc-message", {}, "appya:wallpaper:ready");
+		assert.ok(win.visible);
+		assert.equal(win.messages.at(-1)[1].paused, true);
+	}
+	assert.ok(wallpaper.getScreens().every(options => options.paused));
 });
 
 test("observation follows the player, ignores stale artist data and stops when disabled", async (t) => {
@@ -243,7 +281,7 @@ test("lyrics follow seeks on pause and upgrade plain text to late timecodes for 
 	progress.value.position = 85;
 	notify();
 	assert.equal(updates.at(-1).title, undefined);
-	assert.equal(lyricIndex(plain, updates.at(-1).position, updates.at(-1).duration), 4);
+	assert.equal(lyricIndex(plain, updates.at(-1).position), -1);
 	Object.assign(sync, { currentTrackId: "8", lines: [
 		{ text: "late", fromSec: 80 }, { text: "first", fromSec: 1 }, { text: "middle", fromSec: 4 },
 	] });
@@ -283,6 +321,75 @@ test("the five lyric slots keep the current line second, with no wrap at either 
 	}
 });
 
+test("provisional plain lyrics stay still until the native intro arrives, using the player's own clock", async t => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const sync = { currentTrackId: 72, isLoading: true };
+	const meta = { id: 72, title: "Пример", isLyricsAvailable: true, isSyncLyricsAvailable: true };
+	const root = {
+		isRootModel: true,
+		sonataState: { isPlaying: true, entityMeta: meta, duration: 260 },
+		trackLyrics: { currentTrackId: 72, isResolved: true, lyrics: "♪\n(Музыка)\nРаз\nДва\nТри\nЧетыре" },
+		fullscreenPlayer: { syncLyrics: sync },
+	};
+	const progress = { value: { position: 0 } };
+	const audio = { currentTime: 32, readyState: 4, playbackRate: 1 };
+	const controller = { state: { playerState: { progress },
+		currentMediaPlayer: { value: { currentAudioElement: { value: audio } } } } };
+	const bar = { __reactFiber$test: { memoizedProps: { value: root },
+		return: { memoizedProps: { value: controller } } } };
+	let change, requests = 0;
+	const updates = [];
+	observePlayer({
+		getSettings: async () => ({ wallpaper: true }),
+		onSettingsChanged(fn) { change = fn; },
+		lookupLyrics: async () => { requests++; },
+		recognizeLyrics: async () => { requests++; },
+		analyzeLyricsAudio: async () => { requests++; },
+		sendWallpaper(value) { updates.push(normalizeUpdate(value)); },
+	}, { querySelector: () => bar, addEventListener() {}, removeEventListener() {} });
+	await new Promise(setImmediate);
+	assert.equal(updates[0].untimed, true);
+	assert.equal(updates[0].lines[0].text, "Раз");
+	assert.equal(updates[0].position, 0);
+	progress.value.position = 3;
+	audio.currentTime = 34;
+	Object.assign(sync, { isLoading: false, isResolved: true, lines: [
+		{ text: "…", fromSec: 0 }, { text: "♪", fromSec: 2 }, { text: "Раз", fromSec: 19.5 },
+		{ text: "Два", fromSec: 24 }, { text: "Три", fromSec: 29 }, { text: "Четыре", fromSec: 36 },
+	] });
+	t.mock.timers.tick(250);
+	const exact = updates.at(-1);
+	assert.equal(exact.untimed, undefined);
+	assert.equal(exact.position, 3);
+	assert.equal(introTime(exact.lines, exact.position), "0:17");
+	assert.equal(lyricIndex(exact.lines, exact.position, 260), -1);
+	sync.lines = sync.lines.slice(2).map(line => ({ ...line, fromSec: line.fromSec + 1 }));
+	t.mock.timers.tick(250);
+	assert.equal(updates.at(-1).lines[0].fromSec, 20.5);
+	assert.equal(requests, 0, "native timecodes never compete with a decoder or catalog");
+	// Plain lyrics can also arrive before the player drops the previous
+	// media element. Its last position must not reach the new timeline.
+	root.sonataState.entityMeta = { id: 73, title: "Другой трек", isLyricsAvailable: true };
+	root.trackLyrics = { currentTrackId: 73, isResolved: true, lyrics: "Текст новой песни" };
+	progress.value.position = 0;
+	audio.currentTime = 187;
+	audio.seeking = true;
+	audio.playbackRate = 2;
+	t.mock.timers.tick(250);
+	assert.equal(updates.at(-1).id, "73");
+	assert.equal(updates.at(-1).position, 0);
+	assert.equal(updates.at(-1).untimed, true);
+	assert.equal(updates.at(-1).playing, true);
+	assert.equal(updates.at(-1).speed, 1);
+	progress.value.position = 2;
+	t.mock.timers.tick(250);
+	assert.equal(updates.at(-1).position, 2);
+	Object.assign(audio, { currentTime: 2.25, seeking: false, playbackRate: 1 });
+	t.mock.timers.tick(250);
+	assert.equal(updates.at(-1).position, 2.25, "keep high resolution for live listening after the handoff");
+	change({ wallpaper: false, externalLyrics: false });
+});
+
 test("intro countdown uses the first timecode and never guesses a time from plain text", () => {
 	const lines = [{ fromSec: 66.25, text: "first" }, { fromSec: 69, text: "second" }];
 	assert.equal(introTime(lines, 1.1), "1:06");
@@ -292,7 +399,7 @@ test("intro countdown uses the first timecode and never guesses a time from plai
 	assert.deepEqual(lyricWindow(lines, -1, "0:01").map(row => row.text), ["...", "0:01", "first", "second", ""]);
 	assert.equal(nextLyricTime(lines, -1, 200), 66.25);
 	assert.equal(nextLyricTime(lines, 1, 200), Infinity);
-	assert.equal(nextLyricTime([{ text: "a" }, { text: "b" }], 0, 60), 30);
+	assert.equal(nextLyricTime([{ text: "a" }, { text: "b" }], 0), Infinity);
 	assert.equal(lyricIndex([...lines, { fromSec: 69, text: "last" }], 69, 200), 2);
 });
 
@@ -310,8 +417,13 @@ test("the strip fits ten lines beyond the viewport and never remeasures the visi
 	const measured = [], moves = [];
 	const context = { measureText(text) { measured.push(text); return { width: 900 }; } };
 	function element() {
+		const classes = new Set();
 		return {
-			style: {}, dataset: {}, children: [], classList: { toggle() {}, add() {} },
+			style: {}, dataset: {}, children: [], classList: {
+				toggle(name, active) { if (active) classes.add(name); else classes.delete(name); },
+				add: name => classes.add(name),
+				contains: name => classes.has(name),
+			},
 			get firstChild() { return this.children[0]; },
 			appendChild(child) { this.children.push(child); child.parent = this; },
 			replaceChildren(...nodes) { this.children = []; nodes.forEach(child => this.appendChild(child)); },
@@ -412,14 +524,11 @@ test("a named wave uses the active station chip even if the session still has a 
     assert.equal(source(), "Подборка");
 });
 
-test("plain lyrics move with the playback fraction and clamp at both ends", () => {
+test("plain lyrics never guess the current line from the playback fraction", () => {
 	const rows = lyricRows({ text: "  a \r\nb\n\n c\rd\ne\n" });
 	assert.deepEqual(rows.map(row => row.text), ["a", "b", "c", "d", "e"]);
-	assert.equal(lyricIndex(rows, 104, 353), 1);
-	assert.equal(lyricIndex(rows, 353, 353), 4);
-	assert.equal(lyricIndex(rows, 0, 353), 0);
-	assert.equal(lyricIndex(rows, 100, 0), 0);
-	assert.equal(lyricIndex([], 1, 2), -1);
+	for (const position of [0, 104, 353]) assert.equal(lyricIndex(rows, position), -1);
+	assert.equal(lyricIndex([], 1), -1);
 });
 
 test("failed sync request retries once, without hiding plain text or reloading a resolved track", t => {
@@ -741,6 +850,39 @@ test("revealing the same track preserves source, artist and lyrics and publishes
 	assert.equal(updates.at(-1).title, "Next");
 	assert.equal(updates.at(-1).lyrics, null);
 	assert.equal(updates.at(-1).listeners, undefined);
+	change([]);
+});
+
+test("a reveal request survives an empty player until its first complete track snapshot", async t => {
+	t.mock.timers.enable({ apis: ["setInterval", "Date"] });
+	const updates = [];
+	const state = { entityMeta: { id: "8", title: "First" }, position: 11, duration: 96 };
+	const root = { isRootModel: true, sonataState: state };
+	const bar = { __reactFiber$test: { memoizedProps: { value: root } } };
+	let change;
+	observePlayer({
+		getSettings: async () => ({ wallpaper: true, wallpaperScreens: [{ view: "player" }] }),
+		onSettingsChanged() {},
+		onWallpaperScreensChanged(fn) { change = fn; },
+		sendWallpaper(value) { updates.push(value); },
+	}, { querySelector: () => bar, addEventListener() {}, removeEventListener() {} });
+	await new Promise(setImmediate);
+	assert.equal(updates[0].title, "First");
+	for (const [request, missing] of [[1, 1000], [2, 4500]]) {
+		change([{ view: "player", paused: true }]);
+		state.entityMeta = null;
+		change([{ view: "player", resumeRequest: request }]);
+		t.mock.timers.tick(missing);
+		assert.equal(updates.at(-1), null);
+		const count = updates.length;
+		state.entityMeta = { id: "8", title: "First" };
+		state.position += 20;
+		t.mock.timers.tick(1000);
+		assert.equal(updates.length, count + 1);
+		assert.equal(updates.at(-1).title, "First");
+		assert.equal(updates.at(-1).position, state.position);
+		assert.equal(updates.at(-1).resumeRequest, request);
+	}
 	change([]);
 });
 

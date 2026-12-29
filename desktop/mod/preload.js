@@ -17,6 +17,11 @@ function isTrustedOrigin() {
 
 if (isTrustedOrigin()) {
     const recognizeLyrics = frame => ipcRenderer.invoke("appya:lyrics:recognize", frame);
+    const analyze = createAudioAnalyzer(id => ipcRenderer.invoke("appya:lyrics:audio", id), recognizeLyrics);
+    ipcRenderer.on("appya:settings:changed-event", (_event, settings) => {
+        if (!settings.externalLyrics || !settings.lyricsAnalysis) analyze.clear();
+    });
+    ipcRenderer.on("appya:lyrics:available", (_event, id) => analyze.clear(id));
     const bridge = {
         getAuthStatus: () => ipcRenderer.invoke("appya:auth:status"),
         startOAuth: () => ipcRenderer.invoke("appya:auth:start"),
@@ -37,7 +42,7 @@ if (isTrustedOrigin()) {
             };
         },
         recognizeLyrics,
-        analyzeLyricsAudio: createAudioAnalyzer(id => ipcRenderer.invoke("appya:lyrics:audio", id), recognizeLyrics),
+        analyzeLyricsAudio: (request, report) => analyze(request, report),
         onLyricsAudioReady: callback => {
             if (typeof callback !== "function") return () => {};
             const listener = (_event, id) => callback(id);

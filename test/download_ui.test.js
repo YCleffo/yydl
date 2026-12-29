@@ -1,4 +1,7 @@
-const { test, describe, beforeEach } = require("node:test");
+const { test, describe, beforeEach, before } = require("node:test");
+const { compileEmbedded } = require("./helpers/embedded.js");
+let embedded;
+before(async () => { embedded = await compileEmbedded(); });
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -8,18 +11,20 @@ const vm = require("node:vm");
 function loadPageModules() {
 	const rootDir = path.resolve(__dirname, "..");
 	const order = [
-		"js/core/icons.js",
+		"ui/injected/icons.js",
 		"js/core/media.js",
-		"js/core/ui.js",
+		"ui/injected/actions.js",
 		"js/core/job-state.js",
 		"js/sites/yandex/download-common.js",
 		"js/sites/yandex/player-dom.js",
-		"js/sites/yandex/download-ui.js",
+		"ui/injected/yandex/downloads.js",
 		"js/sites/yandex/equalizer.js",
-		"js/sites/yandex/player-ui.js",
+		"ui/injected/yandex/equalizer.js",
+		"ui/injected/yandex/player.js",
 		"js/sites/yandex/main.js",
 	];
 	globalThis.appYa = {};
+	globalThis.loadAppYaUI = embedded.load();
 	delete globalThis.__APPYA_YANDEX_EQUALIZER_INITIALIZED__;
 	for (const rel of order) {
 		const fullPath = path.resolve(rootDir, rel);
@@ -37,15 +42,16 @@ describe("Universal Native Download UI Tests", () => {
 	let appYa;
 	let dispatchedEvents;
 
-	test("labels and saved preset names stay text in menus, buttons and the studio", () => {
+	test("labels and saved preset names stay text in menus, buttons and the studio", async () => {
 		const label = 'A & B <strong>mix</strong> "live"';
 		const item = appYa.createDownloadMenuItem({ label, type: "track" });
 		const button = globalThis.appYaCore.createActionButton();
 		globalThis.appYaCore.setDownloadButtonState(button, "downloading", { label });
 		appYa.equalizer.saveCustomPreset(label);
-		const studio = appYa.equalizer.createStudio();
+		appYa.equalizer.toggleDesktopModal();
+		const studio = document.querySelector(".yandex-studio-eq-root");
+		await studio.querySelector(".yandex-studio-preset-trigger").click();
 		const menu = studio.querySelector(".yandex-studio-presets-menu");
-		appYa.equalizer.renderPresetMenuItems(menu);
 		for (const node of [item, button, studio.querySelector(".yandex-studio-preset-text"),
 			menu.querySelector(".yandex-eq-preset-active").querySelector("span")]) {
 			assert.equal(node.textContent, label);
@@ -53,6 +59,7 @@ describe("Universal Native Download UI Tests", () => {
 		}
 		assert.ok(button.querySelector(".yyidl-download-spinner"));
 		assert.equal(menu.querySelector(".yandex-preset-del").dataset.delId, appYa.equalizer.presetId);
+		appYa.equalizer.toggleDesktopModal();
 	});
 
 	beforeEach(() => {
@@ -864,13 +871,10 @@ describe("Universal Native Download UI Tests", () => {
 		assert.equal(JSON.stringify(messages).includes("token"), false);
 	});
 
-	test("Test 62: Auth card in popup includes auth-actions with gap and popup buttons have spacing", () => {
-		const css = fs.readFileSync(
-			path.resolve(__dirname, "../html/popup.css"),
-			"utf8",
-		);
-		assert.match(css, /\.auth-actions\s*\{[^}]*gap:\s*8px/);
-		assert.match(css, /\.auth-card\s+\.button\s*\{[^}]*flex-grow:\s*1/);
+	test("Test 62: Popup action layout keeps spacing and a full-width primary action", () => {
+		const css = fs.readFileSync(path.resolve(__dirname, "../ui/popup/popup.css"), "utf8");
+		assert.match(css, /\.actions\s*\{[^}]*gap:\s*8px/);
+		assert.match(css, /\.actions \.au-btn:first-child\s*\{[^}]*flex-basis:\s*100%/);
 	});
 
 	test("Test 63: Vibe Radio Modal strictly deduplicates stations and moods without repeats", () => {
@@ -1174,7 +1178,9 @@ describe("Universal Native Download UI Tests", () => {
 		const switchBtn = dialog.querySelector(".yandex-eq-switch");
 		assert.ok(switchBtn);
 		assert.equal(switchBtn.getAttribute("aria-label"), "Выключить эквалайзер");
-		await switchBtn.click();
+		switchBtn.checked = false;
+		switchBtn.dispatchEvent({ type: "change", target: switchBtn });
+		await Promise.resolve();
 		assert.equal(appYa.equalizer.enabled, false);
 		assert.equal(switchBtn.getAttribute("aria-checked"), "false");
 		assert.equal(switchBtn.getAttribute("aria-label"), "Включить эквалайзер");

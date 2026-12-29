@@ -1,4 +1,7 @@
-const { test, describe, beforeEach } = require("node:test");
+const { test, describe, beforeEach, before } = require("node:test");
+const { compileEmbedded } = require("../../test/helpers/embedded.js");
+let embedded;
+before(async () => { embedded = await compileEmbedded("desktop"); });
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
@@ -18,6 +21,7 @@ describe("Universal Native Download UI Tests", () => {
 		notifyDocumentMutation = null;
 
 		mockDoc = setupPlayerDom();
+		globalThis.loadAppYaUI = embedded.load();
 
 		global.requestAnimationFrame = (cb) => {
 			cb();
@@ -1428,7 +1432,7 @@ describe("Universal Native Download UI Tests", () => {
 		if (closeBtn) closeBtn.click();
 	});
 
-	test("Missing native stations show an empty state and leave no stale modal listeners", () => {
+	test("Missing native stations show an empty state and leave no stale modal listeners", async () => {
 		let tick;
 		const realInterval = global.setInterval;
 		const realClear = global.clearInterval;
@@ -1441,6 +1445,7 @@ describe("Universal Native Download UI Tests", () => {
 		try {
 			appYa.openVibeRadioModal();
 			for (let i = 0; i < 50; i++) tick();
+			await Promise.resolve();
 			assert.equal(document.querySelectorAll(".yandex-radio-item").length, 0);
 			assert.match(document.querySelector(".yandex-radio-modal-empty").textContent, /Станции не загрузились/);
 			assert.equal(window._listeners.keydown.length, initialKeyListeners + 1);
@@ -1454,15 +1459,25 @@ describe("Universal Native Download UI Tests", () => {
 		}
 	});
 
-	test("Navbar: Settings item placed under Collection item and toggles active state", async () => {
+	test("Navbar: Settings item placed under Collection item and toggles active state", async t => {
 		document.body.innerHTML = "";
 
-		global.window.appYaDesktop.getAuthStatus = async () => ({
-			authorized: true,
+		// Isolate the navbar adapter. The compiled Vue dialog is exercised with a real DOM.
+		const previous = global.loadAppYaUI;
+		t.after(() => {
+			if (previous) global.loadAppYaUI = previous;
+			else delete global.loadAppYaUI;
 		});
-		global.window.appYaDesktop.getSettings = async () => ({
-			audioQuality: "lossless",
-			downloadCount: 4,
+		global.loadAppYaUI = () => ({
+			openSettings({ bridge, sync }) {
+				assert.equal(bridge, global.window.appYaDesktop);
+				const root = new MockElement("DIV", { className: "appYa-modal-overlay" });
+				const close = new MockElement("BUTTON", { className: "appYa-modal-close" });
+				close.addEventListener("click", () => { root.remove(); sync(); });
+				root.appendChild(close);
+				document.body.appendChild(root);
+				sync();
+			},
 		});
 
 		const navGroup = new MockElement("UL", {

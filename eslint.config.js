@@ -1,11 +1,13 @@
 "use strict";
 
 const globals = require("globals");
+const vue = require("eslint-plugin-vue");
 
 module.exports = [
+    ...vue.configs["flat/essential"],
     { ignores: ["build/**", "dist/**", ".cache/**", "js/vendor/**", "js/generated/**", "js/sites/youtube/progressive.js"] },
     {
-        files: ["**/*.{js,mjs}"],
+        files: ["**/*.{js,mjs,vue}"],
         languageOptions: { sourceType: "commonjs", globals: globals.node },
         rules: {
             "no-undef": "error",
@@ -48,7 +50,7 @@ module.exports = [
         },
     },
     {
-        files: ["js/**/*.js", "desktop/mod/{renderer,taskbar-player,wallpaper-player,wallpaper-view,lyrics-panel,lyrics-timing,lyrics-local}.js"],
+        files: ["js/**/*.js", "ui/injected/**/*.js", "desktop/mod/{renderer,taskbar-player,wallpaper-player,wallpaper-view,lyrics-panel,lyrics-timing,lyrics-local}.js"],
         languageOptions: {
             sourceType: "script",
             globals: {
@@ -58,6 +60,19 @@ module.exports = [
             },
         },
     },
+    {
+        files: ["ui/**/*.{js,vue}"],
+        ignores: ["ui/injected/**/*.js"],
+        languageOptions: {
+            sourceType: "module",
+            globals: {
+                ...Object.fromEntries(Object.keys(globals.node).map(key => [key, "off"])),
+                ...globals.browser, ...globals.webextensions,
+            },
+        },
+        rules: { "vue/no-v-html": "error", "vue/no-unused-refs": "error" },
+    },
+    { files: ["desktop/mod/{renderer,lyrics-panel}.js", "ui/injected/yandex/*.js"], languageOptions: { globals: { loadAppYaUI: "readonly" } } },
     { files: ["js/service_worker.js"], languageOptions: { globals: { importScripts: "readonly" } } },
     { files: ["js/sites/yandex/equalizer.js"], languageOptions: { globals: {
         AudioWorkletProcessor: "readonly", sampleRate: "readonly", registerProcessor: "readonly",

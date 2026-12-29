@@ -28,6 +28,12 @@ const track = {
     lines: Array.from({ length: 60 }, (_, i) => ({ text: "Строка " + i, fromSec: 5 + i * 2 })),
 };
 
+function savePreview(name, image) {
+    const folder = path.resolve(profile, "../vue");
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "desktop-" + name + ".png"), image.toPNG());
+}
+
 function probeCoverage(displays) {
     if (process.platform !== "win32" || !fs.existsSync(exe)) return;
     const input = Buffer.alloc(displays.length * 8);
@@ -81,9 +87,12 @@ async function makeWindow(view, partition) {
         draw(position, playing, patch) {
             wc.send("appya:wallpaper:draw", { ...track, position, playing, ...patch });
         },
+        queue: items => wc.send("appya:wallpaper:draw", { id: track.id, queue: items }),
+        levels: values => wc.send("appya:wallpaper:draw", { id: track.id, levels: values }),
         frames: () => frames,
         ready: () => ready,
         read: js => wc.executeJavaScript(js),
+        capture: rect => wc.capturePage(rect),
         async pixels() {
             const image = await wc.capturePage();
             assert.ok(!image.isEmpty());
@@ -176,6 +185,558 @@ async function verifyClock(clock) {
     console.log("OK:", count, "clock layouts and independent visibility toggles");
 }
 
+// Read the actual painted columns as well as CSS geometry. A fractional box
+// or a composited transform can change pixel coverage without changing width.
+function paintedColumns(image, rect, viewport) {
+    const scaleFactor = image.getScaleFactors()[0];
+    const { width, height } = image.getSize(scaleFactor);
+    const rgba = image.toBitmap({ scaleFactor });
+    const columns = [];
+    // Fractionally scaled capturePage(rect) can resample the small region.
+    // Inspect the matching pixels of the full surface at its native resolution.
+    const scale = width / viewport;
+    for (let x = Math.floor(rect.x * scale); x < (rect.x + rect.width) * scale; ++x) {
+        let lit = false;
+        for (let y = Math.floor(rect.y * scale); y < Math.min(height, (rect.y + rect.height) * scale) && !lit; ++y) {
+            const i = 4 * (y * width + x);
+            lit = Math.min(rgba[i], rgba[i + 1], rgba[i + 2]) >= 155;
+        }
+        if (!lit) continue;
+        const last = columns.at(-1);
+        if (last && last.x + last.width === x) last.width++;
+        else columns.push({ x, width: 1 });
+    }
+    return columns;
+}
+
+async function verifyMeter(clock) {
+    const bounds = selector => clock.read(`(() => {
+        const r = document.querySelector("${selector}").getBoundingClientRect();
+        const x = Math.floor(r.left)-2, y = Math.floor(r.top)-2;
+        return { x, y, width: Math.ceil(r.right)-x+2, height: Math.ceil(r.bottom)-y+2 };
+    })()`);
+    const measure = () => clock.read(`[...document.querySelectorAll("#meter i")].map(bar => {
+        const {x,width,height,bottom} = bar.getBoundingClientRect();
+        return { x, width, height, bottom, transform: getComputedStyle(bar).transform };
+    })`);
+    const motion = !await clock.read('matchMedia("(prefers-reduced-motion: reduce)").matches');
+    for (const [width, height] of [[1920,1080],[1366,768],[390,844]]) {
+        clock.resize(width, height);
+        clock.settings(false, { animation: "drift", queue: true });
+        clock.draw(11, true, { liked: true });
+        await delay(420);
+        const base = await measure();
+        const rect = await bounds("#meter");
+        let pixels;
+        assert.equal(base.length, 3);
+        assert.ok(base.every(bar => bar.width === base[0].width && bar.width >= 2), JSON.stringify(base));
+        const [viewport, ratio] = await clock.read("[innerWidth, devicePixelRatio]");
+        for (const values of [[.06,1,.5],[1,.5,.1],[.5,.15,1]]) {
+            clock.levels(values);
+            // Sample in motion, then wait for Chromium's actual transition
+            // instead of assuming its first frame ran as soon as IPC arrived.
+            for (const settled of [false, true]) {
+                if (!settled) await delay(36);
+                else await clock.read(`(async () => {
+                    const meter = document.querySelector("#meter");
+                    const effects = meter.getAnimations({ subtree: true });
+                    await Promise.all(effects.map(effect => effect.finished));
+                    await new Promise(requestAnimationFrame);
+                })()`);
+                const next = await measure();
+                for (const [i, bar] of next.entries()) {
+                    assert.equal(bar.width,base[i].width);
+                    assert.equal(bar.x,base[i].x);
+                    // DOMRect adds two fractional floats for bottom at 125–175% DPI.
+                    assert.ok(Math.abs(bar.bottom - base[i].bottom) < .001);
+                    assert.equal(bar.transform,"none");
+                }
+                if (!settled) continue;
+                if (motion) {
+                    const heights = next.map(bar => bar.height);
+                    assert.equal(Math.max(...heights), next[values.indexOf(1)].height);
+                    assert.ok(Math.max(...heights) > 2 * Math.min(...heights), JSON.stringify({ values, heights, ratio }));
+                    const full = await clock.read('document.querySelector("#meter").getBoundingClientRect().height');
+                    assert.ok(Math.abs(Math.max(...heights) - full) < .01, "peak reaches the full meter height");
+                }
+                const columns = paintedColumns(await clock.capture(), rect, viewport);
+                assert.equal(columns.length, 3, JSON.stringify(columns));
+                assert.ok(columns.every(col => col.width === Math.round(base[0].width * ratio)), JSON.stringify(columns));
+                assert.equal(columns[1].x - columns[0].x, columns[2].x - columns[1].x, "spacing in device pixels");
+                if (!pixels) pixels = columns;
+                else assert.deepEqual(columns, pixels);
+                if (height === 1080) {
+                    const row = await clock.capture(await bounds("#queue [aria-current]"));
+                    savePreview("meter-" + values.indexOf(1), row);
+                }
+            }
+        }
+        if (process.argv.includes("--meter")) console.log(width, height, ratio, pixels);
+    }
+    console.log("OK: three bars with stable pixel columns and changing heights at 1080p, 768p and 844p");
+}
+
+async function verifyQueueMotion(clock) {
+    const list = (a, b, c) => [a, b, c].map((id, i) => ({
+        id, offset: [-1, 1, 2][i], title: id, artist: track.artist, cover: track.cover,
+    })).filter(item => item.id);
+    clock.settings(false, { animation: "static" });
+    clock.draw(11, false, { queue: list("before", "first", "second") });
+    await clock.read(`window.slot = n => document.querySelectorAll("#queue li")[n].querySelector(".track:not([aria-hidden])");
+        window.moved = slot(3); window.still = slot(1); true`);
+    clock.settings(false, { animation: "drift" });
+    clock.queue(list("before", "second", "third"));
+    assert.equal(await clock.read("moved === slot(2) && still === slot(1)"), true);
+    if (!await clock.read('matchMedia("(prefers-reduced-motion: reduce)").matches')) {
+        assert.ok(await clock.read('moved.getAnimations().length > 0 && !still.getAnimations().length'));
+    }
+    clock.queue(list("older", "new", "second"));
+    clock.queue(list("older", "second", "new"));
+    clock.queue(list("older", "second"));
+    await delay(550);
+    assert.equal(await clock.read("moved === slot(2) && still === slot(1) && !slot(3)"), true);
+    assert.equal(await clock.read('document.querySelectorAll("#queue .track").length'), 3);
+    clock.settings(false, { animation: "static" });
+    clock.queue([]);
+    assert.equal(await clock.read('document.querySelectorAll("#queue .track").length'), 1);
+    console.log("OK: live queue edits reuse moving tracks, pin current and clear all outgoing rows");
+}
+
+// A deliberately small facsimile of the client's modal. Only the host creates
+// the cover, metadata, transport and queue. AppYa owns the additional column.
+async function verifyFullscreen(win, run, capture) {
+    win.setContentSize(1600, 900);
+    await run(`
+        window.full = trackModel.fullscreenPlayer;
+        const theme = document.createElement('style');
+        theme.textContent = [
+            '.fixture-full {position:fixed;inset:0;display:flex;z-index:1900;color:white;background:#4a221a;',
+            '--fullscreen-player-height-px:510px;--fullscreen-player-content-size-px:482px;--fullscreen-player-poster-size-px:400px}',
+            '.fixture-poster {position:absolute;width:var(--fullscreen-player-content-size-px);display:grid;justify-items:center;',
+            'transform:translate(calc(50vw - 241px),calc(50vh - 255px));transition:transform .26s}',
+            '.fixture-art {position:relative;width:var(--fullscreen-player-poster-size-px);aspect-ratio:1;border-radius:10px;',
+            'overflow:hidden;box-shadow:0 12px 24px #17080460;background:radial-gradient(circle at 54% 46%,#ffc586 0 17%,transparent 17.4%),',
+            'linear-gradient(180deg,#643131,#cc5c3c 47%,#301916 73%)}',
+            '.fixture-art:before,.fixture-art:after {content:"";position:absolute;inset:15% -40% -50%;background:#49211c;',
+            'transform:rotate(20deg);border-radius:52% 42% 0 0;top:56%}',
+            '.fixture-art:after {transform:rotate(-18deg);background:#241618;top:63%}',
+            '.fixture-meta {display:grid;gap:4px;padding-top:24px;text-align:center}',
+            '.fixture-meta span {opacity:.55}',
+            '.fixture-meta i {height:4px;width:100%;margin-top:16px;border-radius:5px;background:linear-gradient(to right,#fff 40%,#ffffff21 40%)}',
+            '.fixture-controls {position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);opacity:0;z-index:2}',
+            '.fixture-collapse {position:absolute;top:32px;right:36px;border:0;border-radius:50%;background:#ffffff16;color:white;width:48px;height:48px;font-size:26px}'
+        ].join('');
+        document.head.append(theme);
+        window.nativePlayer = document.createElement('section');
+        nativePlayer.className = 'FullscreenPlayerDesktopContent_root__test fixture-full';
+        nativePlayer.innerHTML = '<div class="FullscreenPlayerDesktopContent_fullscreenContent__test fixture-poster">' +
+            '<div class="fixture-art"><div class="FullscreenPlayerDesktopControls_root__test fixture-controls">' +
+            '<button class="FullscreenPlayerDesktopControls_playQueueButton__test">Очередь</button></div></div>' +
+            '<div class="FullscreenPlayerDesktopContent_meta__test fixture-meta"><strong>Тест</strong><span>Студия</span><i></i></div>' +
+            '</div><button class="fixture-collapse" aria-label="Свернуть">⌄</button>';
+        full.showFullscreenPlayerModal = () => { full.isOpened = true; document.body.append(nativePlayer); };
+        full.hidePlayQueue = () => { full.isPlayQueueMode = false; };
+        full.showSyncLyrics = () => { full.isSyncLyricsMode = true; };
+        nativePlayer.querySelector('[class*=playQueueButton]').onclick = () => { full.isPlayQueueMode = true; };
+        nativePlayer.querySelector('.fixture-collapse').onclick = () => { full.isOpened = false; nativePlayer.remove(); };
+        window.originalPoster = nativePlayer.firstElementChild;
+        true;
+    `);
+    await delay(350);
+    await run('clickTest(".appYa-lyrics-expand")');
+    await delay(480);
+    const inspect = () => run(`(() => {
+        const line = one(".appYa-lyric-line[aria-current=true]");
+        const area = one(".appYa-song-scroll")?.getBoundingClientRect();
+        const rect = line?.getBoundingClientRect();
+        const cover = one(".fixture-art")?.getBoundingClientRect();
+        return {
+            host: originalPoster === nativePlayer.firstElementChild && full.isOpened,
+            split: nativePlayer.hasAttribute("data-appya-split"),
+            buttons: document.querySelectorAll(".appYa-fullscreen-lyrics-button").length,
+            text: line?.textContent,
+            centered: Math.abs(rect?.top + rect?.height/2 - area?.top - .48 * area?.height) <= 2,
+            layout: cover?.left > 0 && cover?.right < area?.left && area?.right <= innerWidth,
+            miniHidden: one(".appYa-lyrics")?.hidden,
+        };
+    })()`);
+    const expected = { host: true, split: true, buttons: 1, text: "Тестовая строка 0", centered: true, layout: true, miniHidden: true };
+    assert.deepEqual(await inspect(), expected);
+    await run('document.querySelectorAll(".appYa-lyric-line")[4].click()');
+    await delay(440);
+    assert.equal(await run("trackModel.sonataState.position"), 40.01);
+    expected.text = "Тестовая строка 4";
+    assert.deepEqual(await inspect(), expected);
+    await run('window.savedMeta = trackModel.sonataState.entityMeta; trackModel.sonataState.entityMeta = null; true');
+    await delay(800);
+    assert.deepEqual(await inspect(), expected, "hold the screen while the client temporarily loses metadata");
+    await run('trackModel.sonataState.entityMeta = savedMeta; true');
+    await delay(380);
+    assert.deepEqual(await inspect(), expected, "restoring the same song must not reopen or refetch it");
+    await run('one(".appYa-full-lyrics").remove(); one(".appYa-fullscreen-lyrics-button").remove(); true');
+    await delay(550);
+    assert.deepEqual(await inspect(), expected, "reattach after host reconciliation in an unchanged player root");
+    await capture("lyrics");
+    await run('one(".appYa-song-scroll").dispatchEvent(new WheelEvent("wheel"));true');
+    assert.equal(await run('one(".appYa-full-lyrics footer button").textContent'), "К текущей строке");
+    await run('clickTest(".appYa-full-lyrics footer button")');
+    assert.equal(await run('one(".appYa-full-lyrics footer > button:last-child").title'), "Скрыть текст");
+    win.setContentSize(780, 740);
+    await delay(400);
+    assert.deepEqual(await inspect(), expected);
+    await capture("lyrics-small");
+    await run('clickTest("[class*=playQueueButton]")');
+    assert.equal(await run('one(".appYa-full-lyrics") === null && !nativePlayer.hasAttribute("data-appya-split") && full.isPlayQueueMode'), true);
+    await run('clickTest(".appYa-fullscreen-lyrics-button")');
+    assert.equal(await run('!full.isPlayQueueMode && !!one(".appYa-full-lyrics")'), true);
+    await run('clickTest(".fixture-collapse")');
+    await delay(350);
+    assert.equal(await run('!nativePlayer.hasAttribute("data-appya-split") && !nativePlayer.querySelector(".appYa-full-lyrics")'), true);
+    await run('full.showFullscreenPlayerModal()');
+    await delay(350);
+    assert.equal(await run('!!one(".appYa-full-lyrics") && !!one(".appYa-fullscreen-lyrics-button")'), true,
+        "opening the native player directly must also reveal the text");
+    await run('clickTest(".appYa-fullscreen-lyrics-button")');
+    assert.equal(await run('!one(".appYa-full-lyrics")'), true);
+    await run('clickTest(".appYa-fullscreen-lyrics-button")');
+    await run('window.savedHandoff = full.showSyncLyrics; full.showSyncLyrics = () => {};true');
+    await run('full.syncLyrics = {currentTrackId:"8",isResolved:true,lines:[{text:"Тест",fromSec:0}]};true');
+    await delay(350);
+    assert.equal(await run('one(".appYa-lyric-line[aria-current=true]")?.textContent'), "Тест",
+        "do not remove a working screen if the native player refuses to enter sync mode");
+    await run('full.showSyncLyrics = savedHandoff; true');
+    await delay(350);
+    assert.equal(await run('full.isSyncLyricsMode && !one(".appYa-full-lyrics") && !one(".appYa-fullscreen-lyrics-button") && !nativePlayer.hasAttribute("data-appya-split")'), true);
+    await run('clickTest(".fixture-collapse"); full.isSyncLyricsMode = false; true');
+    console.log("OK: native fullscreen, center, seek, manual scroll, queue, resize, close, reopen and native handoff");
+}
+
+async function verifyArmenian(win, run, capture, player) {
+    // Original nonsong sentences. No catalog, streaming service or account required.
+    const rows = [
+        "Բարև ձեզ։", "Այսօր լավ եղանակ է։", "Արև և ջուր", "Հայերեն բառեր", "Երևան", "Ո՞վ է սա։",
+        "Կապույտ երկինք", "Մեր քաղաքը", "Գիրք և մատիտ", "Սպիտակ թուղթ",
+    ];
+    const value = require("../mod/lyrics-text").addReadings({ draft: true, provider: "TinyASR · черновик",
+        lines: rows.map((text, i) => ({ text, fromSec: i * 10 })) });
+    win.setContentSize(1000, 800);
+    await run(`
+        window.hyShow = appYaCreateLyricsPanel(document, {fullscreen: () => full, seek: async () => true});
+        window.hyTrack = {id:"8", position:42, duration:100, speed:1, playing:false};
+        window.hyDraft = ${JSON.stringify(value)};
+        window.hySearch = { draft: {selection:"auto"}, run(){}, chooseLanguage(code){ this.draft.selection = code; } };
+        hyShow(hyTrack, null, null, null, null, hySearch);
+        true;
+    `);
+    await run('clickTest(".appYa-lyrics-trigger")');
+    await run('editTest("vocalLanguage", "hy")');
+    assert.equal(await run("hySearch.draft.selection"), "hy");
+    await run("hyShow(hyTrack, hyDraft, null, null, null, hySearch)");
+    await delay(240);
+    const active = ".appYa-lyrics p[aria-current]";
+    assert.equal(await run('one("' + active + ' [lang=hy]").textContent'), "Երևան");
+    assert.equal(await run('one("' + active + ' [lang=ru]").textContent'), "Ереван");
+    assert.equal(await run('one(".appYa-lyrics .appYa-vocal select").value'), "hy");
+    await capture("hy-mini");
+    player.draw(42, false, { lines: value.lines, id: "hy-test", lyricsProvider: value.provider });
+    await delay(230);
+    assert.deepEqual(await player.read(`[...document.querySelectorAll("#lyrics p.active span")].map(node=>node.textContent)`),
+        ["Երևան", "Ереван"]);
+    assert.equal(await player.read('document.getElementById("lyrics").scrollHeight <= document.getElementById("lyrics").clientHeight + 1'), true);
+    await run('clickTest(".appYa-lyrics-expand")');
+    for (const [width, height] of [[1600, 900], [780, 740]]) {
+        win.setContentSize(width, height);
+        await delay(460);
+        const info = await run(`(() => {
+            const row = one(".appYa-lyric-line[aria-current=true]");
+            const footer = one(".appYa-full-lyrics footer");
+            const box = row.getBoundingClientRect();
+            const view = one(".appYa-song-scroll").getBoundingClientRect();
+            return [row.querySelector(".appYa-reading").textContent,
+                Math.abs(box.top + box.height / 2 - view.top - view.height * .48) < 2,
+                footer.scrollWidth <= footer.clientWidth + 1, footer.getBoundingClientRect().bottom <= innerHeight,
+                [...footer.children].every(node => node.getBoundingClientRect().bottom < innerHeight)];
+        })()`);
+        assert.deepEqual(info, ["Ереван", true, true, true, true]);
+        await capture("hy-" + width);
+    }
+    await run('clickTest(".appYa-full-lyrics .appYa-toggle-reading")');
+    assert.equal(await run('!!one(".appYa-full-lyrics .appYa-reading")'), false);
+    await run('clickTest(".appYa-full-lyrics .appYa-toggle-reading")');
+    await run(`
+        window.hyScroller = document.createElement('div');
+        hyScroller.className = 'SyncLyricsScroller_root__test';
+        window.hySpan = hyScroller.appendChild(document.createElement('span'));
+        hySpan.className = 'SyncLyricsLine_root__test';
+        hySpan.textContent = "Երևան";
+        nativePlayer.appendChild(hyScroller);
+        hyShow(hyTrack, {lines:hyDraft.lines, hasReadings:true});
+        true;
+    `);
+    assert.equal(await run('full.isSyncLyricsMode && !one(".appYa-full-lyrics") && hySpan.dataset.appyaReading'), "Ереван");
+    assert.equal(await run('getComputedStyle(hySpan,"::after").content'), '"Ереван"');
+    await run('hySpan.textContent = "Другой текст"');
+    assert.equal(await run('hySpan.hasAttribute("data-appya-reading")'), false);
+    await run('hySpan.textContent = "Ո՞վ է սա։"');
+    assert.equal(await run('hySpan.dataset.appyaReading'), "Ов э са?");
+    await run('hyShow(null, null); true');
+    assert.equal(await run('hySpan.hasAttribute("data-appya-reading")'), false);
+    await run('hyScroller.remove(); clickTest(".fixture-collapse"); full.isSyncLyricsMode = false; true');
+    console.log("OK: Armenian selection, paired originals and readings, compact, fullscreen, wallpaper, native line reuse and cleanup");
+}
+
+async function verifyHeldOpening(win, run, capture) {
+    win.setContentSize(1300, 810);
+    await run(`
+        appYaDesktop.recognizeLyrics = async () => [];
+        appYaDesktop.analyzeLyricsAudio = (_query, report) => new Promise(resolve => {
+            window.reportIntro = report;
+            window.finishIntro = resolve;
+        });
+        window.linesTest = ["Первая учебная фраза", "Вторая строчка примера", "Третья строка проверки",
+            ...Array.from({length:17}, (_, i) => "Продолжение примера " + i)];
+        window.wordsTest = (index, start) => linesTest[index].split(" ").map((text, n) =>
+            ({text, start: start + n * .4, end: start + n * .4 + .3}));
+        trackModel.trackLyrics = {currentTrackId:73, isResolved:true, lyrics:linesTest.join("\\n")};
+        trackModel.sonataState.position = 0;
+        trackModel.sonataState.entityMeta = {id:73, title:"Вступление", isLyricsAvailable:true};
+        true;
+    `);
+    await delay(400);
+    const mini = () => run(`[...document.querySelectorAll(".appYa-lyrics-lines p")].slice(2)
+        .map(p => [p.textContent, p.getBoundingClientRect().y])`);
+    const first = await mini();
+    assert.deepEqual(first.map(row => row[0]), await run("linesTest.slice(0,3)"));
+    assert.equal(await run('one(".appYa-lyrics p[aria-current]")'), null);
+    await run('reportIntro([], 0, 8, 8, "ru"); reportIntro(wordsTest(2, 4), 6, 8, 14, "ru")');
+    await delay(100);
+    assert.equal(await run("lastTrack.lyrics.lines[2].fromSec"), 10);
+    assert.equal(await run("lastTrack.lyrics.untimed"), true);
+    assert.deepEqual(await mini(), first, "progress and a later mark must not move the preview");
+    await run('trackModel.sonataState.position = 12');
+    await delay(350);
+    assert.deepEqual(await mini(), first);
+    assert.equal(await run('one(".appYa-lyrics p[aria-current]")'), null);
+    await capture("intro-mini");
+    await run('clickTest(".appYa-lyrics-expand")');
+    await delay(500);
+    const geometry = () => run(`[one(".appYa-song-scroll").scrollTop,
+        ...[...document.querySelectorAll(".appYa-lyric-line")].slice(0,3).map(p => p.getBoundingClientRect().y)]`);
+    const before = await geometry();
+    assert.equal(await run('one(".appYa-lyric-line[aria-current=true]")'), null);
+    await run("trackModel.sonataState.position = 2");
+    await delay(350);
+    assert.deepEqual(await geometry(), before);
+    await capture("intro-full");
+    await run('reportIntro(wordsTest(0, 5), 0, 8, 14, "ru")');
+    await delay(300);
+    assert.equal(await run("lastTrack.lyrics.untimed"), false);
+    assert.equal(await run('!!one(".appYa-lyric-dots[aria-current=true]")'), true);
+    assert.deepEqual(await geometry(), before);
+    await run("trackModel.sonataState.position = 5");
+    await delay(350);
+    assert.equal(await run('one(".appYa-lyric-line[aria-current=true]").textContent'), first[0][0]);
+    await run('appYaDesktop.analyzeLyricsAudio = async () => false; finishIntro(true); clickTest(".fixture-collapse")');
+    await delay(350);
+    console.log("OK: fixed preview and first-word activation in mini and fullscreen players");
+}
+
+async function verifyLivePanel(win, run, capture) {
+    win.setContentSize(1000, 800);
+    await run(`
+        window.streamQueries = [];
+        appYaDesktop.recognizeLyrics = async () => [];
+        appYaDesktop.analyzeLyricsAudio = (_request, report) => new Promise(resolve => {
+            window.reportWindow = report;
+            window.finishWindow = resolve;
+        });
+        appYaDesktop.lookupLyrics = async q => {
+            streamQueries.push(q);
+            return q.reject ? null : { provider: "LRCLIB", estimated: true, untimed: true, reference: "candidate",
+                lines: [{text:"Тестовый ответ каталога",fromSec:0},{text:"Другая запись",fromSec:30}] };
+        };
+        trackModel.sonataState.position = 7;
+        trackModel.sonataState.entityMeta = { id: 10, title: "Test x Other (slowed)", artists: [{ name:"Test" }] };
+        true;
+    `);
+    await delay(400);
+    if (await run('one(".appYa-lyrics").hidden')) await run('clickTest(".appYa-lyrics-trigger")');
+    assert.equal(await run('!!one(".appYa-show-text") && !one(".appYa-lyrics-lines") && !one(".appYa-analysis span")'), true);
+    assert.equal(await run('!!one(".appYa-lyrics .appYa-live")'), true, "live mode is available before manual preview");
+    await run('clickTest(".appYa-lyrics .appYa-live")');
+    assert.equal(await run('one(".appYa-lyrics .appYa-live").textContent'), "К проверке");
+    await run('clickTest(".appYa-lyrics .appYa-live")');
+    await run('clickTest(".appYa-show-text")');
+    assert.equal(await run('one(".appYa-lyrics-preview").textContent'), "Тестовый ответ каталога");
+    assert.equal(await run('one(".appYa-lyrics p[aria-current]") === null && lastTrack.lyrics.untimed'), true);
+    await run('clickTest(".appYa-lyrics-edit"); true');
+    await run('clickTest(".appYa-lyrics-shift button")');
+    assert.equal(await run('lastTrack.lyrics.lines[1].fromSec'), 29.5);
+    assert.equal(await run('lastTrack.lyrics.untimed'), true);
+    await run('clickTest(".appYa-lyrics-shift button:nth-child(2)");clickTest(".appYa-lyrics-edit")');
+    assert.equal(await run('lastTrack.lyrics.lines[1].fromSec'), 30);
+    await run('clickTest(".appYa-lyrics .appYa-live")');
+    assert.equal(await run('!!one(".appYa-vocal") && !one(".appYa-lyrics-lines") && !one(".appYa-analysis span")'), true);
+    await run(`
+        window.phrase = i => ["Проверка", "номер", i + "."].map((text,j) => ({
+            text, start: i + .2 * j, end: i + .2 * j + .17
+        }));
+        reportWindow([0,1,2,3].flatMap(phrase), 0, 4, 4, "ru");
+    `);
+    assert.equal(await run('one(".appYa-lyrics p[aria-current]").textContent'), "Проверка номер 3.");
+    assert.equal(await run('one(".appYa-lyrics .au-progress").value'), 4);
+    await run('reportWindow([3,4,5,6].flatMap(phrase), 0, 8, 8, "ru"); finishWindow(true); true');
+    await delay(360);
+    const mini = await run(`[...document.querySelectorAll(".appYa-lyrics-lines p:not([hidden])")].map(p => p.textContent)`);
+    assert.deepEqual(mini, [2,3,4,5,6].map(i => "Проверка номер " + i + "."));
+    assert.equal(await run('one(".appYa-lyrics .appYa-live").textContent'), "К тексту");
+    await capture("live-mini");
+    await run('clickTest(".appYa-lyrics-expand")');
+    await delay(450);
+    assert.equal(await run('one(".appYa-lyric-line[aria-current=true]").textContent'), mini.at(-1));
+    assert.equal(await run('one(".appYa-full-lyrics .au-progress").value'), 8);
+    await run('clickTest(".appYa-full-lyrics .appYa-live")');
+    assert.equal(await run('one(".appYa-lyric-line").textContent'), "Тестовый ответ каталога");
+    assert.equal(await run('!one(".appYa-lyric-line[aria-current=true]") && one(".appYa-lyric-line").disabled'), true);
+    await run('clickTest(".appYa-full-lyrics .appYa-wrong-text")');
+    await delay(350);
+    assert.equal(await run('one(".appYa-lyric-line[aria-current=true]").textContent'), mini.at(-1));
+    assert.equal(await run('streamQueries.length === 2 && streamQueries[1].reject'), "candidate");
+    assert.equal(await run('lastTrack.lyrics.lines.at(-1).text'), mini.at(-1));
+    await run('clickTest(".fixture-collapse")');
+    console.log("OK: live lines, rolling five-row history, guarded preview, fullscreen switch and rejected result");
+}
+
+async function verifyWaveDialog(win, run, capture) {
+    win.setContentSize(1391, 512);
+    await run(`
+        bar.className = "VibePlayerBar_root__test";
+        meta.className = "VibePlayerBar_progress__test";
+        const waveStyle = document.createElement('style');
+        waveStyle.textContent = [
+            '.VibePlayerBar_root__test{position:fixed;inset:0;display:grid;align-content:center;justify-items:center;gap:15px;',
+            'color:white;background:radial-gradient(ellipse at 29% 30%,#5746ff,transparent 58%),linear-gradient(45deg,#060718,#0f00b5)}',
+            '.AlbumCover_coverContainer__test,.AlbumCover_coverContainer__test img{width:200px;height:200px;border-radius:20px}',
+            '.VibePlayerBar_progress__test{display:grid;place-items:center;min-width:380px;color:white;font-size:20px;',
+            'padding:14px;background:#ffffff1a;border-radius:48px;font-weight:650}',
+            '.VibePlayerBar_root__test>nav button{width:46px;height:46px;border-radius:50%;border:0;background:#ffffff21;color:white;font-size:20px;margin:6px}',
+        ].join('');
+        document.head.append(waveStyle);
+        const picture = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">' +
+            '<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#16174f"/><stop offset=".58" stop-color="#8d75ff"/>' +
+            '<stop offset=".95" stop-color="#93d5ff"/></linearGradient></defs><rect width="300" height="300" fill="url(#sky)"/>' +
+            '<circle fill="#fff2cb" cx="184" cy="122" r="52"/><path fill="#423797" d="M0 164 62 110 164 173 256 124 300 140V300H0Z"/>' +
+            '<path fill="#23225a" d="M0 185 72 146 169 214 300 154V300H0Z"/><path fill="#111332" d="M0 214 153 261 300 197V300H0Z"/></svg>';
+        window.waveArt = document.createElement("div");
+        waveArt.className = "AlbumCover_coverContainer__test appya-vibe-cover-container";
+        waveArt.innerHTML = '<a class="AlbumCover_link__test"><img alt=""></a>' +
+            '<button type="button" class="appya-vibe-cover-fullscreen" data-appya-vibe-action="fullscreen">⤢</button>';
+        waveArt.querySelector("img").src = "data:image/svg+xml," + encodeURIComponent(picture);
+        bar.prepend(waveArt);
+        meta.textContent = trackModel.sonataState.entityMeta.title;
+        const nativeNav = document.createElement("nav");
+        nativeNav.innerHTML = '<button data-test-id="PREVIOUS_TRACK_BUTTON">⏮</button><button data-test-id="PLAY_BUTTON">▶</button>' +
+            '<button data-test-id="NEXT_TRACK_BUTTON">⏭</button>';
+        bar.append(nativeNav);
+        nativeNav.children[1].onclick = e => {
+            const st = trackModel.sonataState;
+            st.isPlaying = !st.isPlaying;
+            e.target.dataset.testId = st.isPlaying ? "PAUSE_BUTTON" : "PLAY_BUTTON";
+        };
+        nativeNav.lastChild.onclick = () => {
+            full.syncLyrics = {currentTrackId:"11",isResolved:true,lines:[
+                {text:"Բարև ձեզ։",fromSec:0},{text:"Երևան",fromSec:5},{text:"Արև և ջուր",fromSec:9}
+            ]};
+            trackModel.sonataState.entityMeta = {id:11,title:"Երևան",isSyncLyricsAvailable:true,artists:[{name:"Студия"}]};
+        };
+        nativeNav.firstChild.onclick = () => {
+            trackModel.sonataState.entityMeta = {id:12,title:"Линии",artists:[{name:"Студия"}]};
+            appYaDesktop.lookupLyrics = async () => ({provider:"LRCLIB",estimated:false,lines:[
+                {text:"Первая строка",fromSec:0},{text:"Вторая строка",fromSec:6}
+            ]});
+        };
+        true;
+    `);
+    await delay(470);
+    const anchor = () => run(`(() => {
+        const button = one(".appya-vibe-cover-lyrics")?.getBoundingClientRect();
+        const art = waveArt.getBoundingClientRect();
+        return [document.querySelectorAll(".appya-vibe-cover-lyrics").length,
+            button?.left-art.left,button?.top-art.top,button?.width,!!one(".appya-vibe-cover-fullscreen"),
+            one(".appYa-lyrics").hidden, !one(".appYa-lyrics-trigger")];
+    })()`);
+    const expected = [1,12,12,36,true,true,true];
+    assert.deepEqual(await anchor(), expected);
+    await capture("vibe-cover");
+    await run('clickTest(".appya-vibe-cover-lyrics")');
+    const check = () => run(`(() => {
+        const modal = one("dialog.appYa-lyrics-dialog[open]");
+        const line = modal?.querySelector(".appYa-lyric-line[aria-current=true]");
+        const area = modal?.querySelector(".appYa-song-scroll")?.getBoundingClientRect();
+        const rect = line?.getBoundingClientRect();
+        const fits = [...(modal?.querySelectorAll(".appYa-song-tools, .appYa-song-layout, .appYa-song-player") || [])]
+            .every(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1);
+        return {
+            open: modal?.matches(":modal"), fits,
+            centered: Math.abs(rect?.top + rect?.height/2 - area?.top - .48*area?.height) <= 2,
+            text: line?.textContent,
+            progress: modal?.querySelector("progress")?.value,
+            language: modal?.querySelector(".appYa-vocal select")?.value,
+        };
+    })()`);
+    for (const [width, height] of [[1391,512],[780,740],[460,705]]) {
+        win.setContentSize(width,height);
+        await delay(460);
+        await capture("vibe-lyrics-" + width);
+        assert.deepEqual(await check(), {
+            open:true, fits:true, centered:true, text:"Проверка номер 6.", progress:8, language:"auto",
+        });
+    }
+    await run(`
+        window.currentDialog = one("dialog.appYa-lyrics-dialog");
+        Object.defineProperty(document,"hidden",{value:true,configurable:true});
+        document.dispatchEvent(new Event("visibilitychange"));
+        trackModel.sonataState.position = 2.4;
+        true;
+    `);
+    await delay(350);
+    await run('delete document.hidden;document.dispatchEvent(new Event("visibilitychange"));true');
+    await delay(400);
+    assert.equal(await run('currentDialog === one("dialog.appYa-lyrics-dialog[open]")'), true);
+    assert.equal((await check()).text, "Проверка номер 2.");
+    await run('trackModel.sonataState.position = 7');
+    await run('clickTest("dialog [data-control=toggle]")');
+    await delay(350);
+    assert.equal(await run('trackModel.sonataState.isPlaying && one("dialog [data-control=toggle]").title'), "Пауза");
+    await run('clickTest("dialog [data-control=toggle]"); clickTest("dialog [data-control=next]")');
+    await delay(400);
+    assert.equal((await check()).text,"ԵրևանЕреван");
+    assert.equal(await run('one("dialog .appYa-song-title strong").textContent'),"Երևան");
+    await run('clickTest("dialog .appYa-toggle-reading")');
+    assert.equal((await check()).text,"Երևան");
+    win.setContentSize(1391,760);
+    await run('clickTest("dialog [data-control=previous]")');
+    await delay(410);
+    assert.equal((await check()).text,"Вторая строка");
+    await run('const seek = one("dialog input[type=range]"); seek.value="1"; seek.dispatchEvent(new Event("change")); true');
+    await delay(320);
+    assert.equal((await check()).text,"Первая строка");
+    await run('one("dialog.appYa-lyrics-dialog").requestClose()');
+    await delay(100);
+    assert.equal(await run('!one("dialog[open]") && document.activeElement === one(".appya-vibe-cover-lyrics")'),true);
+    await run(`const copy = waveArt.cloneNode(true); copy.querySelector(".appya-vibe-cover-lyrics")?.remove();
+        waveArt.replaceWith(copy); window.waveArt = copy; true;`);
+    await delay(400);
+    assert.deepEqual(await anchor(), expected, "reattach the trigger to the new Wave cover");
+    await run('waveArt.remove(); bar.className=""; meta.className="PlayerBarDesktopWithBackgroundProgressBar_meta__test"; full.showFullscreenPlayerModal=()=>{}; true');
+    await delay(420);
+    await run('clickTest(".appYa-lyrics-trigger");clickTest(".appYa-lyrics-expand")');
+    await delay(1250);
+    assert.equal((await check()).text,"Первая строка", "fallback if native modal never mounts");
+    await run('clickTest(".appYa-lyrics-dialog > header button")');
+    console.log("OK: Wave cover, responsive lyrics modal, progress, visibility, controls, native Armenian, remount and fallback");
+}
+
 async function verifySettings(bundle, player, clock) {
     const { screenOptions } = require("../mod/storage.js");
     const screens = ["player", "clock"].map((view, i) => ({
@@ -188,7 +749,14 @@ async function verifySettings(bundle, player, clock) {
     windows.push(win);
     const wc = win.webContents;
     wc.on("paint", () => {});
-    const run = script => wc.executeJavaScript(script);
+    wc.on("console-message", event => {
+        if (event.level === "error") errors.push(event.message + " (line " + event.lineNumber + ")");
+    });
+    const run = script => wc.executeJavaScript(script).catch(error => {
+        console.error("Settings scenario failed at", script.slice(0, 130));
+        throw error;
+    });
+    const capture = async name => savePreview(name, await wc.capturePage());
     const page = '<meta charset="utf-8"><style>body{background:#242426;font:16px Segoe UI}</style>' +
         '<header class="HeaderDesktop_userControls__test" style="height:48px"></header>';
     await win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(page));
@@ -196,13 +764,14 @@ async function verifySettings(bundle, player, clock) {
     await run(`
         window.screens = ${JSON.stringify(screens)};
         window.saved = { wallpaper:true, wallpaperScreens:screens, audioQuality:"lossless", coverQuality:"400" };
-        window.trackModel = { isRootModel: true, sonataState: { isPlaying: false, position: 11,
+        window.trackModel = { isRootModel: true, fullscreenPlayer: { isOpened: false }, sonataState: { isPlaying: false, position: 11,
             duration: 100, entityMeta: { id: 8, title: "Тест", artists: [{ name: "Студия" }] } } };
         const bar = document.createElement("section");
         bar.setAttribute("aria-label", "Плеер");
         const meta = bar.appendChild(document.createElement("div"));
         meta.className = "PlayerBarDesktopWithBackgroundProgressBar_meta__test";
-        bar.__reactFiber$test = { memoizedProps: { value: trackModel } };
+        const controller = { state: { queueState: {} }, async setProgress(value) { trackModel.sonataState.position = value; } };
+        bar.__reactFiber$test = { memoizedProps: { value: trackModel }, return: { memoizedProps: {value:controller} } };
         document.body.appendChild(bar);
         window.lookups = 0;
         window.appYaDesktop = {
@@ -236,7 +805,8 @@ async function verifySettings(bundle, player, clock) {
     `);
     await run(fs.readFileSync(path.join(bundle, "renderer.js"), "utf8") + "\n;true");
     await run('clickTest(".appYa-settings-trigger")');
-    await delay(50);
+    await delay(260);
+    await capture("general");
     for (const enabled of [false, true]) {
         await run('clickTest("#appya-asr-model")');
         assert.equal(await run('saved.lyricsAnalysis'), enabled);
@@ -262,6 +832,7 @@ async function verifySettings(bundle, player, clock) {
     for (const width of [1080, 480]) {
         win.setContentSize(width, 940);
         await delay(220);
+        await capture("wallpaper-" + width);
         const overflow = await run('[".appYa-settings-content",".appYa-wallpaper-panel",".appYa-tabs"].map(sel => one(sel).scrollWidth - one(sel).clientWidth)');
         assert.deepEqual(overflow, [0,0,0]);
     }
@@ -333,11 +904,11 @@ async function verifySettings(bundle, player, clock) {
     await run('one(".appYa-lyrics-trigger").remove()');
     await delay(350);
     assert.equal(await run('document.querySelectorAll(".appYa-lyrics-trigger").length'), 1);
-    await run('trackModel.fullscreenPlayer = { syncLyrics: { currentTrackId: "8", isResolved: true, lines: [{text:"Тест",fromSec:0}] } };true');
-    await delay(350);
+    await verifyFullscreen(win, run, capture);
+    await verifyArmenian(win, run, capture, player);
     assert.equal(await run('one(".appYa-lyrics") === null && one(".appYa-lyrics-trigger") === null'), true);
     assert.equal(await run("lookups"), 1);
-    const scrollTest = await run(`(() => {
+    const scrollTest = await run(`(async () => {
         const show = appYaCreateLyricsPanel(document);
         const t = { id:"test-lyrics", duration:90, playing:true, speed:1 };
         const lyrics = { provider:"LRCLIB", estimated:true, lines:Array.from({length:45}, (_,i) =>
@@ -346,11 +917,15 @@ async function verifySettings(bundle, player, clock) {
         const draw = (position,seek=false) => show({...t,position,seek}, lyrics, timing, ()=>{});
         draw(3.9);
         clickTest(".appYa-lyrics-trigger");
+        await Promise.resolve();
         draw(4.01);
+        await Promise.resolve();
         const slide = !!one(".appYa-lyrics-leaving");
         draw(1.95,true);
+        await Promise.resolve();
         const reset = !one(".appYa-lyrics-leaving") && one(".appYa-lyrics p[aria-current]").textContent==="Строка 0";
         clickTest(".appYa-lyrics-edit");
+        await Promise.resolve();
         const list = one(".appYa-lyrics-editor > div");
         list.scrollTop = 100;
         const result = { slide, reset, scroll:list.scrollTop, style:scrollStyle(list),
@@ -363,7 +938,7 @@ async function verifySettings(bundle, player, clock) {
     assert.equal(scrollTest.scroll, 100);
     assert.deepEqual(scrollTest.style, scrollbar);
     console.log("OK: scoped scrollbars, lyric slide and immediate seek");
-    const draftTest = await run('(' + (() => {
+    const draftTest = await run('(' + (async () => {
         const { document } = globalThis;
         const show = globalThis.appYaCreateLyricsPanel(document);
         const draftTrack = { id: "draft", position: 1, duration: 20, playing: false, speed: 1 };
@@ -373,20 +948,25 @@ async function verifySettings(bundle, player, clock) {
         const draw = () => show(draftTrack, draft, null, null, null, search);
         draw();
         document.querySelector(".appYa-lyrics-trigger").click();
+        await Promise.resolve();
         const panel = document.querySelector(".appYa-lyrics");
         const retry = panel.querySelector(".appYa-lyrics-retry");
-        const observer = new globalThis.MutationObserver(() => {});
+        let mutations = 0;
+        const observer = new globalThis.MutationObserver(records => { mutations += records.length; });
         observer.observe(panel, { childList: true, subtree: true, attributes: true });
         for (let i = 0; i < 10; i++) draw();
-        const mutations = observer.takeRecords().length;
+        await Promise.resolve();
+        mutations += observer.takeRecords().length;
         observer.disconnect();
         retry.click();
         draw();
+        await Promise.resolve();
         retry.click();
         const result = { attempts, pending: retry.disabled, mutations, mode: panel.dataset.mode,
             caption: panel.querySelector("[role=status]").textContent, line: panel.querySelector("p[aria-current]").textContent };
         show(draftTrack, { ...draft, draft: false, provider: "LRCLIB" });
-        result.hidden = retry.hidden;
+        await Promise.resolve();
+        result.hidden = retry.hidden || !retry.isConnected;
         show(null, null);
         return result;
     }).toString() + ')()');
@@ -415,6 +995,7 @@ async function verifySettings(bundle, player, clock) {
             if (!q.retry) return null;
             return new Promise(resolve => { window.reply = resolve; });
         };
+        trackModel.sonataState.position = 0;
         trackModel.sonataState.entityMeta = { id: 9, title: "Тест поиска", artists: [{name:"А"}, {name:"Б"}] };
         true;
     `);
@@ -439,10 +1020,14 @@ async function verifySettings(bundle, player, clock) {
     assert.equal(await buttonCount(), 1);
     assert.equal(await run('one(".appYa-lyrics-trigger").title'), "Текст песни");
     assert.equal(await run('one(".appYa-lyrics").dataset.mode'), "full");
-    assert.equal(await run('one(".appYa-lyrics p[aria-current]").textContent'), "Начало");
-    assert.equal(await run('one(".appYa-analysis span").textContent'), "");
+    assert.equal(await run('one(".appYa-lyrics-preview").textContent'), "Начало");
+    assert.equal(await run('one(".appYa-lyrics p[aria-current]")'), null);
+    assert.equal(await run('one(".appYa-analysis span").textContent'), "Без меток времени");
     assert.equal(await run("lastTrack.lyrics.provider"), "Lyricsnet");
     console.log("OK: mini player search, empty result, manual Genius handoff, retry and shared lyrics");
+    await verifyHeldOpening(win, run, capture);
+    await verifyLivePanel(win, run, capture);
+    await verifyWaveDialog(win, run, capture);
     win.destroy();
     console.log("OK: named station and reset without changing track");
     console.log("OK: external lyrics, seeks and late native lyrics");
@@ -458,6 +1043,16 @@ async function main() {
         { headers: { "Content-Type": "image/png" } }));
     const player = await makeWindow("player", partition);
     const clock = await makeWindow("clock", partition);
+    if (process.argv.includes("--meter")) {
+        await verifyMeter(clock);
+        assert.deepEqual(errors, []);
+        return;
+    }
+    if (process.argv.includes("--settings")) {
+        await verifySettings(dir, player, clock);
+        assert.deepEqual(errors, []);
+        return;
+    }
     const views = [player, clock];
     player.settings(true);
     await delay(120);
@@ -476,33 +1071,126 @@ async function main() {
     assert.deepEqual(errors, []);
     const current = () => player.read('document.querySelector("#lyrics .active")?.textContent');
     assert.equal(await current(), "0:04");
+    // An unsynced preview can arrive several seconds before real timecodes.
+    // It must neither walk through the opening lines nor fake a countdown.
+    const plain = { id: "preview", duration: 260, estimated: true, untimed: true, lyricsProvider: "Яндекс Музыка",
+        lines: Array.from({ length: 60 }, (_, i) => ({ text: "Пример " + i, fromSec: 4 * i })) };
+    const preview = () => player.read(`[...document.querySelectorAll("#lyrics p[data-line]")].filter(
+        el => Number(el.dataset.line) >= 0).map(el => [el.textContent, el.getBoundingClientRect().y])`);
+    let fixedPreview;
+    for (const position of [0, 4.3, 8.5, 13.8, 16.9]) {
+        player.draw(position, true, plain);
+        assert.equal(await current(), undefined);
+        fixedPreview ??= await preview();
+        assert.deepEqual(fixedPreview.map(row => row[0]), ["Пример 0", "Пример 1", "Пример 2"]);
+        assert.deepEqual(await preview(), fixedPreview);
+    }
+    const exact = { id: plain.id, duration: 260, lines: plain.lines.map(({ text }, i) => ({ text, fromSec: 19.5 + 4 * i })) };
+    player.draw(16.9, false, exact);
+    assert.equal(await current(), "0:03");
+    assert.deepEqual(await preview(), fixedPreview, "the countdown fills its slot without moving the first line");
+    await delay(500);
+    savePreview("intro", await player.capture());
+    player.draw(19.48, false, exact);
+    assert.equal(await current(), "0:01");
+    player.draw(19.5, false, exact);
+    assert.equal(await current(), "Пример 0");
+    player.draw(27.5, false, exact);
+    assert.equal(await current(), "Пример 2");
+    player.draw(0, false, exact);
+    assert.equal(await current(), "0:20");
+    const { createTiming } = require("../mod/lyrics-timing");
+    const { normalizeUpdate } = require("../mod/wallpaper");
+    const song = { ...track, id: "partial", duration: 260 };
+    const timing = createTiming(song, { ...plain, provider: plain.lyricsProvider });
+    const send = position => player.draw(position, true, normalizeUpdate({
+        ...song, position, playing: true, lyrics: timing.value,
+    }));
+    send(0);
+    timing.setOffset(.5);
+    timing.mark(3, 12);
+    for (const position of [4.2, 11.5, 12, 22, 50, 0]) {
+        send(position);
+        assert.equal(await current(), undefined);
+        assert.deepEqual(await preview(), fixedPreview);
+    }
+    timing.mark(0, 8);
+    send(5.3);
+    assert.equal(await current(), "0:03");
+    assert.deepEqual(await preview(), fixedPreview);
+    send(8);
+    assert.equal(await current(), "Пример 0");
+    console.log("OK: opening stays fixed through seeks, later marks, shifts and countdown until the first cue");
     const intro = { id: "countdown-test", lines: [{ text: "Первая строка", fromSec: 16 }] };
-    player.draw(6.7, true, intro);
+    // Measure the initial layout while the media clock is stopped. A slow
+    // first layout must not consume the 300 ms before the next clock tick.
+    player.draw(6.7, false, intro);
     const geometry = () => player.read(`[...document.querySelectorAll("#lyrics p,#lyrics .countdown,#lyrics .digit")].map(e=>{
         const {x,y,width,height}=e.getBoundingClientRect();
         return [x,y,width,height];
     })`);
     const before = await geometry();
     assert.equal(before.length, 9);
+    assert.equal(await current(), "0:10");
     await player.read(`(() => {
-        window.maxOutgoing = 0;
-        window.rollObserver = new MutationObserver(() => {
-            window.maxOutgoing = Math.max(window.maxOutgoing,document.querySelectorAll("#lyrics .outgoing").length);
+        const label = document.querySelector("#lyrics .countdown");
+        window.rolled = new Promise((resolve, reject) => {
+            let peak = 0, rolls = [];
+            const timeout = setTimeout(() => {
+                observer.disconnect();
+                reject(Error("Unexpected countdown " + label.textContent));
+            }, 3500);
+            const observer = new MutationObserver(() => {
+                const ghosts = label.querySelectorAll(".outgoing");
+                if (ghosts.length > peak) rolls = label.getAnimations({subtree: true}).map(({effect}) => ({
+                    delay: effect.getTiming().delay, duration: effect.getTiming().duration,
+                    vertical: effect.getKeyframes().every(k => k.transform?.startsWith("translateY(") && !("opacity" in k)),
+                    distance: effect.getKeyframes().some(k => k.transform?.includes("100%")),
+                }));
+                peak = Math.max(peak, ghosts.length);
+                if (!ghosts.length && label.textContent === "0:09") {
+                    clearTimeout(timeout);
+                    observer.disconnect();
+                    resolve({peak, rolls});
+                }
+            });
+            observer.observe(label, { subtree: true, childList: true });
         });
-        rollObserver.observe(document.querySelector("#lyrics"), { subtree: true, childList: true });
     })()`);
+    player.draw(6.7, true, intro);
     await delay(470);
     assert.deepEqual(await geometry(), before);
-    await delay(520);
-    const outgoing = await player.read("rollObserver.disconnect(); maxOutgoing");
-    if (!await player.read('matchMedia("(prefers-reduced-motion: reduce)").matches')) assert.equal(outgoing, 2);
+    const { peak, rolls } = await player.read("rolled");
+    if (!await player.read('matchMedia("(prefers-reduced-motion: reduce)").matches')) {
+        assert.equal(peak, 2);
+        assert.deepEqual(rolls, Array(4).fill({ delay: 0, duration: 180, vertical: true, distance: true }));
+    }
     assert.deepEqual(await geometry(), before);
     assert.equal(await current(), "0:09");
     player.draw(15.8, true, intro);
     await delay(700);
     assert.equal(await current(), "Первая строка");
     assert.equal(await player.read('document.querySelectorAll("#lyrics p").length'), 5);
-    console.log("OK: 0:10 to 0:09, stationary countdown, first line");
+    console.log("OK: 0:10 to 0:09, synchronized vertical digits, fixed slots, first line");
+    if (process.argv.includes("--intro")) {
+        assert.deepEqual(errors, []);
+        return;
+    }
+
+    const streamed = { id: "stream", lyricsProvider: "TinyASR · черновик",
+        lines: [{ text: "Слово", fromSec: 0 }, { text: "Начало", fromSec: 1 }] };
+    player.draw(1, false, streamed);
+    await player.read("window.keep = document.querySelector('#lyrics p[data-line=\"0\"]'); true");
+    streamed.lines[1].text = "Начало фразы";
+    streamed.lines.push({ text: "Продолжение", fromSec: 2 });
+    player.draw(1, false, streamed);
+    assert.equal(await current(), "Начало фразы");
+    assert.equal(await player.read("keep.isConnected && keep.textContent"), "Слово");
+    await player.read("window.keep = document.querySelector('#lyrics .active'); true");
+    player.draw(2.1, false, streamed);
+    assert.equal(await current(), "Продолжение");
+    assert.equal(await player.read("keep.isConnected && !keep.classList.contains('active')"), true);
+    console.log("OK: live corrections preserve unchanged rows and fill upcoming slots");
 
     for (const view of views) assert.equal(await view.read('document.querySelectorAll("#lights canvas").length'), 6);
     for (const position of [55, 11, 33, 5]) {
@@ -560,6 +1248,8 @@ async function main() {
     assert.equal(await current(), line);
     assert.equal(await player.read('document.querySelector("#cover img.visible")?.src'), track.cover);
     await verifyClock(clock);
+    await verifyMeter(clock);
+    await verifyQueueMotion(clock);
     if (process.argv[2]) await verifySettings(dir, player, clock);
     assert.deepEqual(errors, []);
     console.log("OK: native IPC, artwork, intro, seeking, frozen frames and fresh resume");

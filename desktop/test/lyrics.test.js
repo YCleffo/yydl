@@ -2,7 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createLyricsLookup, parseLrc, matches, geniusSearchUrl } = require("../mod/lyrics");
+const { createLyricsLookup, parseLrc, estimatedLines, matches, geniusSearchUrl } = require("../mod/lyrics");
 const { observePlayer } = require("../mod/wallpaper-player");
 const { normalizeUpdate } = require("../mod/wallpaper");
 const { lyricIndex } = require("../mod/wallpaper-view");
@@ -24,6 +24,25 @@ test("matching keeps the recording, artist and version together", () => {
     assert.equal(matches({ ...record, artistName: "XYZ feat. Студия" }, { ...track, artist: "Студия, X.Y.Z" }), true);
     for (const patch of [{ trackName: "Тест № 1 (Live)" }, { artistName: "Другой" }, { duration: 221 }])
         assert.equal(matches({ ...record, ...patch }, track), false);
+});
+
+test("countdown starts at the first sung line, preserving later rests and an actual zero onset", () => {
+    const intro = "[00:00.00]♫\n[00:02.00]…\n[00:04.00][Intro]\n";
+    const timed = "[00:18.52]Проверка вступления\n[00:20.00]♪\n[00:28.02]Второй пример";
+    assert.deepEqual(parseLrc(intro + timed, 260), [
+        { fromSec: 18.52, text: "Проверка вступления" }, { fromSec: 20, text: "♪" },
+        { fromSec: 28.02, text: "Второй пример" },
+    ]);
+    assert.deepEqual(parseLrc(intro, 260), []);
+    assert.deepEqual(parseLrc("[00:00.00]Արև", 260), [{ fromSec: 0, text: "Արև" }]);
+});
+
+test("untimed sources strip the intro before spacing the words for alignment", () => {
+    const preface = "♫\n...\r\n[Intro]\n (Вступление) \r";
+    const phrases = "Первая фраза\n…\nДругая строка";
+    assert.deepEqual(estimatedLines(preface + phrases, 260), estimatedLines(phrases, 260));
+    assert.equal(estimatedLines(preface + phrases, 260)[1].text, "…");
+    assert.deepEqual(estimatedLines(preface, 260), []);
 });
 
 test("Genius accepts a track query only and never a destination from the renderer", () => {
@@ -117,7 +136,7 @@ test("LRCLIB checks metadata before loading one record, deduplicates requests an
     assert.equal(urls[1], "https://lrclib.net/api/get/21");
 });
 
-test("missing Russian track uses verified text only, with the same estimated timing on the wallpaper", async () => {
+test("missing Russian track uses verified text without leaking estimated times to the wallpaper", async () => {
     const song = { artist: "Armich", title: "Смесь", duration: 162 };
     const calls = [];
     const lookup = createLyricsLookup(async (url, options) => {
@@ -133,16 +152,16 @@ test("missing Russian track uses verified text only, with the same estimated tim
     const result = await lookup(song);
     assert.equal(result.provider, "Песни.net");
     assert.equal(result.estimated, true);
+    assert.equal(result.untimed, true);
     assert.deepEqual(result.lines.map(row => row.text), ["A & B", "C…", "D"]);
     assert.equal(calls[1], "https://www.pesni.net/text/armich/smes");
     assert.equal(calls.length, 2);
     const wallpaper = normalizeUpdate({ ...song, id: "song", lyrics: result });
     assert.equal(wallpaper.lyricsProvider, result.provider);
     assert.equal(wallpaper.estimated, true);
-    assert.deepEqual(wallpaper.lines, result.lines);
-    for (const [pos, index] of [[20, 0], [120, 2], [6, 0]]) {
-        assert.equal(lyricIndex(wallpaper.lines, pos, song.duration), index);
-    }
+    assert.equal(wallpaper.untimed, true);
+    assert.deepEqual(wallpaper.lines, result.lines.map(({ text }) => ({ text })));
+    for (const pos of [20, 120, 6]) assert.equal(lyricIndex(wallpaper.lines, pos), -1);
 });
 
 test("Russian fallback skips name collisions, wrong versions, markup and oversized pages", async () => {

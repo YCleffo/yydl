@@ -93,8 +93,8 @@ function fixture() {
 		"js/core/filename-builder.js", "js/core/download-planner.js", "js/core/media-session.js",
 		"js/extension/content-client.js",
 		"js/core/download-runner.js",
-		"js/extension/download-output.js", "js/core/ui.js", "js/core/runtime.js",
-		"js/sites/youtube/media.js", "js/sites/youtube/main.js", "js/sites/youtube/content.js",
+		"js/extension/download-output.js", "ui/injected/actions.js", "js/core/runtime.js",
+		"js/sites/youtube/media.js", "js/sites/youtube/main.js", "ui/injected/youtube/controls.js", "js/sites/youtube/content.js",
 	]) vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
 	const adapter = context.appYaSites.youtube;
 	const ask = (message) => new Promise((resolve) => listener(message, {}, resolve));

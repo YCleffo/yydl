@@ -50,26 +50,35 @@ function normalizeUpdate(data) {
     update.listeners = Number.isSafeInteger(data.listeners) && data.listeners > 0 ? data.listeners : 0;
     if (data.hasLyrics === true) update.hasLyrics = true;
     const lyrics = data.lyrics;
-    if (["LRCLIB", "Песни.net", "Lyricsnet", "lyrics.ovh", "TinyASR · черновик"].includes(lyrics?.provider)) {
+    if (["Яндекс Музыка", "LRCLIB", "Песни.net", "Lyricsnet", "lyrics.ovh", "TinyASR · черновик"].includes(lyrics?.provider)) {
         update.lyricsProvider = lyrics.provider;
         update.estimated = lyrics.estimated === true;
         if (update.estimated && ["manual", "voice"].includes(lyrics.adjusted)) update.adjusted = lyrics.adjusted;
     }
     if (Array.isArray(lyrics?.lines)) {
+        if (lyrics.untimed ?? lyrics.estimated) update.untimed = true;
+        // Guesses are for matching and editing only. Keep the preview in
+        // source order and never send a speculative clock to the wallpaper.
         update.lines = lyrics.lines.slice(0, 1000)
-            .filter((line) => typeof line?.text === "string" && Number.isFinite(line.fromSec))
-            .map(({ text, fromSec }) => ({ text: text.slice(0, 500), fromSec }))
-            .sort((a, b) => a.fromSec - b.fromSec);
+            .filter((line) => typeof line?.text === "string" && (update.untimed || Number.isFinite(line.fromSec)))
+            .map(({ text, fromSec, reading }) => ({ text: text.slice(0, 500), ...(!update.untimed && { fromSec }),
+                ...(typeof reading === "string" && reading && { reading: reading.slice(0, 1000) }) }));
+        if (!update.untimed) update.lines.sort((a, b) => a.fromSec - b.fromSec);
     } else if (typeof lyrics?.text === "string") {
+        update.untimed = true;
         update.text = lyrics.text.slice(0, 32000);
     }
     return update;
 }
 
-function attachWindow(win, exe) {
+function wallpaperHandle(win) {
     const owner = Buffer.alloc(4);
     owner.writeUInt32LE(process.pid);
-    const request = Buffer.concat([owner, win.getNativeWindowHandle()]);
+    return Buffer.concat([owner, win.getNativeWindowHandle()]);
+}
+
+function attachWindow(win, exe) {
+    const request = wallpaperHandle(win);
     return new Promise((resolve) => {
         const child = spawn(exe, ["/wallpaper-window"], {
             stdio: ["pipe", "ignore", "ignore"],
@@ -85,8 +94,8 @@ function attachWindow(win, exe) {
 
 // A slow desktop compositor should only keep the newest pending frame in memory.
 // When frames are skipped, send a full image so every changed region gets through.
-function presentFrames(contents, exe, origin, onError) {
-    const child = spawn(exe, ["/wallpaper"], {
+function presentFrames(contents, exe, origin, onError, live = null) {
+    const child = spawn(exe, [live ? "/wallpaper-still" : "/wallpaper"], {
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
     });
@@ -141,7 +150,7 @@ function presentFrames(contents, exe, origin, onError) {
         closed = true;
         clearTimeout(timeout);
         pending = null;
-        contents.off("paint", paint);
+        if (!live) contents.off("paint", paint);
         child.stdin.destroy();
     }
 
@@ -159,6 +168,10 @@ function presentFrames(contents, exe, origin, onError) {
             send(next);
         }
     });
+    if (live) {
+        child.stdin.write(wallpaperHandle(live));
+        return { close, present: image => paint(null, null, image) };
+    }
     contents.on("paint", paint);
     // The renderer freezes its timeline. Keep the pipe available for the one
     // static repaint when a new cover changes the color under the taskbar.
@@ -208,7 +221,7 @@ function watchVisibility(exe, screen, views, onChange) {
             child.stdin.write(point);
         }
     }
-    const timer = setInterval(check, 600);
+    const timer = setInterval(check, 200);
     function close() {
         if (closed) return;
         closed = true;
@@ -239,7 +252,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
     let owner;
     let watching;
     let reactive;
-    let stopTimer;
+    let idleTimer;
     let resumeSequence = 0;
 
     function getScreens() {
@@ -298,15 +311,44 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
     }
 
     function configure(view) {
-        if (!view.ready || view.resumeRequest) return;
+        if (!view.ready || (view.presented && view.resumeRequest)) return;
         const contents = view.win.webContents;
-        const { options, paused } = view;
+        const { options } = view;
+        // A window can start covered. Prime one real frame even then.
+        const paused = view.presented && view.paused;
         contents.send("appya:wallpaper:options", { ...options, paused });
         if (!paused) {
             view.lastCover = track.cover;
             contents.send("appya:wallpaper:draw", track);
             if (view.offscreen) contents.invalidate();
         }
+    }
+
+    // On Windows a covered Chromium surface can be discarded by DWM. Keep
+    // one independent frame immediately behind it, in RAM only. This reads
+    // the local wallpaper WebContents, never the user's desktop or other apps.
+    function snapshot(view, delay = 0) {
+        const { display, win } = view;
+        const contents = win.webContents;
+        if (!view.presented || view.offscreen || !contents.capturePage) return;
+        clearTimeout(view.captureTimer);
+        const version = ++view.version;
+        const valid = () => views.get(display.id) === view && version === view.version && !win.isDestroyed();
+        view.captureTimer = setTimeout(async () => {
+            if (!valid()) return;
+            const failed = error => {
+                view.still = null;
+                console.warn("[AppYa/wallpaper] Static frame unavailable:", error.message);
+            };
+            try {
+                const image = await contents.capturePage();
+                if (!valid() || image.isEmpty()) return;
+                view.still ??= presentFrames(contents, exe, monitorOrigin(screen, display), failed, win);
+                view.still.present(image);
+            } catch (error) {
+                if (valid()) console.warn("[AppYa/wallpaper] Snapshot failed:", error.message);
+            }
+        }, delay);
     }
 
     function setPaused(view, paused) {
@@ -316,6 +358,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
         // track and position. A reply for an earlier reveal cannot thaw it.
         view.resumeRequest = paused ? 0 : ++resumeSequence;
         configure(view);
+        if (paused) snapshot(view, 60);
         updateSpectrum();
         broadcast("appya:wallpaper:screens-changed", getScreens());
     }
@@ -331,13 +374,15 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
 
     function closeWindow(view) {
         views.delete(view.display.id);
+        clearTimeout(view.captureTimer);
+        view.still?.close();
         view.presenter?.close();
         if (!view.win.isDestroyed()) view.win.destroy();
     }
 
     function stop() {
-        clearTimeout(stopTimer);
-        stopTimer = null;
+        clearTimeout(idleTimer);
+        idleTimer = null;
         if (reactive === false && owner && !owner.isDestroyed()) owner.send("appya:wallpaper:spectrum", true);
         for (const view of views.values()) closeWindow(view);
         updateVisibility();
@@ -375,7 +420,7 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
                 backgroundThrottling: false,
             },
         });
-        const view = { display, win, options, offscreen, paused, ready: false };
+        const view = { display, win, options, offscreen, paused, ready: false, presented: false, version: 0 };
         views.set(display.id, view);
         const isCurrent = () => views.get(display.id) === view;
         const onError = (error) => {
@@ -403,15 +448,19 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
                     return openWindow(display, view.options, true, view.paused);
                 }
             }
-            // loadFile resolves before the first track arrives. A covered window
-            // may stay in this state until a fresh snapshot is requested.
+            // Only expose the surface after the renderer has painted the first track.
             function present(_event, channel) {
                 if (channel !== "appya:wallpaper:ready" || !isCurrent()) return;
                 contents.off("ipc-message", present);
+                view.presented = true;
                 if (offscreen) {
                     view.presenter = presentFrames(contents, exe, monitorOrigin(screen, display), onError);
                     contents.invalidate();
-                } else win.showInactive();
+                } else {
+                    win.showInactive();
+                    snapshot(view, 250);
+                }
+                if (view.paused || view.resumeRequest) contents.send("appya:wallpaper:options", { ...view.options, paused: true });
             }
             contents.on("ipc-message", present);
             view.ready = true;
@@ -458,17 +507,24 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
         }
         const next = normalizeUpdate(data);
         if (!next) {
-            // Metadata can disappear briefly on minimize/restore or a player remount.
-            // Retain the last surface through that gap instead of recreating both windows.
-            if (data === null && owner && !stopTimer) stopTimer = setTimeout(stop, 3000);
+            // An empty player is not a request to remove the wallpaper. Keep
+            // the last track visible while the client is running, at rest.
+            if (data === null && owner && !idleTimer) idleTimer = setTimeout(() => {
+                idleTimer = null;
+                track = { ...track, playing: false };
+                for (const view of views.values()) {
+                    view.resumeRequest = 0;
+                    configure(view);
+                }
+            }, 3000);
             return;
         }
         if (!next.title && next.id !== track?.id) return;
         if (next.levels && !track.playing) return;
         const playbackChanged = track?.playing !== next.playing;
-        if (next.title && stopTimer) {
-            clearTimeout(stopTimer);
-            stopTimer = null;
+        if (next.title && idleTimer) {
+            clearTimeout(idleTimer);
+            idleTimer = null;
         }
         if (!next.levels) track = next.title ? next : { ...track, ...next };
         if (!owner) {
@@ -490,7 +546,10 @@ function createWallpaper({ app, BrowserWindow, screen }, storage, broadcast) {
                 if (next.title) updateBackdrop(view, next.cover);
                 continue;
             }
-            if (next.title) view.lastCover = next.cover;
+            if (next.title) {
+                if (view.lastCover !== next.cover) snapshot(view, 1600);
+                view.lastCover = next.cover;
+            }
             if (next.levels && !needsSpectrum(options)) continue;
             if (options.view === "clock" && !next.title && !next.levels && !next.queue && !playbackChanged) continue;
             win.webContents.send("appya:wallpaper:draw", next);

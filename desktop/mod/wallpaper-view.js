@@ -387,7 +387,7 @@ function createCover(doc, motion, onClear, onLayout) {
         };
         image.onload = () => {
             if (cover !== url) return;
-            if (motion.paused) {
+            if (motion.paused && (backdropOnly || back.childElementCount)) {
                 if (backdropOnly) {
                     image.classList.add("visible");
                     back.replaceChildren(image);
@@ -436,7 +436,7 @@ function digitRollTiming(rank, count) {
 
 function createRollingText(element, motion) {
     const countdown = element.className === "countdown";
-    const clock = element.id === "clock-time" || countdown;
+    const clock = element.id === "clock-time";
     let digits = [];
     let previous, pattern;
     return (text, instant = false) => {
@@ -447,6 +447,7 @@ function createRollingText(element, motion) {
             }
         }
         if (text === previous) return;
+        const direction = text < previous ? -1 : 1;
         previous = text;
         const parts = text.split(/(\d)/);
         const layout = text.replace(/\d/g, "#");
@@ -475,6 +476,17 @@ function createRollingText(element, motion) {
                 old.className = "outgoing";
                 old.setAttribute("aria-hidden", "true");
                 slot.append(old);
+                if (countdown) {
+                    // All changing places move as a single vertical strip.
+                    // Keep the glyphs solid, the colon fixed and the two
+                    // baselines exactly one line apart throughout each tick.
+                    const options = { duration: 180, easing: "cubic-bezier(.33,0,.2,1)" };
+                    const frame = y => ({ transform: "translateY(" + y * 100 + "%)" });
+                    old.animate([frame(0), frame(direction)], { ...options, fill: "forwards" })
+                        .onfinish = () => old.remove();
+                    next.animate([frame(-direction), frame(0)], options);
+                    continue;
+                }
                 const options = clock ? digitRollTiming(rank, changed.length) : digitRollTiming(0, 1);
                 // Roll the numerals around a horizontal drum. Short travel and
                 // a soft edge keep the tops and bottoms from being cut off.
@@ -539,69 +551,120 @@ function setQueueHeart(heart, liked, motion) {
         : [full, small], { duration: show ? 360 : 220, easing: "ease-out" });
 }
 
-function createQueueRow(queue, offset, meter, motion) {
-    const doc = queue.ownerDocument;
-    const row = queue.appendChild(doc.createElement("li"));
-    const panels = Array.from({ length: 2 }, () => {
-        const panel = row.appendChild(doc.createElement("div"));
-        panel.className = "track";
-        panel.hidden = true;
-        const art = panel.appendChild(doc.createElement("img"));
-        art.className = "artwork";
-        art.alt = "";
-        art.onerror = () => art.removeAttribute("src");
-        const info = panel.appendChild(doc.createElement("div"));
-        const title = info.appendChild(doc.createElement("strong"));
-        const artist = info.appendChild(doc.createElement("span"));
-        const heart = panel.appendChild(doc.createElement("span"));
-        heart.className = "like";
-        heart.hidden = true;
-        heart.setAttribute("role", "img");
-        heart.setAttribute("aria-label", "В любимых");
-        return { panel, art, title, artist, heart };
+// Slots reserve layout, while the actual artwork and text move with their track.
+// Match the same occurrence first, including queues with a repeated track ID.
+function queueLayout(previous, current, neighbors) {
+    const next = [null, current, null, null];
+    for (const item of neighbors) if ([-1, 1, 2].includes(item.offset)) next[item.offset + 1] = item;
+    const available = new Set(previous.map((_, i) => i));
+    const from = next.map((item, index) => {
+        if (!item || item.id !== previous[index]?.id) return -1;
+        available.delete(index);
+        return index;
     });
-    if (offset === 0) {
-        row.setAttribute("aria-current", "true");
-        row.append(meter);
-    }
+    next.forEach((item, index) => {
+        if (!item || from[index] >= 0) return;
+        for (const i of available) {
+            if (previous[i]?.id !== item.id) continue;
+            from[index] = i;
+            available.delete(i);
+            break;
+        }
+    });
+    return { next, from };
+}
 
-    let active = 0;
-    let previous;
-    return (item, direction) => {
-        if (previous?.id === item?.id && previous?.title === item?.title &&
-            previous?.artist === item?.artist && previous?.cover === item?.cover) {
-            setQueueHeart(panels[active].heart, item?.liked, motion);
-            previous = item;
-            return;
-        }
-        const old = panels[active].panel;
-        active = 1 - active;
-        const { panel, art, title, artist, heart } = panels[active];
-        for (const layer of [old, panel]) {
-            for (const animation of layer.getAnimations()) animation.cancel();
-        }
-        old.setAttribute("aria-hidden", "true");
-        panel.removeAttribute("aria-hidden");
-        panel.hidden = !item;
-        if (item) {
-            setQueueHeart(heart, item.liked, motion);
-            title.textContent = item.title;
-            artist.textContent = item.artist;
+function createQueuePanel(doc) {
+    const panel = doc.createElement("div");
+    panel.className = "track";
+    const art = panel.appendChild(doc.createElement("img"));
+    art.className = "artwork";
+    art.alt = "";
+    art.onerror = () => art.removeAttribute("src");
+    const info = panel.appendChild(doc.createElement("div"));
+    const title = info.appendChild(doc.createElement("strong"));
+    const artist = info.appendChild(doc.createElement("span"));
+    const heart = panel.appendChild(doc.createElement("span"));
+    heart.className = "like";
+    heart.hidden = true;
+    heart.setAttribute("role", "img");
+    heart.setAttribute("aria-label", "В любимых");
+    let last;
+    function update(item, motion) {
+        if (last?.title !== item.title) title.textContent = item.title;
+        if (last?.artist !== item.artist) artist.textContent = item.artist || "";
+        if (last?.cover !== item.cover) {
             if (item.cover) art.src = item.cover;
             else art.removeAttribute("src");
         }
-        if (motion.skipTransition) {
-            old.hidden = true;
-        } else {
-            const options = { duration: 520, easing: "cubic-bezier(.3,.02,.2,1)" };
-            const shift = (sign) => "translateY(" + sign * direction * 100 + "%)";
-            if (previous) {
-                old.animate([{ opacity: 1 }, { transform: shift(-1), opacity: 0 }], options)
-                    .onfinish = () => { old.hidden = true; };
-            }
-            if (item) panel.animate([{ transform: shift(1), opacity: 0 }, { opacity: 1 }], options);
+        setQueueHeart(heart, item.liked, motion);
+        last = item;
+    }
+    return { panel, update };
+}
+
+function createQueueList(queue, meter, motion) {
+    const doc = queue.ownerDocument;
+    const slots = Array.from({ length: 4 }, () => queue.appendChild(doc.createElement("li")));
+    slots[1].setAttribute("aria-current", "true");
+    slots[1].append(meter);
+    let items = [];
+    let panels = [];
+    const leaving = new Set();
+    function settle() {
+        for (const panel of leaving) {
+            for (const effect of panel.getAnimations()) effect.cancel();
+            panel.remove();
         }
-        previous = item;
+        leaving.clear();
+    }
+    return (current, neighbors, direction) => {
+        const { next, from } = queueLayout(items, current, neighbors);
+        const changed = next.some((item, i) => item?.id !== items[i]?.id);
+        const animate = items.length && !motion.skipTransition;
+        if (changed || !animate) settle();
+        const incoming = next.map((item, index) => {
+            if (!item) return null;
+            const source = from[index];
+            const entry = panels[source] || createQueuePanel(doc);
+            const { panel } = entry;
+            entry.update(item, motion);
+            if (source !== index || !animate) {
+                for (const effect of panel.getAnimations()) effect.cancel();
+            }
+            if (source === index) return entry;
+            slots[index].append(panel);
+            if (animate) {
+                const existing = source >= 0;
+                const shift = existing ? source - index : direction || (index === 0 ? -1 : 1);
+                const start = {
+                    transform: "translateY(" + shift * 100 + "%)",
+                    opacity: existing ? (source === 1 ? 1 : .65) : 0,
+                };
+                const end = { transform: "translateY(0)", opacity: index === 1 ? 1 : .65 };
+                // On a swap, let the two rows cross without painting two solid titles on top of each other.
+                const swap = existing && from[source] === index;
+                panel.animate(swap ? [start, { opacity: .14, offset: .32 }, end] : [start, end],
+                    { duration: direction ? 480 : 390, easing: "cubic-bezier(.27,.1,.21,1)" });
+            }
+            return entry;
+        });
+        panels.forEach((entry, index) => {
+            if (!entry || from.includes(index)) return;
+            const { panel } = entry;
+            for (const effect of panel.getAnimations()) effect.cancel();
+            panel.setAttribute("aria-hidden", "true");
+            if (!animate) return panel.remove();
+            leaving.add(panel);
+            const shift = direction ? -direction * 100 : index === 0 ? 45 : -45;
+            panel.animate([{}, { opacity: 0, transform: "translateY(" + shift + "%)" }],
+                { duration: direction ? 370 : 220, easing: "ease-out", fill: "forwards" }).onfinish = () => {
+                panel.remove();
+                leaving.delete(panel);
+            };
+        });
+        items = next;
+        panels = incoming;
     };
 }
 
@@ -621,8 +684,10 @@ function createClock(doc, motion = createMotion(doc)) {
     const meter = doc.createElement("div");
     meter.id = "meter";
     meter.setAttribute("aria-hidden", "true");
+    // Each monitor has its own window, recreated when its scale changes.
+    meter.style.setProperty("--pixel", 1 / doc.defaultView.devicePixelRatio + "px");
     const bars = Array.from({ length: 3 }, () => meter.appendChild(doc.createElement("i")));
-    const rows = [-1, 0, 1, 2].map((offset) => createQueueRow(queue, offset, meter, motion));
+    const showQueue = createQueueList(queue, meter, motion);
     const setCover = createCover(doc, motion);
     const timeFormat = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
     const secondsFormat = new Intl.DateTimeFormat("ru-RU", {
@@ -647,7 +712,7 @@ function createClock(doc, motion = createMotion(doc)) {
         for (const [i, bar] of bars.entries()) {
             const level = levels?.[i] || 0;
             const height = 0.18 + 0.82 * level ** 1.8;
-            bar.style.transform = "scaleY(" + height.toFixed(3) + ")";
+            bar.style.height = (height * 100).toFixed(1) + "%";
         }
     }
 
@@ -705,39 +770,31 @@ function createClock(doc, motion = createMotion(doc)) {
         if (motion.matches) setLevels();
         if (!data.queue || !motion.queue) return;
         current.queue = data.queue;
-        for (const [index, show] of rows.entries()) {
-            const offset = index - 1;
-            show(offset === 0 ? current : data.queue.find((item) => item.offset === offset), direction);
-        }
+        showQueue(current, data.queue, direction);
     };
 }
 
 function lyricRows(data) {
-    const timed = data.lines?.filter(line => Number.isFinite(line.fromSec) && line.text.trim());
-    if (timed?.length) return timed;
+    const rows = data.lines?.filter(line => (data.untimed || Number.isFinite(line.fromSec)) && line.text.trim());
+    if (rows?.length) return rows;
     return (data.text || "").split(/\r\n?|\n/).map(text => text.trim()).filter(Boolean)
         .slice(0, 1000).map(text => ({ text }));
 }
 
-function lyricIndex(lines, position, duration) {
-    if (!lines.length) return -1;
-    if (lines[0].fromSec != null) {
-        // Timecodes arrive sorted. Equal timestamps select the last line of the group.
-        let lo = 0, hi = lines.length;
-        while (lo < hi) {
-            const mid = (lo + hi) >>> 1;
-            if (lines[mid].fromSec <= position) lo = mid + 1;
-            else hi = mid;
-        }
-        return lo - 1;
+function lyricIndex(lines, position) {
+    if (!Number.isFinite(lines[0]?.fromSec)) return -1;
+    // Timecodes arrive sorted. Equal timestamps select the last line of the group.
+    let lo = 0, hi = lines.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (lines[mid].fromSec <= position) lo = mid + 1;
+        else hi = mid;
     }
-    if (!(duration > 0)) return 0;
-    return Math.min(lines.length - 1, Math.floor(Math.max(0, position) / duration * lines.length));
+    return lo - 1;
 }
 
-function nextLyricTime(lines, index, duration) {
-    if (index + 1 >= lines.length) return Infinity;
-    return lines[index + 1].fromSec ?? (duration > 0 ? (index + 1) * duration / lines.length : Infinity);
+function nextLyricTime(lines, index) {
+    return lines[index + 1]?.fromSec ?? Infinity;
 }
 
 function introTime(lines, position) {
@@ -753,6 +810,12 @@ function lyricWindow(lines, index, countdown = "") {
     });
 }
 
+const samePhrase = (a, b) => a?.text === b?.text && a?.reading === b?.reading;
+function sameLyrics(a, b) {
+    return a === b || (a?.length === b?.length &&
+        a?.every((line, i) => line.fromSec === b[i].fromSec && samePhrase(line, b[i])));
+}
+
 // One fixed viewport, one transform per step. Only the text inside a slot can shrink.
 function createLyricStrip(viewport, motion) {
     const doc = viewport.ownerDocument;
@@ -762,7 +825,7 @@ function createLyricStrip(viewport, motion) {
     const measure = doc.createElement("canvas").getContext("2d");
     const prepared = new Map();
     const lookahead = 10;
-    let lines = [], active, width, movement, outgoing, intro;
+    let lines = [], active, waiting, width, movement, outgoing, intro;
     let fade;
 
     function finishStep() {
@@ -777,6 +840,15 @@ function createLyricStrip(viewport, motion) {
         const label = doc.createElement("span");
         label.textContent = text;
         row.appendChild(label);
+        const reading = lines[number]?.reading;
+        if (reading) {
+            label.lang = "hy";
+            const hint = doc.createElement("span");
+            hint.className = "reading";
+            hint.lang = "ru";
+            hint.textContent = reading;
+            row.appendChild(hint);
+        }
         if (number >= 0 && text && measure) {
             const size = measure.measureText(text).width;
             if (size > width) label.style.fontSize = Math.max(.7, width / size) + "em";
@@ -817,17 +889,31 @@ function createLyricStrip(viewport, motion) {
     }
 
     function reset(rows, pending, retime = false) {
-        // A new voice anchor changes timestamps while keeping the five text
-        // nodes, countdown and measured lookahead intact.
-        if (retime && rows.length && rows.length === lines.length &&
-            rows.every((row, i) => row.text === lines[i].text)) {
+        const readings = rows.some(line => Boolean(line.reading));
+        // Voice recognition can append a phrase or correct just its ending.
+        // Preserve the rolling digits, measured rows and any slide in progress.
+        if (retime && rows.length && lines.length && active != null &&
+            viewport.classList.contains("with-readings") === readings) {
+            const previous = lines;
             lines = rows;
+            for (const n of prepared.keys()) {
+                if (!samePhrase(previous[n], rows[n])) prepared.delete(n);
+            }
+            prepare(active);
+            for (const row of [...strip.children]) {
+                const n = Number(row.dataset.line);
+                if (row === outgoing || n < 0 || samePhrase(previous[n], rows[n])) continue;
+                const fresh = prepared.get(n) || makeRow(n, "");
+                fresh.classList.toggle("active", n === active);
+                row.replaceWith(fresh);
+            }
             return;
         }
         finishStep();
         fade?.cancel();
-        active = intro = undefined;
+        active = waiting = intro = undefined;
         lines = rows;
+        viewport.classList.toggle("with-readings", readings);
         prepared.clear();
         strip.replaceChildren();
         viewport.hidden = motion.lyrics === false || (!pending && !lines.length);
@@ -841,20 +927,25 @@ function createLyricStrip(viewport, motion) {
 
     function show(position, track, jump) {
         if (!lines.length) return Infinity;
-        const index = lyricIndex(lines, position, track.duration);
-        const next = nextLyricTime(lines, index, track.duration);
+        // Reserve the same row for the countdown while matching the first
+        // phrase. Receiving its time must not push the preview down a row.
+        const hold = !!track.untimed || !Number.isFinite(lines[0].fromSec);
+        const index = hold ? -1 : lyricIndex(lines, position);
+        const next = hold ? Infinity : nextLyricTime(lines, index);
         if (jump || motion.skipTransition) finishStep();
-        if (index === active) {
+        if (index === active && waiting === hold) {
             if (intro) intro(introTime(lines, position), jump);
             return next;
         }
         const first = active == null;
-        const scroll = !jump && !motion.skipTransition && !first && index === active + 1;
+        const scroll = !waiting && !jump && !motion.skipTransition && !first && index === active + 1;
         finishStep();
         active = index;
+        waiting = hold;
         prepare(index);
-        const countdown = index < 0 && motion.countdown !== false ? introTime(lines, position) : "";
+        const countdown = !hold && index < 0 && motion.countdown !== false ? introTime(lines, position) : "";
         const rows = lyricWindow(lines, index, countdown).map(({ number, text, active: isActive }) => {
+            if (hold && number < 0) text = number === -1 ? "..." : "";
             const row = prepared.get(number) || makeRow(number, text);
             row.classList.toggle("active", isActive);
             return row;
@@ -962,12 +1053,16 @@ function createView(doc, motion = createMotion(doc)) {
         const time = byId("time");
         const value = formatTime(position);
         if (time.textContent !== value) time.textContent = value;
-        const next = strip.show(position, track, jump);
+        // Start the incoming line during the highlight transition. Keep the
+        // countdown, slider, paused frame and explicit seeks on media time.
+        const lead = !jump && track.playing && track.lyricsProvider && !track.untimed &&
+            lines[0]?.fromSec <= position && !motion.skipTransition ? .18 * track.speed : 0;
+        const next = strip.show(position + lead, track, jump);
         if (track.duration && position >= track.duration) {
             wave(false);
         } else if (track.playing && (lines.length || !byId("progress").hidden)) {
             // Keep the progress bar cheap, but wake exactly at the next lyric boundary.
-            const until = (next - position) / track.speed * 1000;
+            const until = (next - position - lead) / track.speed * 1000;
             timer = setTimeout(tick, Math.min(100, Math.max(1, Math.ceil(until))));
         }
     }
@@ -1010,10 +1105,11 @@ function createView(doc, motion = createMotion(doc)) {
             if (changed && track) animateTrackHeading(title, artist, direction, motion);
             const credit = byId("lyrics-credit");
             credit.hidden = !data.lyricsProvider || motion.lyrics === false;
-            credit.textContent = credit.hidden ? "" : data.lyricsProvider;
+            const timing = data.untimed ? " · начало не определено" : data.estimated ? " · время AppYa" : "";
+            credit.textContent = credit.hidden ? "" : data.lyricsProvider + timing;
             if (changed || showLyrics !== motion.lyrics || showCountdown !== motion.countdown ||
-                track.hasLyrics !== data.hasLyrics || track.text !== data.text ||
-                JSON.stringify(track.lines) !== JSON.stringify(data.lines)) {
+                track.hasLyrics !== data.hasLyrics || track.text !== data.text || track.untimed !== data.untimed ||
+                !sameLyrics(track.lines, data.lines)) {
                 const retime = !changed && showLyrics === motion.lyrics && showCountdown === motion.countdown;
                 showLyrics = motion.lyrics;
                 showCountdown = motion.countdown;
@@ -1098,7 +1194,7 @@ function bindWallpaper(doc, ipc, motion, light, draw) {
 
 if (typeof document === "undefined" && typeof module !== "undefined") {
     module.exports = { lyricRows, lyricIndex, lyricWindow, nextLyricTime, introTime, createLyricStrip,
-        createMotion, bindWallpaper, createRollingText, setQueueHeart, animateTrackHeading };
+        createMotion, bindWallpaper, createRollingText, setQueueHeart, animateTrackHeading, queueLayout, createQueueList };
 } else if (typeof document !== "undefined") {
     const { ipcRenderer } = require("electron");
     window.addEventListener("DOMContentLoaded", () => {

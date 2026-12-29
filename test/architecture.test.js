@@ -23,6 +23,13 @@ describe("Architecture Consolidation contract tests", () => {
 
 		// Forbidden flat site files and legacy paths
 		const forbiddenFiles = [
+			"html/popup.html",
+			"html/options.html",
+			"html/media-offscreen.html",
+			"js/options.js",
+			"js/popup.js",
+			"js/core/ui.js",
+			"js/core/icons.js",
 			"js/content.js",
 			"js/sites/youtube.js",
 			"js/sites/youtube-media.js",
@@ -64,7 +71,7 @@ describe("Architecture Consolidation contract tests", () => {
 			"css/yandex.css",
 			"css/youtube.css",
 			"css/instagram.css",
-			"js/core/icons.js",
+			"ui/injected/icons.js",
 			"js/sites/youtube/background.js",
 			"js/sites/youtube/content.js",
 			"js/sites/youtube/main.js",
@@ -87,6 +94,17 @@ describe("Architecture Consolidation contract tests", () => {
 				true,
 				`${file} must exist`,
 			);
+		}
+	});
+
+	test("site adapters and core modules keep markup in the UI layer", () => {
+		for (const dir of ["js/core", "js/sites", "js/background"]) {
+			const folder = path.join(root, dir);
+			for (const file of fs.readdirSync(folder, { recursive: true })) {
+				if (!file.endsWith(".js") || file === path.join("youtube", "progressive.js")) continue;
+				const code = fs.readFileSync(path.join(folder, file), "utf8");
+				assert.doesNotMatch(code, /\.(?:createElement(?:NS)?|insertAdjacentHTML)\s*\(|\.(?:inner|outer)HTML\s*=/u, file);
+			}
 		}
 	});
 
@@ -151,7 +169,7 @@ describe("Architecture Consolidation contract tests", () => {
 			"js/core/format-planner.js",
 			"js/core/download-runner.js",
 			"js/core/page-bridge.js",
-			"js/core/ui.js",
+			"ui/injected/actions.js",
 		];
 
 		const forbiddenBranches = [
@@ -254,7 +272,7 @@ describe("Architecture Consolidation contract tests", () => {
 				"js/core/sources.js",
 				"js/core/url-policy.js",
 				"js/core/download-runner.js",
-				"js/core/ui.js",
+				"ui/injected/actions.js",
 				"js/core/runtime.js",
 			];
 
@@ -470,7 +488,7 @@ describe("Architecture Consolidation contract tests", () => {
 
 		// 3. appYa.ICONS must not exist
 		const iconsCode = fs.readFileSync(
-			path.join(root, "js/core/icons.js"),
+			path.join(root, "ui/injected/icons.js"),
 			"utf8",
 		);
 		assert.equal(

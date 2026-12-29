@@ -6,7 +6,7 @@ const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const write = (file, text) => fs.writeFileSync(path.join(root, file), text);
 const unique = (items) => [...new Set(items)];
 const {
-    coreContent, coreBackground, corePopup, optionalCore, expandSource, offscreenScripts,
+    coreContent, coreBackground, optionalCore, expandSource, offscreenScripts,
 } = require("./module-lists.js");
 const commonBackground = [
     "js/core/download-queue.js",
@@ -64,6 +64,7 @@ function validate(config) {
         ]) {
             if (
                 !file.startsWith(`js/sites/${source.id}/`) &&
+                !file.startsWith(`ui/injected/${source.id}/`) &&
                 !(
                     source.id === "fixture-site" &&
                     file.startsWith("test/fixtures/fixture-site/")
@@ -122,26 +123,8 @@ function buildPlan(config) {
     return { sources, background, content, hosts, offscreen: unique(offscreenScripts(sources)) };
 }
 
-function replaceScriptBlock(html, name, scripts) {
-    const marker = /^[\t ]*<!-- BEGIN GENERATED SITE SCRIPTS -->[\s\S]*?^[\t ]*<!-- END GENERATED SITE SCRIPTS -->/m;
-    const match = marker.exec(html);
-    if (!match) throw new Error(`${name} script block not found`);
-    const indent = /^[\t ]*/.exec(match[0])[0];
-    const tags = unique(scripts)
-        .map((file) => `${indent}<script src="../${file}"></script>`)
-        .join("\n");
-    const block = `${indent}<!-- BEGIN GENERATED SITE SCRIPTS -->\n${tags}\n${indent}<!-- END GENERATED SITE SCRIPTS -->`;
-    return html.replace(match[0], block);
-}
-
-function replacePopupScripts(popup, sources) {
-    return replaceScriptBlock(popup, "Popup", [...corePopup, ...sources.flatMap((source) => source.popupScripts)]);
-}
-
 function generate(config = JSON.parse(read("config/sources.json"))) {
-    const { sources, background, content, hosts, offscreen } = buildPlan(config);
-    const popupHtml = replacePopupScripts(read("html/popup.html"), sources);
-    const processing = replaceScriptBlock(read("html/media-offscreen.html"), "Offscreen", offscreen);
+    const { sources, background, content, hosts } = buildPlan(config);
     for (const file of ["manifest.json", "manifest_Firefox.json"]) {
         const manifest = JSON.parse(read(file));
         manifest.content_scripts = content;
@@ -199,8 +182,6 @@ function generate(config = JSON.parse(read("config/sources.json"))) {
         `globalThis.appYaSourceCatalog = ${JSON.stringify(catalog, null, 2)};\n`,
     );
 
-    write("html/popup.html", popupHtml);
-    write("html/media-offscreen.html", processing);
     return {
         sources: sources.length,
         content: content.length,
@@ -209,4 +190,4 @@ function generate(config = JSON.parse(read("config/sources.json"))) {
 }
 
 if (require.main === module) console.log(generate());
-module.exports = { generate, validate, buildPlan, replacePopupScripts };
+module.exports = { generate, validate, buildPlan };

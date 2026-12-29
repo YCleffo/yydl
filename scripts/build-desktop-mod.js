@@ -31,30 +31,37 @@ function bundleDesktopEntry(name) {
     return result.outputFiles[0].contents;
 }
 
-function buildDesktopModules() {
+async function buildDesktopModules() {
+    const { buildDesktopUI } = await import("./build-ui.mjs");
+    const ui = await buildDesktopUI();
     // The renderer runs the shared page scripts in the same order as the extension.
     return {
         "main.js": bundleDesktopEntry("main.js"),
         "preload.js": bundleDesktopEntry("preload.js"),
-        "renderer.js": assemble([
+        "renderer.js": ";(() => {\n" + ui.factory + "\n" + assemble([
             ...playerScripts(yandex),
             "js/sites/yandex/keyboard.js",
+            "ui/injected/yandex/equalizer.js",
+            "ui/injected/yandex/desktop.js",
             "desktop/mod/renderer.js",
             "desktop/mod/taskbar-player.js",
+            "desktop/mod/lyrics-text.js",
             "desktop/mod/lyrics-local.js",
             "desktop/mod/lyrics-timing.js",
             "desktop/mod/lyrics-panel.js",
             "desktop/mod/wallpaper-player.js",
-        ]),
-        "styles.css": assemble([...yandex.styles, "desktop/mod/styles.css"]),
+        ]) + "\n})();\n",
+        "styles.css": assemble([...yandex.styles, "desktop/mod/styles.css"]) + ui.css,
     };
 }
 
-if (require.main === module) {
+async function writeModules() {
     fs.mkdirSync(outputDir, { recursive: true });
-    for (const [name, content] of Object.entries(buildDesktopModules())) {
+    for (const [name, content] of Object.entries(await buildDesktopModules())) {
         fs.writeFileSync(path.join(outputDir, name), content);
     }
 }
 
-module.exports = { buildDesktopModules };
+if (require.main === module) writeModules().catch(error => { console.error(error); process.exitCode = 1; });
+
+module.exports = { buildDesktopModules, bundleDesktopEntry };

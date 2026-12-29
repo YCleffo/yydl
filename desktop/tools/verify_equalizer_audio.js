@@ -10,15 +10,18 @@ const http = require("node:http");
 async function main() {
     const { chromium } = require(process.argv[2] || "playwright");
     const root = path.resolve(__dirname, "../..");
+    const { buildYandexUI } = await import("../../scripts/build-ui.mjs");
+    const surface = await buildYandexUI();
+    const read = file => fs.readFileSync(path.join(root, file), "utf8");
     const assets = {
-        "/equalizer.js": "js/sites/yandex/equalizer.js",
-        "/styles.css": "css/yandex.css",
+        "/equalizer.js": [read("js/sites/yandex/equalizer.js"), surface.factory, read("ui/injected/yandex/equalizer.js")].join("\n"),
+        "/styles.css": read("css/yandex.css") + surface.css,
     };
     const server = http.createServer((request, response) => {
         response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'");
         if (request.url === "/equalizer.js" || request.url === "/styles.css") {
             response.setHeader("Content-Type", request.url.endsWith(".js") ? "text/javascript" : "text/css");
-            response.end(fs.readFileSync(path.join(root, assets[request.url])));
+            response.end(assets[request.url]);
         } else {
             response.setHeader("Content-Type", "text/html; charset=utf-8");
             response.end('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"><style>body{background:#191919;color:white;font-family:Arial}</style><script src="/equalizer.js"></script>');
@@ -28,7 +31,7 @@ async function main() {
     let browser;
     try {
         browser = await chromium.launch({ channel: "chrome", headless: true });
-        const page = await browser.newPage({ viewport: { width: 600, height: 920 } });
+        const page = await browser.newPage({ viewport: { width: 1080, height: 880 } });
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));
         await page.addInitScript(() => { window.AudioContext = window.OfflineAudioContext; });
@@ -137,9 +140,40 @@ async function main() {
         const buildDir = path.join(root, "build", "desktop");
         fs.mkdirSync(buildDir, { recursive: true });
         await page.screenshot({ path: path.join(buildDir, "equalizer-ui.png") });
+        const bands = page.locator(".yandex-studio-slider");
+        const levels = Array.from({ length: 20 }, (_, i) => i - 10);
+        for (const [index, level] of levels.entries()) await bands.nth(index).fill(String(level));
+        const current = () => page.evaluate(() => [...appYaEqualizer.bands]);
+        assert.deepEqual(await current(), levels);
+        await page.locator(".yandex-studio-btn-add-preset").click();
+        const input = page.getByLabel("Название пресета");
+        await input.fill("Тест <b>20</b>");
+        await input.press("Enter");
+        const trigger = page.locator(".yandex-studio-preset-trigger");
+        assert.equal(await trigger.textContent(), "Тест <b>20</b>");
+        assert.equal(await trigger.locator("b").count(), 0);
+        await bands.nth(19).click({ button: "right" });
+        assert.deepEqual(await current(), [...levels.slice(0, -1), 0]);
+        await trigger.click();
+        await page.locator('[data-preset-id^="custom-"] > button:first-child').click();
+        assert.deepEqual(await current(), levels);
+        await trigger.click();
+        await page.locator("[data-del-id]").click();
+        await page.locator(".yandex-preset-del").click();
+        assert.equal(await page.locator('[data-preset-id^="custom-"]').count(), 0);
+        assert.deepEqual(await current(), levels.map(() => 0));
+        await trigger.press("Escape");
+        assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+        await page.locator(".yandex-eq-switch").uncheck();
+        assert.equal(await bands.count(), 0);
+        await page.locator(".yandex-eq-switch").check();
+        assert.equal(await bands.count(), 20);
+        await page.keyboard.press("Escape");
+        assert.equal(await page.locator(".appya-vibe-settings-dialog").count(), 0);
+        assert.deepEqual(errors, []);
         fs.writeFileSync(path.join(buildDir, "equalizer-audio-results.json"), JSON.stringify(results, null, 2));
         console.log(JSON.stringify(results, null, 2));
-        console.log("PASS: native WebAudio renders, limiter, preamp, bypass, stereo, sample rates and UI controls");
+        console.log("PASS: native WebAudio renders, limiter, preamp, bypass, stereo, sample rates, all 20 bands, presets and UI controls");
     } finally {
         if (browser) await browser.close();
         await new Promise((resolve) => server.close(resolve));

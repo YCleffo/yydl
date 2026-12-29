@@ -12,7 +12,7 @@ const planning = [
     "js/core/filename-builder.js",
     "js/core/download-planner.js",
 ];
-const controls = ["js/core/icons.js", "js/core/runtime.js", "js/core/ui.js", "js/core/job-state.js"];
+const controls = ["ui/injected/icons.js", "js/core/runtime.js", "ui/injected/actions.js", "js/core/job-state.js"];
 const processing = ["js/core/audio-format.js", "js/core/download-runner.js", "js/extension/download-output.js"];
 
 const optionalCore = {

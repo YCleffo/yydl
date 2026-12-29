@@ -44,7 +44,8 @@ function runInContext(source, context, options) {
 				() =>
 					context.appYaCore?.executeTabDownload,
 			],
-			["js/core/ui.js", () => context.appYaCore?.showToast],
+			["ui/injected/actions.js", () => context.appYaCore?.showToast],
+			["ui/injected/youtube/controls.js", () => context.createYoutubeControls],
 			["js/sites/youtube/media.js", () => context.appYaYoutubeMedia],
 			[
 				"js/sites/youtube/main.js",
@@ -242,7 +243,7 @@ test("YouTube adapter exposes all available qualities (including 1080p/4K adapti
 		"js/extension/download-output.js",
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
-		"js/core/ui.js",
+		"ui/injected/actions.js",
 		"js/core/runtime.js",
 		"js/sites/youtube/main.js",
 		"js/sites/youtube/content.js",
@@ -364,225 +365,6 @@ test("YouTube adapter exposes all available qualities (including 1080p/4K adapti
 	}, {}, () => {});
 	assert.equal(adapter.currentEntity, null);
 	assert.equal(adapter.hasReadyMedia(), false);
-});
-
-test("Popup renders all available video qualities (including adaptive 1080p/4K) in quality-select dropdown", async () => {
-	class Element {
-		constructor(tag = "div") {
-			this.tagName = tag;
-			this.children = [];
-			this.dataset = {};
-			this.listeners = {};
-			this.hidden = false;
-			this.className = "";
-			this.value = "";
-			this._text = "";
-		}
-		set textContent(value) {
-			this._text = String(value);
-			this.children = [];
-		}
-		get textContent() {
-			return (
-				this._text +
-				this.children.map((child) => child.textContent).join("")
-			);
-		}
-		append(...children) {
-			this.children.push(...children);
-		}
-		replaceChildren(...children) {
-			this._text = "";
-			this.children = children;
-		}
-		get childElementCount() {
-			return this.children.filter((child) => child.tagName !== "#text")
-				.length;
-		}
-		addEventListener(type, handler) {
-			this.listeners[type] = handler;
-		}
-		async click() {
-			return this.listeners.click?.({ target: this });
-		}
-	}
-
-	function find(node, predicate) {
-		if (predicate(node)) return node;
-		for (const child of node.children) {
-			const found = find(child, predicate);
-			if (found) return found;
-		}
-		return null;
-	}
-
-	const ids = Object.fromEntries(
-		[
-			"popup",
-			"sourceBadge",
-			"mainView",
-			"settingsView",
-			"settingsButton",
-			"homeButton",
-			"siteOptions",
-			"saveHistory",
-			"historyCount",
-		].map((id) => [id, new Element()]),
-	);
-	const document = {
-		readyState: "loading",
-		getElementById: (id) => ids[id],
-		createElement: (tag) => new Element(tag),
-		createTextNode: (value) => {
-			const el = new Element("#text");
-			el.textContent = value;
-			return el;
-		},
-		addEventListener() {},
-	};
-
-	const entity = {
-		source: "youtube",
-		id: "mkbhdvideo1",
-		title: "Apple Homeview Impressions: Not Convinced!",
-		items: [
-			{
-				id: "video:0",
-				index: 0,
-				kind: "video",
-				representations: [
-					{
-						id: "18",
-						kind: "video",
-						url: "https://r.googlevideo.com/videoplayback?itag=18",
-						height: 360,
-						quality: "360p",
-						hasAudio: true,
-						hasVideo: true,
-					},
-				],
-			},
-		],
-		metadata: {
-			adaptiveFormats: [
-				{
-					id: "140",
-					kind: "audio",
-					url: "https://r.googlevideo.com/videoplayback?itag=140",
-					mime: "audio/mp4",
-					container: "m4a",
-					hasAudio: true,
-				},
-				{
-					id: "313",
-					kind: "video",
-					url: "https://r.googlevideo.com/videoplayback?itag=313",
-					height: 2160,
-					quality: "2160p",
-				},
-				{
-					id: "137",
-					kind: "video",
-					url: "https://r.googlevideo.com/videoplayback?itag=137",
-					height: 1080,
-					quality: "1080p",
-				},
-				{
-					id: "136",
-					kind: "video",
-					url: "https://r.googlevideo.com/videoplayback?itag=136",
-					height: 720,
-					quality: "720p",
-				},
-				{
-					id: "140",
-					kind: "audio",
-					url: "https://r.googlevideo.com/videoplayback?itag=140",
-				},
-			],
-		},
-		bestThumbnail: {
-			url: "https://i.ytimg.com/vi/mkbhdvideo1/maxres.jpg",
-			width: 1280,
-			height: 720,
-		},
-	};
-
-	const chrome = {
-		tabs: {
-			query: async () => [
-				{ id: 11, url: "https://www.youtube.com/watch?v=mkbhdvideo1" },
-			],
-			sendMessage: async () => ({
-				supported: true,
-				source: "youtube",
-				entity,
-				capabilities: {
-					downloadVideo: true,
-					downloadAudio: true,
-					downloadThumbnail: true,
-					requiresAuth: false,
-				},
-			}),
-		},
-		storage: {
-			local: { get: async () => ({}) },
-			onChanged: { addListener() {} },
-		},
-		runtime: {
-			sendMessage: async (message) =>
-				message.action === "appya.auth.state"
-					? {
-							success: true,
-							state: { status: "connected", authenticated: true },
-						}
-					: { success: true },
-			openOptionsPage() {},
-		},
-	};
-
-	const context = vm.createContext({
-		document,
-		chrome,
-		URL,
-		Date,
-		console,
-		setTimeout: () => 1,
-		clearTimeout() {},
-	});
-	for (const file of [
-		"js/core/sources.js",
-		"js/generated/source-catalog.js",
-		"js/core/url-policy.js",
-		"js/core/media.js",
-		"js/core/format-planner.js",
-		"js/core/runtime.js",
-		"js/core/job-state.js",
-		"js/sites/youtube/media.js",
-		"js/popup.js",
-	]) {
-		runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, {
-			filename: file,
-		});
-	}
-
-	await context.appYaPopup.refresh();
-	const select = find(ids.mainView, (item) => item.tagName === "select");
-	assert.ok(select, "Select element must be rendered");
-
-	// Verify options exist for 2160p, 1080p, 720p, 360p
-	const options = select.children.map((opt) => opt.value);
-	assert.ok(options.includes("313"), "2160p option exists");
-	assert.ok(options.includes("137"), "1080p option exists");
-	assert.ok(options.includes("136"), "720p option exists");
-	assert.ok(options.includes("18"), "360p option exists");
-
-	// Verify audio button is rendered
-	const audioBtn = find(
-		ids.mainView,
-		(item) => item.dataset.label === "Скачать аудио",
-	);
-	assert.ok(audioBtn, "Audio download button must be rendered");
 });
 
 test("YouTube popover closes on toggle click, Escape key, or outside click", async () => {
@@ -1141,7 +923,7 @@ test("YouTube adapter allows selecting and downloading 144p, 240p, and higher re
 		"js/extension/download-output.js",
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
-		"js/core/ui.js",
+		"ui/injected/actions.js",
 		"js/core/runtime.js",
 		"js/sites/youtube/main.js",
 		"js/sites/youtube/content.js",
@@ -1259,7 +1041,7 @@ test("YouTube adapter injects Shorts download button into reel-action-bar-view-m
 		"js/extension/download-output.js",
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
-		"js/core/ui.js",
+		"ui/injected/actions.js",
 		"js/core/runtime.js",
 		"js/sites/youtube/media.js",
 		"js/sites/youtube/main.js",
@@ -1612,7 +1394,7 @@ test("YouTube Shorts button renders circular action button with SVG and handles 
 		context,
 	);
 	runInContext(
-		fs.readFileSync(path.join(root, "js/core/ui.js"), "utf8"),
+		fs.readFileSync(path.join(root, "ui/injected/actions.js"), "utf8"),
 		context,
 	);
 	runInContext(
@@ -1911,7 +1693,7 @@ test("Regression: Shorts shows one textual percentage without a nested progress 
 		appYaSites: {},
 	});
 	runInContext(
-		fs.readFileSync(path.join(root, "js/core/ui.js"), "utf8"),
+		fs.readFileSync(path.join(root, "ui/injected/actions.js"), "utf8"),
 		context,
 	);
 	context.appYaCore.selectSiteAdapter = () => null;
@@ -2149,7 +1931,7 @@ test("Regression: one click survives resolver retries and uses a fresh audio sel
 		"js/extension/download-output.js",
 		"js/core/format-planner.js",
 		"js/core/download-planner.js",
-		"js/core/ui.js",
+		"ui/injected/actions.js",
 		"js/core/runtime.js",
 		"js/sites/youtube/media.js",
 		"js/sites/youtube/main.js",
@@ -2308,7 +2090,7 @@ test("Regression: watch button renderer is idempotent and does not rebuild its S
 		},
 	});
 	runInContext(
-		fs.readFileSync(path.join(root, "js/core/ui.js"), "utf8"),
+		fs.readFileSync(path.join(root, "ui/injected/actions.js"), "utf8"),
 		context,
 	);
 
@@ -2364,7 +2146,7 @@ test("Regression: rebuilt watch button keeps its label while the icon changes", 
 		appYa: { icons: { render() {} } },
 	});
 	runInContext(
-		fs.readFileSync(path.join(root, "js/core/ui.js"), "utf8"),
+		fs.readFileSync(path.join(root, "ui/injected/actions.js"), "utf8"),
 		context,
 	);
 	context.appYaCore.setDownloadButtonState(

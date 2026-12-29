@@ -717,13 +717,16 @@ static LRESULT CALLBACK InstallerWndProc(HWND window, UINT msg, WPARAM wParam, L
     return DefWindowProcW(window, msg, wParam, lParam);
 }
 
-int RunWallpaper(void);
+int RunWallpaper(BOOL still);
 int AttachWallpaper(void);
 int WatchWallpaperVisibility(void);
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) {
     if (wcscmp(pCmdLine, L"/wallpaper") == 0) {
-        return RunWallpaper();
+        return RunWallpaper(FALSE);
+    }
+    if (wcscmp(pCmdLine, L"/wallpaper-still") == 0) {
+        return RunWallpaper(TRUE);
     }
     if (wcscmp(pCmdLine, L"/wallpaper-visibility") == 0) {
         return WatchWallpaperVisibility();

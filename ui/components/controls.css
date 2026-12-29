@@ -1,0 +1,162 @@
+/* Shared tokens and native controls. Keep every reset inside our own UI in Desktop. */
+.au {
+    color-scheme: dark;
+    --canvas: #101113;
+    --surface: #1a1b1f;
+    --control: #26282e;
+    --hover: #32343b;
+    --edge: #ffffff17;
+    --text: #f5f5f6;
+    --subtle: #acafb9;
+    --accent: #ffce35;
+    --on-accent: #16130b;
+    --success: #8be2b8;
+    --danger: #ff9a94;
+    --radius: 18px;
+    --field: 42px;
+    --pad: 22px;
+    color: var(--text);
+    font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+    letter-spacing: normal;
+    -webkit-font-smoothing: antialiased;
+}
+.au *, .au, .au *::before, .au *::after { box-sizing: border-box; }
+.au :where(h1, h2, h3, p, ul) { margin: 0; padding: 0; color: inherit; }
+.au :is(button, input, select) { margin: 0; color: inherit; font: inherit; letter-spacing: inherit; }
+.au :is(button, select, [role=switch], [type=range]) { cursor: pointer; }
+.au :is(button, select, input):disabled { cursor: default; }
+.au :is(button, input, select, a, summary):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+.au [hidden] { display: none !important; }
+.au .au-icon { flex: none; display: block; pointer-events: none; }
+.au .au-brand { display: inline-flex; align-items: center; gap: 10px; font-size: 21px; font-weight: 750; line-height: 1; letter-spacing: -.8px; }
+.au .au-logo {
+    display: inline-grid;
+    place-items: center;
+    width: 35px;
+    height: 35px;
+    background: var(--accent);
+    color: var(--on-accent);
+    border-radius: 12px;
+}
+.au .au-label { font-size: 14px; font-weight: 580; line-height: 1.4; color: var(--text); }
+.au .au-hint { display: block; font-size: 13px; font-weight: 400; line-height: 1.45; color: var(--subtle); }
+.au .au-muted, .au .au-btn:disabled, .au .au-field:has(:disabled) { opacity: .48; }
+.au .au-alert { color: var(--danger); font-size: 13px; margin: 0; }
+.au .au-btn {
+    box-sizing: border-box;
+    appearance: none;
+    border: 0;
+    padding: 0 16px;
+    min-height: var(--field);
+    min-width: 0;
+    border-radius: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: var(--control);
+    color: var(--text);
+    line-height: 1.2;
+    font-size: 14px;
+    font-weight: 600;
+    text-align: center;
+    text-decoration: none;
+    transition: background-color .15s, color .15s, transform .14s, opacity .15s;
+}
+.au .au-btn:enabled:hover { background-color: var(--hover); }
+.au .au-btn:enabled:active { transform: scale(.978); }
+.au .au-btn--accent { background: var(--accent); color: var(--on-accent); }
+.au .au-btn--accent:enabled:hover { background: #ffda60; }
+.au .au-btn--danger { color: var(--danger); background: #fe777714; }
+.au .au-btn--danger:enabled:hover { background: #fe777724; }
+.au .au-btn--plain { color: var(--subtle); background: transparent; padding: 0 10px; }
+.au .au-btn--plain:enabled:hover { color: var(--text); }
+.au .au-btn[aria-busy=true] { opacity: .85; }
+.au .au-spinner { width: 16px; height: 16px; border: 2px solid; border-top-color: transparent; border-radius: 50%; animation: au-spin .65s linear infinite; }
+@keyframes au-spin { to { transform: rotate(360deg); } }
+
+.au .au-field { display: grid; gap: 9px; min-width: 0; align-content: start; text-align: left; }
+.au .au-choice { position: relative; display: flex; min-width: 0; }
+.au .au-choice svg { position: absolute; right: 13px; top: calc(50% - 8px); color: var(--subtle); }
+.au .au-control {
+    appearance: none;
+    box-sizing: border-box;
+    height: var(--field);
+    width: 100%;
+    min-width: 0;
+    border-radius: 11px;
+    border: 1px solid var(--edge);
+    background: var(--control);
+    color: var(--text);
+    padding: 0 13px;
+    font-size: 14px;
+    text-align: left;
+    text-overflow: ellipsis;
+    transition: border-color .16s, background-color .16s;
+}
+.au select.au-control { padding-right: 36px; }
+.au .au-control:enabled:hover { border-color: #ffffff42; }
+.au .au-control:focus-visible { outline: none; box-shadow: 0 0 0 3px #ffce351c; border-color: var(--accent); }
+.au .au-control[aria-invalid=true] { border-color: var(--danger); }
+.au .au-control::placeholder { color: #999da9; }
+.au .au-switch, .au .au-stepper { display: flex; justify-content: space-between; gap: 16px; align-items: center; min-width: 0; }
+.au .au-switch { cursor: pointer; min-height: 32px; }
+.au .au-switch.au-muted { cursor: default; }
+.au .au-switch-copy { min-width: 0; display: grid; gap: 4px; text-align: left; }
+.au .au-switch input {
+    flex: none;
+    appearance: none;
+    display: block;
+    width: 42px;
+    height: 24px;
+    padding: 3px;
+    border: 0;
+    border-radius: 16px;
+    background: #555860;
+    transition: background-color .18s;
+}
+.au .au-switch input::before {
+    content: "";
+    display: block;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px #0004;
+    transition: transform .18s, background-color .18s;
+}
+.au .au-switch input:checked { background: var(--accent); }
+.au .au-switch input:checked::before { transform: translateX(18px); background: var(--on-accent); box-shadow: none; }
+.au .au-stepper-control { display: flex; align-items: center; background: var(--control); border: 1px solid var(--edge); border-radius: 11px; }
+.au .au-stepper-control .au-btn { min-height: calc(var(--field) - 2px); padding: 0 10px; color: var(--text); }
+.au .au-stepper-control input {
+    appearance: textfield;
+    text-align: center;
+    font-weight: 600;
+    width: 34px;
+    height: calc(var(--field) - 4px);
+    border: 0;
+    padding: 0;
+}
+.au .au-stepper-control input::-webkit-inner-spin-button, .au .au-stepper-control input::-webkit-outer-spin-button { appearance: none; }
+.au .au-slider .au-label { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.au .au-slider output { color: var(--accent); font-variant-numeric: tabular-nums; }
+.au .au-slider input { width: 100%; height: 22px; accent-color: var(--accent); }
+.au .au-progress { display: block; width: 100%; height: 5px; appearance: none; border: none; overflow: hidden; border-radius: 5px; background: var(--hover); }
+.au .au-progress::-webkit-progress-bar { background: var(--hover); }
+.au .au-progress::-webkit-progress-value { background: var(--accent); border-radius: 5px; transition: width .2s; }
+.au .au-progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
+.au .au-progress:indeterminate { appearance: auto; accent-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+    .au *, .au *::before, .au *::after { transition: none !important; animation: none !important; }
+}
+@media (forced-colors: active) {
+    .au .au-switch input { appearance: auto; }
+    .au .au-switch input::before { display: none; }
+    .au :is(.au-btn, .au-control) { border: 1px solid ButtonText; }
+}

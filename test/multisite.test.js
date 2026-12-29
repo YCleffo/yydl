@@ -122,10 +122,11 @@ describe("YouTube adapter", () => {
 		load("js/core/download-planner.js");
 		load("js/core/media-session.js");
 		load("js/extension/content-client.js");
-		load("js/core/ui.js");
+		load("ui/injected/actions.js");
 		load("js/core/runtime.js");
 		load("js/sites/youtube/media.js");
 		load("js/sites/youtube/main.js");
+		load("ui/injected/youtube/controls.js");
 		load("js/sites/youtube/content.js");
 		const adapter = globalThis.appYaSites.youtube;
 		assert.equal(
