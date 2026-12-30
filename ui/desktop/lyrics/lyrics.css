@@ -369,3 +369,58 @@ span[class*="SyncLyricsLine_root__"][data-appya-reading]::after { content: attr(
     .appYa-lyrics-trigger, .appYa-fullscreen-lyrics-button, .appYa-full-lyrics .appYa-lyric-line, .appYa-lyrics .appYa-mini-line,
     [data-appya-split] > [class*="FullscreenPlayerDesktopContent_fullscreenContent__"] { transition: none !important; }
 }
+.appYa-edit-row, .appYa-edit-footer { display: flex; gap: 6px; align-items: center; }
+.appYa-edit-footer { justify-content: space-between; }
+.appYa-lyrics-editor .appYa-edit-row .appYa-pencil {
+    flex: 0 0 36px;
+    padding: 6px;
+    justify-content: center;
+    color: #ffdb5c;
+    font-size: 18px;
+}
+.appYa-edit-row input {
+    min-width: 0;
+    flex: 1;
+    color: white;
+    background: #ffffff12;
+    border: 1px solid #ffcf40;
+    border-radius: 8px;
+    font: inherit;
+    padding: 8px;
+}
+.appYa-edit-footer button { padding: 6px; color: #ffd852; }
+@media (prefers-reduced-motion: no-preference) {
+    .appYa-karaoke > span {
+        background: linear-gradient(to right, white var(--sung, 0%), #ffffff85 var(--sung, 0%));
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+    .appYa-karaoke:dir(rtl) > span { background-image: linear-gradient(to left, white var(--sung, 0%), #ffffff85 var(--sung, 0%)); }
+}
+dialog.appYa-search-report {
+    margin: auto;
+    width: min(430px, 93vw);
+    max-height: 85vh;
+    border: 1px solid #ffffff1f;
+    border-radius: 20px;
+    background: #222226;
+    color: #fff;
+    padding: 0;
+    font: 14px/1.35 system-ui, sans-serif;
+    box-shadow: 0 12px 70px #0007;
+}
+.appYa-search-report::backdrop { background: #0008; }
+.appYa-search-report section { padding: 18px 22px; }
+.appYa-search-report header, .appYa-search-report dl div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.appYa-search-report header { font-weight: 700; font-size: 18px; }
+.appYa-search-report button { background: #ffffff14; color: white; border: 0; border-radius: 50%; width: 32px; height: 32px; font-size: 22px; cursor: pointer; }
+.appYa-search-report button:hover { background: #ffffff30; }
+.appYa-search-report p { margin: 5px 0 16px; color: #ffdb57; overflow-wrap: anywhere; }
+.appYa-search-report dl { margin: 0; }
+.appYa-search-report dl div { border-top: 1px solid #ffffff12; padding: 10px 0; }
+.appYa-search-report dd { color: #fffc; text-align: right; margin: 0; overflow-wrap: anywhere; }

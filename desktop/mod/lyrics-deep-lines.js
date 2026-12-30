@@ -39,7 +39,7 @@ function phrases(rows, { offset, duration }) {
         // A stretched segment often includes a whole instrumental intro.
         // Keep its ending, avoid lighting a line for half a minute.
         const span = Math.max(4, Math.min(9, words.length / 5));
-        lines.push({ text, words, tokens: row.tokens, start: end - start > span + 3 ? end - span : start, end });
+        lines.push({ text, words, tokens: row.tokens, offset, start: end - start > span + 3 ? end - span : start, end });
     }
     // Long identical runs without a new phrase are a common decoder loop.
     // Keep short repetitions and choruses separated by actual verses.
@@ -119,6 +119,79 @@ function review(lines, alternate, additional, stem = false) {
     }
 }
 
+const seconds = t => Math.round(t * 1000) / 1000;
+
+function timedLine(line, until) {
+    const { text, offset, tokens = [] } = line;
+    const cue = { fromSec: seconds(line.start), text };
+    // Whisper outputs subwords. Count boundaries before trimming spaces,
+    // using the decoded string for display (a UTF-8 character may span tokens).
+    const groups = [];
+    let boundary = false;
+    for (const token of tokens) {
+        if (!token.text || token.text.trim().startsWith("[")) continue;
+        if (!token.text.trim()) { boundary = true; continue; }
+        if (!groups.length || boundary || /^\s/.test(token.text)) groups.push({});
+        const group = groups.at(-1);
+        boundary = /\s$/.test(token.text);
+        const from = token.offsets?.from, to = token.offsets?.to;
+        if (from >= 0 && to >= from) {
+            group.start ??= seconds(offset + from / 1000);
+            group.end = seconds(offset + to / 1000);
+        }
+    }
+    const parts = text.split(" ");
+    if (parts.length !== groups.length) return cue;
+    const words = [];
+    for (const [i, group] of groups.entries()) {
+        const fromSec = Math.max(words.at(-1)?.toSec ?? cue.fromSec, group.start);
+        const limit = Math.min(seconds(until), seconds(line.end), groups[i + 1]?.start ?? Infinity);
+        const toSec = group.end > fromSec ? Math.min(limit, group.end) : limit;
+        if (!(toSec > fromSec)) return cue;
+        words.push({ text: parts[i], fromSec, toSec });
+    }
+    return { ...cue, words };
+}
+
+function consensus(line, passes, disputes) {
+    // At most one vote per pass, including the local recheck. Never match
+    // by text alone, which would mix up choruses at different positions.
+    const readings = [];
+    for (const rows of passes) {
+        const distance = row => Math.abs(row.start - line.start) + Math.abs(row.end - line.end);
+        const match = rows.filter(row => Math.abs(row.start - line.start) <= .6 &&
+            Math.abs(row.end - line.end) <= .6 && Math.min(line.end, row.end) - Math.max(line.start, row.start) > .25)
+            .sort((a, b) => distance(a) - distance(b))[0];
+        if (match) readings.push(match);
+    }
+    if (readings.length < 2 || readings.every(row => row.words === line.words)) return line;
+    const parts = line.text.split(" ");
+    const aligned = readings.filter(row => row.text.split(" ").length === parts.length);
+    let uncertain = aligned.length < readings.length;
+    const voted = parts.map((word, i) => {
+        const groups = new Map();
+        for (const row of aligned) {
+            const text = row.text.split(" ")[i], k = key(text);
+            if (!k) continue;
+            const group = groups.get(k) || { text, count: 0, score: 0 };
+            group.count++;
+            group.score += confidence([row]) ?? .5;
+            groups.set(k, group);
+        }
+        const best = [...groups.values()].sort((a, b) => b.count - a.count || b.score - a.score)[0];
+        if (!best || best.count < 3 || best.count * 2 <= readings.length ||
+            best.score / best.count < Math.max(.4, (confidence([line]) ?? .5) - .25)) {
+            uncertain ||= groups.size > 1;
+            return word;
+        }
+        return key(best.text) === key(word) ? word : best.text;
+    });
+    if (uncertain && line.end - line.start <= 8) disputes?.push({
+        start: line.start, end: line.end, priority: readings.length - (confidence([line]) ?? .5),
+    });
+    return { ...line, text: voted.join(" ") };
+}
+
 function mergePasses(mix, voice, options, slow = [], large = [], isolated = []) {
     const main = phrases(mix, options), other = phrases(voice, options);
     // Prefer continuous, varied coverage. The track name may corroborate a
@@ -139,18 +212,18 @@ function mergePasses(mix, voice, options, slow = [], large = [], isolated = []) 
     const lines = preferVoice ? other : main;
     const alternate = preferVoice ? main : other;
     reconcileRefrain(lines, alternate, title);
+    const passes = [main.slice(), other.slice(), phrases(slow, options), phrases(large, options),
+        phrases(isolated, { ...options, offset: options.vocalStart ?? options.offset })];
+    if (options.reviewRows?.length) passes.push(phrases(options.reviewRows, { ...options, offset: 0 }));
     review(lines, alternate, false);
-    review(lines, phrases(slow, options), true);
-    review(lines, phrases(large, options), true);
-    if (isolated.length) {
-        const offset = options.vocalStart ?? options.offset;
-        review(lines, phrases(isolated, { ...options, offset }), true, true);
-    }
+    review(lines, passes[2], true);
+    review(lines, passes[3], true);
+    review(lines, passes[4], true, true);
     if (lines.length < 2 || new Set(lines.map(row => row.words)).size < 2)
         return { error: "Не удалось уверенно разобрать вокал" };
     lines.sort((a, b) => a.start - b.start);
     return { provider: "Глубокий анализ", generated: true,
-        lines: lines.map(({ start, text }) => ({ fromSec: Math.round(start * 1000) / 1000, text })) };
+        lines: lines.map((line, i) => timedLine(consensus(line, passes, options.disputes), lines[i + 1]?.start ?? options.duration)) };
 }
 
 module.exports = { mergePasses };

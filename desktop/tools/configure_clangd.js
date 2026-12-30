@@ -189,7 +189,8 @@ function configure() {
         .map((arg, idx) => (idx % 2 === 0 ? arg : `"${arg}"`))
         .join(" ");
 
-    const baseCommand = `clang -target x86_64-pc-windows-msvc -fms-extensions -fms-compatibility -fms-compatibility-version=19.29 -DUNICODE -D_UNICODE -D_CRT_SECURE_NO_WARNINGS -Iinstaller ${extraIncludeFlags}`.trim();
+    const { out: outputDir } = require("./desktop-target");
+    const baseCommand = `clang -target x86_64-pc-windows-msvc -fms-extensions -fms-compatibility -fms-compatibility-version=19.29 -DUNICODE -D_UNICODE -D_CRT_SECURE_NO_WARNINGS -Iinstaller -I"${outputDir}" ${extraIncludeFlags}`.trim();
 
     const sourceFiles = [
         "installer/main.c",
@@ -206,7 +207,6 @@ function configure() {
         file: rel,
     }));
 
-    const outputDir = path.join(rootDir, "../build/desktop");
     fs.mkdirSync(outputDir, { recursive: true });
     const compileCommandsPath = path.join(outputDir, "compile_commands.json");
     fs.writeFileSync(

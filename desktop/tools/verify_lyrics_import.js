@@ -49,6 +49,7 @@ async function verify() {
         fs.copyFileSync(path.resolve(__dirname, "../../js/sites/yandex/equalizer.js"), path.join(bundle, "equalizer.js"));
     }
     protocol.handle("music-application", () => new Response(
+        '<header style="height:64px" class="HeaderDesktop_userControls__test"></header>' +
         '<section class="PlayerBarDesktop_root__test"><div class="PlayerBarDesktop_meta__test"></div></section>',
         { headers: { "content-type": "text/html;charset=utf-8" } }));
     session.defaultSession.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*"] },
@@ -57,7 +58,9 @@ async function verify() {
     const win = new BrowserWindow({ show: false, skipTaskbar: true, webPreferences: {
         backgroundThrottling: false, contextIsolation: true, sandbox: true, nodeIntegration: false,
     } });
-    const run = js => win.webContents.executeJavaScript(js, true);
+    const run = js => win.webContents.executeJavaScript(js, true).catch(error => {
+        throw new Error("Renderer check failed at " + js.trim().slice(0, 115), { cause: error });
+    });
     async function until(condition) {
         const deadline = Date.now() + 5000;
         while (!await run(condition)) {
@@ -86,7 +89,7 @@ async function verify() {
 
     await run(`
         window.one = selector => document.querySelector(selector);
-        const model = { isRootModel: true, sonataState: { isPlaying: false, position: 9, duration: meta.duration,
+        window.model = { isRootModel: true, sonataState: { isPlaying: false, position: 9, duration: meta.duration,
             entityMeta: { id: 101, title: meta.title, artists: [{ name: meta.artist }] } } };
         one("section.PlayerBarDesktop_root__test").__reactFiber$test = {
             memoizedProps: { value: model }, return: { memoizedProps: { value: { state: { queueState: {} } } } }
@@ -109,6 +112,75 @@ async function verify() {
     await until('!one(".appYa-paste-lyrics") && one(".appYa-mini-line")?.textContent === "Короткий тест."');
     assert.equal(await run('one(".appYa-lyrics [role=status]").textContent'), "Мой LRC");
     console.log("OK: packaged Vue -> preload -> main -> player, no external connections");
+
+    if (process.argv.includes("--lite")) {
+        const settings = await run("appYaDesktop.getSettings()");
+        assert.ok(settings.lyricsLite && !settings.lyricsAnalysis);
+        assert.deepEqual(await run("Object.keys(appYaDesktop).filter(k => /recognizeLyrics|deepLyrics|lyricsModel|LyricsAudio|warmLyrics|savedLyrics/i.test(k))"), []);
+        const updated = await run("appYaDesktop.updateSettings({lyricsAnalysis:true,lyricsDeepMode:'max'})");
+        assert.equal(updated.lyricsAnalysis, false);
+        assert.equal(updated.lyricsDeepMode, "manual");
+        await until('!!one(".appYa-lyrics .appYa-lyrics-edit")');
+        await run('one(".appYa-lyrics .appYa-lyrics-edit").click()');
+        await until('!!one(".appYa-edit-row button")');
+        await run('one(".appYa-edit-row button").click()');
+        await until('one(".appYa-edit-row button")?.dataset.time === "0:09.0"');
+        await until('!!one(".appYa-settings-fallback")');
+        await run('one(".appYa-settings-fallback").click()');
+        await until('!!one("#appya-lyrics-check")');
+        assert.equal(await run('!!one("#appya-deep-mode, #appya-lyrics-mode, #appya-lyrics-before-play")'), false);
+        assert.ok(!fs.existsSync(path.join(profile, "AppYa", "mod", "models")));
+        console.log("OK: Lite manual marking, settings and no audio/model bridge");
+        app.quit();
+        return;
+    }
+    const output = path.join(profile, "export.lrc");
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: output });
+    const recording = { ...track, id: "102", title: "Тест библиотеки" };
+    const sample = { generated: true, lines: [
+        { fromSec: 8.05, text: "Первая проверка.", words: [
+            { fromSec: 8.05, toSec: 9.1, text: "Первая" },
+            { fromSec: 9.1, toSec: 10.3, text: "проверка." },
+        ] },
+        { fromSec: 12.44, text: "Вторая строка." },
+    ] };
+    await run("window.recording = " + JSON.stringify(recording));
+    assert.ok(await run("appYaDesktop.saveLyrics(recording," + JSON.stringify(sample) + ")"));
+    assert.deepEqual((await run("appYaDesktop.savedLyrics(recording)")).lines, sample.lines);
+    await run(`
+        model.sonataState.entityMeta = { id: 102, title: recording.title, artists: [{ name: recording.artist }] };
+        void 0;
+    `);
+    await until('parseInt(one(".appYa-karaoke > span")?.style.getPropertyValue("--sung")) > 60');
+    await run('if (!one(".appYa-lyrics .appYa-sources button")) one(".appYa-lyrics-trigger").click()');
+    await until('!!one(".appYa-lyrics .appYa-sources button")');
+    await run('one(".appYa-lyrics .appYa-sources button").click()');
+    await until('!!one(".appYa-choice-popup [data-value=details]")');
+    await run('one(".appYa-choice-popup [data-value=details]").click()');
+    await until('one(".appYa-search-report:modal")?.innerText.includes("Whisper")');
+    await run('one(".appYa-search-report:modal button").click()');
+    await run('one(".appYa-lyrics .appYa-lyrics-edit").click()');
+    await until('!!one(".appYa-lyrics-editor .appYa-pencil")');
+    await run('one(".appYa-lyrics-editor .appYa-pencil").click()');
+    await until('!!one(".appYa-edit-row input")');
+    await run(`
+        const edit = one(".appYa-edit-row input");
+        edit.value = "Моя проверка.";
+        edit.dispatchEvent(new Event("input", { bubbles: true }));
+        edit.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        void 0;
+    `);
+    await until('appYaDesktop.savedLyrics(recording).then(o => o?.lines[0].text === "Моя проверка.")');
+    await run('one(".appYa-edit-footer button:last-child").click()');
+    await until('one(".appYa-lyrics-editor [role=status]")?.textContent === "Файл сохранён"');
+    assert.ok(fs.readFileSync(output, "utf8").includes("[00:08.050]Моя проверка."));
+    const loaded = new Promise(resolve => win.webContents.once("did-finish-load", resolve));
+    win.reload();
+    await loaded;
+    await until("!!window.appYaDesktop?.savedLyrics");
+    const saved = await run("appYaDesktop.savedLyrics(" + JSON.stringify(recording) + ")");
+    assert.equal(saved.lines[0].words[0].text, "Моя");
+    console.log("OK: word timing, diagnostics, editor, export and restored corrections");
     app.quit();
 }
 

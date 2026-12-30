@@ -270,6 +270,7 @@ app.whenReady().then(async () => {
         reads.push(id);
         return id === "2" ? Uint8Array.from(mp3).buffer : null;
     });
+    ipcMain.handle("appya:lyrics:library", () => null);
     ipcMain.handle("appya:lyrics:prefetch", () => false);
     ipcMain.handle("appya:lyrics:choose", () => Uint8Array.from(mp3).buffer);
     ipcMain.handle("appya:lyrics:recognize", async (_, frame, warm) => {
@@ -321,7 +322,7 @@ app.whenReady().then(async () => {
     await wc.executeJavaScript(ui.factory + "\n;void 0");
     const start = performance.now();
     for (const script of ["js/sites/yandex/download-common", "js/sites/yandex/player-dom", "desktop/mod/lyrics-text",
-        "desktop/mod/lyrics-local", "desktop/mod/lyrics-repeats", "desktop/mod/lyrics-timing",
+        "desktop/mod/lyrics-local", "desktop/mod/lyrics-repeats", "desktop/mod/lyrics-marks", "desktop/mod/lyrics-timing",
         "desktop/mod/lyrics-panel", "desktop/mod/lyrics-start", "desktop/mod/wallpaper-player"]) {
         if (script.endsWith("wallpaper-player")) await wc.executeJavaScript(`
             const original = appYaLocalLyrics.createLocalAnalyzer;

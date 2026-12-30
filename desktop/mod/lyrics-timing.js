@@ -5,52 +5,9 @@
         ? require("./lyrics-local.js") : globalThis.appYaLocalLyrics;
     const audioRepeats = typeof module !== "undefined" && module.exports
         ? require("./lyrics-repeats.js") : globalThis.appYaLyricRepeats;
-    const storageKey = "appya.lyricTimes.v1";
-    // Keep offsets and manual edits. Re-check ambiguous automatic repeats
-    // from older versions, which could be attached to the wrong occurrence.
-    const timingVersion = 3;
+    const { timingVersion, fingerprint, interpolate, beforeFirst, retime, needsConfirmation, readMarks, saveMarks } =
+        typeof module !== "undefined" && module.exports ? require("./lyrics-marks") : globalThis.appYaLyricMarks;
     const tokens = local.wordsOf;
-
-    // Keep only time anchors. A different edition or a change to the lyrics must
-    // not inherit the previous timings. No words or audio in persistent storage.
-    function fingerprint(track, lyrics) {
-        const input = JSON.stringify([track.id, track.artist, track.title, Math.round(track.duration),
-            lyrics.provider, lyrics.lines.map(line => line.text)]);
-        let hash = 2166136261;
-        for (let i = 0; i < input.length; i++) hash = Math.imul(hash ^ input.charCodeAt(i), 16777619);
-        return (hash >>> 0).toString(36);
-    }
-
-    function interpolate(lines, duration, i, [a, t, , until], [b, u]) {
-        const base = lines[a].fromSec;
-        const span = (lines[b]?.fromSec ?? duration) - base;
-        const fraction = span > 0 ? (lines[i].fromSec - base) / span : (i - a) / (b - a);
-        const fromSec = t + fraction * (u - t);
-        // An estimated line cannot start while the previous phrase is still being sung.
-        return i > a && until > t && until < u
-            ? Math.max(fromSec, until + (u - until) * (i - a - 1) / (b - a - 1)) : fromSec;
-    }
-
-    function beforeFirst(lines, [first, start]) {
-        return [0, Math.max(0, start - lines[first].fromSec)];
-    }
-
-    function retime(lines, marks, duration, estimated = false) {
-        if (!marks.length) return lines;
-        // Translate before the first anchor, stretch only if this would go negative.
-        const points = marks[0][0] ? [beforeFirst(lines, marks[0]), ...marks] : [...marks];
-        points.push([lines.length, duration]);
-        let segment = 0;
-        return lines.map((row, i) => {
-            if (i === points[segment + 1][0]) segment++;
-            const fromSec = interpolate(lines, duration, i, points[segment], points[segment + 1]);
-            const source = i === points[segment][0] && points[segment][2];
-            // Keep a seek destination for every row, but only advance the
-            // playback clock on evidence from the recording or a manual tap.
-            return { text: row.text, fromSec, ...(estimated && !source && { seekOnly: true }),
-                ...(source && source !== "fragment" && { anchored: true }) };
-        });
-    }
 
     function disconnected(previous, current) {
         return current.start < previous.start || current.start - (previous.end ?? previous.start) > 1.5;
@@ -96,12 +53,6 @@
         const pair = isolated && hits >= 2 && distinct && letters >= 6 && skipped <= 1;
         if (!strong && !pair && (skipped || (!chant && (hits < 2 || !distinct || letters < (line.length === 2 ? 6 : 9))))) return;
         return { score: hits * 2 - skipped, end, lastStart: heard[k - 1].start, distinct, weak: !strong, hits, letters };
-    }
-
-    // A mashup can share the artist, name and duration of an unrelated
-    // catalog entry. Never use title fragments as proof of the actual words.
-    function needsConfirmation(title) {
-        return /(?:\s[x×]\s|\b(?:slowed|sped[\s-]*up|speed[\s-]*up|nightcore|mashup|remix|reverb|bootleg|mix|edit|vs)\b|замедлен|ускоренн|ремикс|мэшап|мешап)/iu.test(title);
     }
 
     // Repeated windows must not count the same evidence twice. Matching a
@@ -241,12 +192,6 @@
                 }
             }
         });
-        function read() {
-            try {
-                const data = JSON.parse(storage?.getItem(storageKey) || "[]");
-                return Array.isArray(data) ? data.filter(Array.isArray).slice(-100) : [];
-            } catch { return []; }
-        }
         let marks = [], value = lyrics, offset = 0;
         const pending = [];
         const patterns = new Map();
@@ -637,14 +582,9 @@
         function apply(save = true) {
             partial = preview = undefined;
             value = marks.length || offset ? null : lyrics;
-            if (!save || !storage) return;
-            try {
-                const data = read().filter(item => item[0] !== id);
-                if (marks.length || offset) data.push([id, marks, offset, timingVersion]);
-                storage?.setItem(storageKey, JSON.stringify(data.slice(-100)));
-            } catch { /* The active track still works when storage is disabled. */ }
+            if (save) saveMarks(storage, id, marks, offset);
         }
-        const [, stored, shift, version] = read().find(entry => entry[0] === id) || [];
+        const [, stored, shift, version] = readMarks(storage).find(entry => entry[0] === id) || [];
         if (Array.isArray(stored)) {
             if (Number.isFinite(shift) && Math.abs(shift) <= 30) offset = shift;
             for (const m of stored.slice(0, phrases.length)) {
@@ -850,7 +790,65 @@
         return capture;
     }
 
-    const api = { createTiming, retime, createSampler, needsConfirmation };
+    function createGeneratedTiming(original, duration, persist, exportFile) {
+        let value = original, offset = 0;
+        const marks = new Map();
+        const text = original.lines.map(row => row.text);
+        function publish() {
+            const times = original.lines.map((row, i) => (marks.get(i) ?? row.fromSec) + offset);
+            const lines = original.lines.map((row, i) => {
+                const fromSec = times[i], line = { text: text[i], fromSec };
+                const parts = text[i].split(" ");
+                if (row.words?.length === parts.length) {
+                    const delta = fromSec - row.fromSec;
+                    const words = row.words.map((word, j) => ({
+                        text: parts[j], fromSec: Math.max(fromSec, word.fromSec + delta),
+                        toSec: Math.min(times[i + 1] ?? duration, word.toSec + delta),
+                    }));
+                    if (words.every(w => w.toSec > w.fromSec)) line.words = words;
+                }
+                return line;
+            });
+            value = { provider: "Мой текст", generated: true, edited: true, lines };
+            persist(value);
+        }
+        return {
+            get value() { return value; },
+            get marks() { return [...marks]; },
+            get offset() { return offset; },
+            setOffset(seconds) {
+                if (!Number.isFinite(seconds)) return;
+                const first = marks.get(0) ?? original.lines[0].fromSec;
+                const last = marks.get(text.length - 1) ?? original.lines.at(-1).fromSec;
+                offset = Math.max(-first, -30, Math.min(30, seconds, duration - last - .001));
+                publish();
+            },
+            mark(index, time) {
+                if (!Number.isFinite(time) || !value.lines[index] || time < 0 || time >= duration ||
+                    time <= value.lines[index - 1]?.fromSec || time >= value.lines[index + 1]?.fromSec) return false;
+                marks.set(index, time - offset);
+                publish();
+                return true;
+            },
+            edit(index, input) {
+                const next = input.trim().replace(/\s+/g, " ");
+                if (!next || next.length > 720 || !value.lines[index]) return false;
+                if (next !== text[index]) {
+                    text[index] = next;
+                    publish();
+                }
+                return true;
+            },
+            reset() {
+                marks.clear();
+                offset = 0;
+                publish();
+            },
+            exportLrc: exportFile && (() => exportFile(value)),
+        };
+    }
+
+    const api = { createGeneratedTiming, createTiming, retime, createSampler, needsConfirmation };
     if (typeof module !== "undefined" && module.exports) module.exports = api;
     else globalThis.appYaLyricTiming = api;
 })();

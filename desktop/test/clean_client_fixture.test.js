@@ -24,7 +24,7 @@ describe("Official client fixture backup selection", () => {
 		clean = buildSyntheticAsar();
 		fs.writeFileSync(source, clean);
 		fs.writeFileSync(path.join(clientDir, "Яндекс Музыка.exe"), "");
-		execFileSync(path.join(__dirname, "../../dist/desktop/AppYa.exe"), [
+		execFileSync(require("../tools/desktop-target").exePath, [
 			"/install", "/quiet", "/fixture", clientDir, "/appya-dir", modDir,
 		], { windowsHide: true, timeout: 15000 });
 		patched = fs.readFileSync(source);

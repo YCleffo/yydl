@@ -5,8 +5,6 @@ try {
 const { contextBridge, ipcRenderer } = electron;
 
 const { isTrustedDesktopUrl } = require("./trusted-origin.js");
-const { createAudioAnalyzer } = require("./lyrics-audio.js");
-const { validLanguage, modelName, languageDetector } = require("./lyrics-models.js");
 
 function isTrustedOrigin() {
     try {
@@ -16,9 +14,13 @@ function isTrustedOrigin() {
     }
 }
 
-if (isTrustedOrigin()) {
+function createAnalysisBridge() {
+    const { createAudioAnalyzer } = require("./lyrics-audio.js");
+    const { validLanguage, modelName, languageDetector } = require("./lyrics-models.js");
     const recognizeLyrics = (frame, warm) => ipcRenderer.invoke("appya:lyrics:recognize", frame, warm);
-    const analyze = createAudioAnalyzer((id, metadata) => ipcRenderer.invoke("appya:lyrics:audio", id, metadata), recognizeLyrics);
+    const readAudio = (id, metadata) => ipcRenderer.invoke("appya:lyrics:audio", id, metadata);
+    const analyze = createAudioAnalyzer(readAudio, recognizeLyrics,
+        (id, metadata) => readAudio(id, { ...metadata, localOnly: true }));
     let deep;
     ipcRenderer.on("appya:lyrics:deep-progress", (_event, id, progress) => {
         if (deep?.id === id) deep.report(progress);
@@ -36,25 +38,7 @@ if (isTrustedOrigin()) {
         }
     });
     ipcRenderer.on("appya:lyrics:available", (_event, id) => analyze.clear(id));
-    const bridge = {
-        getAuthStatus: () => ipcRenderer.invoke("appya:auth:status"),
-        startOAuth: () => ipcRenderer.invoke("appya:auth:start"),
-        logout: () => ipcRenderer.invoke("appya:auth:logout"),
-
-        getSettings: () => ipcRenderer.invoke("appya:settings:get"),
-        updateSettings: (partial) =>
-            ipcRenderer.invoke("appya:settings:update", partial),
-
-        onSettingsNavigation: (callback) => {
-            if (typeof callback !== "function") return () => {};
-            const listener = (_event, direction) => callback(direction);
-            ipcRenderer.on("appya:settings:step", listener);
-            ipcRenderer.send("appya:settings:navigation", true);
-            return () => {
-                ipcRenderer.removeListener("appya:settings:step", listener);
-                ipcRenderer.send("appya:settings:navigation", false);
-            };
-        },
+    return {
         recognizeLyrics,
         lyricsModelProgress(language, partner, detect) {
             if (!packages.size || !validLanguage(language)) return null;
@@ -64,16 +48,19 @@ if (isTrustedOrigin()) {
         },
         warmLyrics: language => recognizeLyrics(null, language),
         analyzeLyricsAudio: (request, report) => analyze(request, report),
+        savedLyrics: track => ipcRenderer.invoke("appya:lyrics:library", track),
+        saveLyrics: (track, value) => ipcRenderer.invoke("appya:lyrics:save", track, value),
+        exportLyrics: (track, value) => ipcRenderer.invoke("appya:lyrics:export", track, value),
         async deepLyrics(request, report) {
             if (deep || typeof report !== "function") return { error: "Анализ уже идёт" };
-            const { id, title, artist, language, first } = request;
+            const { id, title, artist, language, first, duration, background } = request;
             const job = deep = { id, report };
             try {
-                const frame = await analyze.deep(request, () => ipcRenderer.invoke("appya:lyrics:choose"),
+                const frame = await analyze.deep(request, () => background ? null : ipcRenderer.invoke("appya:lyrics:choose"),
                     () => deep !== job);
                 if (!frame || deep !== job) return null;
                 if (frame.error) return frame;
-                return await ipcRenderer.invoke("appya:lyrics:deep", { id, title, artist, language, first, ...frame });
+                return await ipcRenderer.invoke("appya:lyrics:deep", { id, title, artist, language, first, duration, background, ...frame });
             } finally {
                 if (deep === job) deep = null;
             }
@@ -90,6 +77,33 @@ if (isTrustedOrigin()) {
             ipcRenderer.on("appya:lyrics:available", listener);
             return () => ipcRenderer.removeListener("appya:lyrics:available", listener);
         },
+    };
+}
+
+if (isTrustedOrigin()) {
+    const analysis = globalThis.__APPYA_LITE__ ? {} : createAnalysisBridge();
+    const bridge = {
+        getAuthStatus: () => ipcRenderer.invoke("appya:auth:status"),
+        startOAuth: () => ipcRenderer.invoke("appya:auth:start"),
+        logout: () => ipcRenderer.invoke("appya:auth:logout"),
+
+        getSettings: () => ipcRenderer.invoke("appya:settings:get"),
+        lyricsInterfaces: () => ipcRenderer.invoke("appya:lyrics:interfaces"),
+        updateSettings: (partial) =>
+            ipcRenderer.invoke("appya:settings:update", partial),
+
+        onSettingsNavigation: (callback) => {
+            if (typeof callback !== "function") return () => {};
+            const listener = (_event, direction) => callback(direction);
+            ipcRenderer.on("appya:settings:step", listener);
+            ipcRenderer.send("appya:settings:navigation", true);
+            return () => {
+                ipcRenderer.removeListener("appya:settings:step", listener);
+                ipcRenderer.send("appya:settings:navigation", false);
+            };
+        },
+        ...analysis,
+        lyricsDiagnostics: metadata => ipcRenderer.invoke("appya:lyrics:diagnostics", metadata),
         lookupLyrics: (metadata, playing) => ipcRenderer.invoke("appya:lyrics:lookup", metadata, playing),
         openLyricsSource: (metadata, source) => ipcRenderer.invoke("appya:lyrics:source", metadata, source),
         importLyrics: (metadata, text) => ipcRenderer.invoke("appya:lyrics:import", metadata, text),

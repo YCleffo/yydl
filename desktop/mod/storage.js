@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { validRoute } = require("./lyrics-route");
 const { readDownloadCount } = require("../../js/core/download-queue.js");
 const { QUALITY_PROFILES } = require("../../js/sites/yandex/download-common.js");
 let electron;
@@ -18,8 +19,11 @@ const DEFAULT_SETTINGS = Object.freeze({
     downloadCount: 4,
     numberingTracks: true,
     externalLyrics: true,
+    lyricsRoute: "",
+    lyricsProxyPort: 1080,
     lyricsAnalysis: true,
     lyricsMode: "accurate",
+    lyricsDeepMode: "manual",
     lyricsBeforePlay: true,
     wallpaper: false,
     wallpaperAutoPause: true,
@@ -107,8 +111,12 @@ class StorageManager {
                     if (!VALID_QUALITIES.has(sanitized.audioQuality)) sanitized.audioQuality = DEFAULT_SETTINGS.audioQuality;
                     if (typeof sanitized.numberingTracks !== "boolean") sanitized.numberingTracks = DEFAULT_SETTINGS.numberingTracks;
                     sanitized.externalLyrics = sanitized.externalLyrics !== false;
+                    if (!validRoute(sanitized.lyricsRoute)) sanitized.lyricsRoute = "";
+                    if (!Number.isInteger(sanitized.lyricsProxyPort) || sanitized.lyricsProxyPort < 1 ||
+                        sanitized.lyricsProxyPort > 65535) sanitized.lyricsProxyPort = DEFAULT_SETTINGS.lyricsProxyPort;
                     sanitized.lyricsAnalysis = sanitized.lyricsAnalysis !== false;
                     if (!["fast", "accurate"].includes(sanitized.lyricsMode)) sanitized.lyricsMode = DEFAULT_SETTINGS.lyricsMode;
+                    if (!["manual", "auto", "max"].includes(sanitized.lyricsDeepMode)) sanitized.lyricsDeepMode = "manual";
                     sanitized.lyricsBeforePlay = sanitized.lyricsBeforePlay !== false;
                     sanitized.wallpaper = sanitized.wallpaper === true;
                     sanitized.wallpaperAutoPause = sanitized.wallpaperAutoPause !== false;
@@ -141,6 +149,12 @@ class StorageManager {
                 }
             } else if (key === "wallpaperScreens") {
                 current[key] = readWallpaperScreens(val);
+            } else if (key === "lyricsRoute") {
+                if (validRoute(val)) current[key] = val;
+            } else if (key === "lyricsProxyPort") {
+                if (Number.isInteger(val) && val >= 1 && val <= 65535) current[key] = val;
+            } else if (key === "lyricsDeepMode") {
+                if (["manual", "auto", "max"].includes(val)) current[key] = val;
             } else if (key === "lyricsMode") {
                 if (val === "fast" || val === "accurate") current[key] = val;
             } else if (["wallpaper", "wallpaperAutoPause", "externalLyrics", "lyricsAnalysis", "lyricsBeforePlay"].includes(key)) {

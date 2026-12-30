@@ -4,7 +4,7 @@
 #include <windows.h>
 #include <stdbool.h>
 #include "patcher.h"
-#include "../../build/desktop/appya-version.h"
+#include "appya-version.h"
 
 typedef enum {
     ACTION_CHECK, ACTION_INSTALL, ACTION_UPDATE, ACTION_REINSTALL, ACTION_REPAIR,

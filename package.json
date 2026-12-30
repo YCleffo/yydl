@@ -7,6 +7,7 @@
 		"build:release": "node scripts/build-progressive.js && npm run build:ui",
 		"lint:firefox": "npm exec --yes --package=web-ext@10.10.0 -- web-ext lint --source-dir dist/firefox --warnings-as-errors",
 		"build:desktop": "desktop\\tools\\build-desktop.cmd --no-pause",
+		"build:desktop:lite": "desktop\\tools\\build-desktop.cmd --no-pause --lite",
 		"build:all": "npm run build:release && npm run build:desktop",
 		"test": "node --test --test-concurrency=1 test/*.test.js",
 		"test:desktop": "node --test --test-concurrency=1 desktop/test/*.test.js",

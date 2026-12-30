@@ -244,10 +244,11 @@ function playerFixture(t, overrides) {
     const bar = { __reactFiber$fixture: { memoizedProps: { value: root }, return: { memoizedProps: { value: model } } } };
     const doc = Object.assign(new EventTarget(), { querySelector: () => bar, hidden: false });
     const screen = [], wallpaper = [], frames = [];
-    let lookup, settings;
+    let lookup, settings, timing;
     const previous = globalThis.appYaCreateLyricsPanel;
     globalThis.appYaCreateLyricsPanel = () => (_, value, _timing, _refresh, _audio, search) => {
         lookup = search;
+        timing = _timing;
         screen.push(value);
     };
     t.after(() => {
@@ -263,7 +264,7 @@ function playerFixture(t, overrides) {
         recognizeLyrics: async frame => { frames.push(frame); return rows[0]; },
         ...overrides,
     }, doc);
-    return { state, screen, wallpaper, frames, get lookup() { return lookup; },
+    return { state, screen, wallpaper, frames, element, get timing() { return timing; }, get lookup() { return lookup; },
         hide(hidden) {
             doc.hidden = hidden;
             doc.dispatchEvent(new Event("visibilitychange"));
@@ -524,4 +525,111 @@ test("a file picker closed after a track change cannot attach the old lyrics to 
     file.resolve({ imported: true, provider: "Мой LRC", lines: [{ text: "Старый пример", fromSec: 1 }] });
     assert.equal(await result, null);
     assert.ok(!player.screen.some(Boolean) && !player.wallpaper.some(Boolean));
+});
+
+const generated = { generated: true, provider: "Глубокий анализ",
+    lines: [{ text: "Тест", fromSec: 1 }, { text: "Проверка", fromSec: 12 }] };
+
+test("confirmed vocal language wins over a Cyrillic title and generated lyrics expose timing corrections", async t => {
+    let query, saved;
+    const player = playerFixture(t, {
+        deepLyrics: async request => { query = request; return generated; },
+        saveLyrics: async (_, value) => { saved = value; return true; },
+    });
+    await flush();
+    await player.play(1);
+    for (const origin of [0, 6]) player.lookup.draft.observeVoice("en", phrase("speech sample"), undefined, origin);
+    assert.equal(player.lookup.draft.detected, "en");
+    await player.lookup.deep();
+    await player.play(1);
+    assert.equal(query.language, "en");
+    assert.ok(player.timing.mark(0, 2));
+    assert.equal(saved.lines[0].fromSec, 2);
+});
+
+test("manual catalog retry after the song started never seeks", async t => {
+    let requests = 0;
+    const player = playerFixture(t, { lookupLyrics: async () => ++requests === 1 ? null :
+        { provider: "TxTsong.ru", lines: generated.lines } });
+    await flush();
+    await player.play(8);
+    player.lookup.run();
+    await flush();
+    await flush();
+    assert.equal(requests, 2);
+    assert.equal(player.element.currentTime, 8);
+    assert.equal(player.state.position, 8);
+});
+
+test("saved deep lyrics skip catalog, audio and background analysis on the next play", async t => {
+    let calls = 0;
+    const count = async () => { calls++; return null; };
+    const player = playerFixture(t, {
+        getSettings: async () => ({ wallpaper: true, lyricsDeepMode: "auto" }),
+        savedLyrics: async () => generated, prefetchLyricsAudio: count, lookupLyrics: count, deepLyrics: count,
+    });
+    await flush();
+    await player.play(12);
+    assert.equal(calls, 0);
+    assert.deepEqual(player.screen.at(-1).lines, generated.lines);
+});
+
+test("auto deep runs once on a miss without a picker and follows playback", async t => {
+    const queries = [];
+    const player = playerFixture(t, {
+        getSettings: async () => ({ wallpaper: true, lyricsDeepMode: "auto" }),
+        savedLyrics: async () => null,
+        deepLyrics: async q => { queries.push(q); return generated; },
+    });
+    await flush();
+    await player.play(14);
+    assert.equal(queries.length, 1);
+    assert.equal(queries[0].background, true);
+    assert.equal(player.screen.at(-1).provider, generated.provider);
+    assert.equal(player.element.currentTime, 14);
+});
+
+test("pausing holds the visible transcript and editor until resume while a second deep pass finishes", async t => {
+    let finish;
+    const player = playerFixture(t, { deepLyrics: () => new Promise(resolve => { finish = resolve; }) });
+    await flush();
+    await player.play(3);
+    const initial = player.lookup.deep();
+    finish(generated);
+    await initial;
+    const visible = player.screen.at(-1), editor = player.timing;
+    assert.ok(visible.generated && editor);
+    const request = player.lookup.deep();
+    player.state.isPlaying = false;
+    t.mock.timers.tick(500);
+    const revised = { ...generated, lines: [{ text: "Revised", fromSec: 2 }, ...generated.lines.slice(1)] };
+    finish(revised);
+    await request;
+    t.mock.timers.tick(3000);
+    await flush();
+    assert.equal(player.screen.at(-1), visible);
+    assert.equal(player.timing, editor);
+    assert.equal(player.state.position, 3);
+    assert.ok(!player.wallpaper.includes(revised));
+    player.state.isPlaying = true;
+    await player.play(.5);
+    assert.deepEqual(player.screen.at(-1).lines, revised.lines);
+    assert.notEqual(player.timing, editor);
+});
+
+test("paused manual edits appear immediately, and a new recording never inherits the frozen view", async t => {
+    const player = playerFixture(t, { savedLyrics: async q => q.id === track.id ? generated : null,
+        saveLyrics: async () => true });
+    await flush();
+    await player.play(2);
+    player.state.isPlaying = false;
+    t.mock.timers.tick(500);
+    assert.ok(player.timing.edit(0, "Manual correction"));
+    await flush();
+    t.mock.timers.tick(500);
+    assert.equal(player.screen.at(-1).lines[0].text, "Manual correction");
+    player.state.entityMeta.id = "1234";
+    t.mock.timers.tick(500);
+    await flush();
+    assert.equal(player.screen.at(-1), null);
 });

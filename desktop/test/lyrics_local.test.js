@@ -425,8 +425,37 @@ test("older local recordings require a unique exact name in the configured folde
     fs.writeFileSync(path.join(dir, "Пример - Тест.mp3"), "outside");
     assert.equal(await manager.readLyricsAudio("1", { ...song, artist: "../Пример" }), null);
     assert.equal(await manager.readLyricsAudio("1", song), null);
+    manager.rememberPrefetchedAudio("1", Uint8Array.of(1, 2));
     fs.writeFileSync(path.join(music, "Пример - Тест.mp3"), "test");
     assert.equal(Buffer.from(await manager.readLyricsAudio("1", song)).toString(), "test");
+    manager.prefetchedAudio.clear();
     fs.writeFileSync(path.join(music, "Пример - Тест.flac"), "other");
     assert.equal(await manager.readLyricsAudio("1", song), null);
+});
+
+test("maximum background mode analyzes the next missing track only once while minimized", async t => {
+    t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
+    const { doc } = queueFixture();
+    const jobs = [];
+    let change;
+    observePlayer({
+        getSettings: async () => ({ wallpaper: true, lyricsDeepMode: "max" }),
+        onSettingsChanged(fn) { change = fn; },
+        savedLyrics: async () => null,
+        lookupLyrics: secondOnly(async () => null),
+        analyzeLyricsAudio: async () => false,
+        recognizeLyrics: async () => [],
+        deepLyrics: async q => {
+            jobs.push(q);
+            return { generated: true, lines: [{ text: "test", fromSec: 1 }] };
+        },
+        sendWallpaper() {},
+    }, doc);
+    try {
+        for (let i = 0; i < 18; i++) {
+            await new Promise(resolve => setImmediate(resolve));
+            t.mock.timers.tick(1000);
+        }
+        assert.deepEqual(jobs.map(q => [q.id, q.background]), [["2", true]]);
+    } finally { change({ wallpaper: false, externalLyrics: false }); }
 });

@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const { spawn } = require("node:child_process");
+const { spawn, execFile } = require("node:child_process");
 const { Worker } = require("node:worker_threads");
 const { verifiedAsset, downloadAsset } = require("./lyrics-cache");
 const { validLanguage } = require("./lyrics-models");
@@ -54,15 +54,18 @@ function wav(samples, speed = 1) {
     return data;
 }
 
-function originalClock(rows, speed) {
-    for (const { offsets } of rows) {
-        offsets.from = Math.round(offsets.from * speed);
-        offsets.to = Math.round(offsets.to * speed);
+function originalClock(rows, speed, shift = 0) {
+    for (const row of rows) {
+        for (const { offsets } of [row, ...(row.tokens || [])]) {
+            if (!offsets || offsets.from < 0 || offsets.to < 0) continue;
+            offsets.from = Math.round(offsets.from * speed + shift * 1000);
+            offsets.to = Math.round(offsets.to * speed + shift * 1000);
+        }
     }
     return rows;
 }
 
-function command(file, args, signal, input, progress, lowPriority = false) {
+function command(file, args, signal, input, progress, lowPriority = false, onGpu) {
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
         const child = spawn(file, args, { cwd: path.dirname(file), signal, windowsHide: true,
@@ -75,7 +78,10 @@ function command(file, args, signal, input, progress, lowPriority = false) {
         child.once("close", code => code || failure ? reject(failure || Error("Decoder failed")) : resolve(gpu));
         child.stderr.on("data", bytes => {
             const text = bytes.toString();
-            if (/whisper_backend_init_gpu: device \d+: CUDA\d+/.test(text)) gpu = true;
+            if (!gpu && /whisper_backend_init_gpu: device \d+: CUDA\d+/.test(text)) {
+                gpu = true;
+                onGpu?.();
+            }
             for (const match of text.matchAll(/progress\s*=\s*(\d+)%/g)) progress?.(+match[1]);
         });
         if (input) {
@@ -139,6 +145,39 @@ function languageFor({ language, title }) {
     return /[а-яё]/i.test(title) && !/[іїєґўқғәұңһөү]/i.test(title) ? "ru" : "auto";
 }
 
+// Leave space for the player and the larger Whisper model. Without a
+// reliable memory reading, avoid starting five native decoders at once.
+function decoderLimit(freeMB, ramMB = os.freemem() / 1048576, cores = os.availableParallelism()) {
+    const memory = Number.isFinite(freeMB) ? Math.floor((freeMB - 1700) / 1650) : 2;
+    return Math.max(1, Math.min(5, memory, Math.floor((ramMB - 1400) / 900), Math.floor(cores / 2)));
+}
+
+function gpuCapacity(system, signal, background = false) {
+    return new Promise(resolve => {
+        execFile(path.join(system, "nvidia-smi.exe"), ["-i", "0", "--query-gpu=memory.free",
+            "--format=csv,noheader,nounits"], { windowsHide: true, timeout: 2000, signal }, (error, stdout) => {
+            const free = error ? NaN : Number(stdout.trim());
+            resolve(background && free < 3300 ? 0 : decoderLimit(free));
+        });
+    });
+}
+
+function decoderQueue(limit, signal) {
+    const waiting = [];
+    let running = 0;
+    return async task => {
+        if (running >= limit) await new Promise(resolve => waiting.push(resolve));
+        else running++;
+        try {
+            signal.throwIfAborted();
+            return await task();
+        } finally {
+            if (waiting.length) waiting.shift()();
+            else running--;
+        }
+    };
+}
+
 function createDeepRecognizer({ modDir = __dirname, folder = path.join(modDir, "models", "whisper-b5454"),
     system = path.join(process.env.SystemRoot || "C:\\Windows", "System32"), useCuda = () =>
         fs.existsSync(path.join(system, "nvcuda.dll")) } = {}) {
@@ -149,10 +188,22 @@ function createDeepRecognizer({ modDir = __dirname, folder = path.join(modDir, "
             pcm.byteLength > 601.5 * rate * 4 || (side != null && (!(side instanceof ArrayBuffer) ||
                 side.byteLength !== pcm.byteLength)) || typeof title !== "string" || typeof artist !== "string")
             return { error: "Неподходящая запись" };
+        if (request.background) {
+            const sample = () => os.cpus().reduce(([idle, total], { times }) =>
+                [idle + times.idle, total + Object.values(times).reduce((a, b) => a + b)], [0, 0]);
+            const [idle, total] = sample();
+            await new Promise(resolve => setTimeout(resolve, 200));
+            const [nextIdle, nextTotal] = sample();
+            if (os.freemem() < 3 * 1024 ** 3 || nextIdle - idle < (nextTotal - total) * .3)
+                return { deferred: true };
+        }
+        const cudaAvailable = useCuda();
+        const backgroundLimit = request.background && cudaAvailable ? await gpuCapacity(system, signal, true) : null;
+        if (backgroundLimit === 0) return { deferred: true };
         const duration = pcm.byteLength / (rate * 4);
         const offset = Number.isFinite(first) ? Math.min(24, Math.max(0, first - .6), duration / 3) : 0;
         const prompt = (artist + " - " + title).replace(/[\x00-\x1f]/g, " ").slice(0, 160) + ".";
-        const progress = (caption, percent) => { if (!signal.aborted) report({ caption, percent }); };
+        const progress = (caption, percent, detail) => { if (!signal.aborted) report({ caption, percent, detail }); };
         async function prepare(name, label, assetSignal = signal) {
             const file = path.join(folder, name);
             assetSignal.throwIfAborted();
@@ -164,77 +215,149 @@ function createDeepRecognizer({ modDir = __dirname, folder = path.join(modDir, "
             }
             return file;
         }
-        const model = await prepare("whisper.bin", "Whisper");
         const original = new Float32Array(pcm).subarray(Math.round(offset * rate));
         const input = wav(original);
         async function decode(cuda) {
-            const zip = await prepare(cuda ? "cu12.zip" : "cpu.zip", cuda ? "движок CUDA" : "движок CPU");
+            signal.throwIfAborted();
+            await fs.promises.mkdir(folder, { recursive: true });
             const work = await fs.promises.mkdtemp(path.join(folder, "run-"));
             const stop = new AbortController();
-            let stem;
+            const attempt = AbortSignal.any([signal, stop.signal]);
+            const tar = path.join(system, "tar.exe");
+            const cli = path.join(work, "Release", "whisper-cli.exe");
+            const jobs = [];
+            const track = promise => {
+                jobs.push(promise);
+                return promise;
+            };
+            const optional = promise => track(promise.catch(() => null));
+            // Each pass owns its output path. Aggregate progress in one place
+            // so two decoders cannot reset each other's percentage.
+            const stages = new Map();
+            let reported = 0;
+            const status = (name, percent, done = false) => {
+                if (name.startsWith("detail")) {
+                    progress("Уточняю спорные фразы", percent, "Фрагмент " + name.slice(6));
+                    return;
+                }
+                stages.set(name, { percent, done });
+                const all = [...stages.values()];
+                const running = all.filter(stage => !stage.done).length;
+                const total = cuda ? 5 : 2;
+                const sum = all.reduce((n, stage) => n + stage.percent, 0);
+                const caption = "Глубокий анализ · " + (cuda ? "CUDA" : "CPU");
+                reported = Math.max(reported, Math.min(99, Math.floor(sum / total)));
+                progress(caption, reported,
+                    "Готово " + (all.length - running) + " из " + total + " · В работе " + running);
+            };
+            const prepareHere = (name, label) => prepare(name, label, attempt);
+            let enable;
+            const gpuReady = new Promise(resolve => { enable = resolve; });
             try {
-                // Never run a previously unpacked binary or a page-supplied path.
-                progress("Подготавливаю движок");
-                await command(path.join(system, "tar.exe"), ["-xf", zip, "-C", work,
-                    "Release/whisper-cli.exe", "Release/*.dll"], signal);
-                const cli = path.join(work, "Release", "whisper-cli.exe");
-                async function pass(bytes, label, output, weights = model) {
+                // Stems, spectral filtering and the runtime unpacker run independently.
+                // Keep the source buffers attached for both workers and CPU recovery.
+                const stem = optional(prepareStems({ modDir, work, tar, prepare, pcm, side, offset,
+                    signal: attempt, progress }).then(start => start()));
+                const capacity = cuda ? backgroundLimit ?? track(gpuCapacity(system, attempt)) : 1;
+                const filtered = cuda ? optional(audioWorker(modDir, attempt, { pcm, side })) : null;
+                const unpack = track(prepareHere(cuda ? "cu12.zip" : "cpu.zip", cuda ? "движок CUDA" : "движок CPU")
+                    .then(zip => command(tar, ["-xf", zip, "-C", work,
+                        "Release/whisper-cli.exe", "Release/*.dll"], attempt)));
+                const [model, limit] = await Promise.all([track(prepareHere("whisper.bin", "Whisper")), capacity, unpack]);
+                const schedule = decoderQueue(request.background ? Math.min(2, limit) : limit, attempt);
+                async function pass(bytes, output, weights = model) {
                     const out = path.join(work, output);
-                    progress(label, 0);
+                    status(output, 0);
                     const gpu = await command(cli, ["-m", weights, "-t", "3", "-bs", "3", "-bo", "3", "-l",
                         languageFor(request), "-mc", "0", "-sns", "--prompt", prompt, "-ojf", "-of", out, "-pp",
-                        "-ml", "46", "-sow", "-f", "-"], signal, bytes, p => progress(label, p));
-                    signal.throwIfAborted();
+                        "-ml", "46", "-sow", "-f", "-"], attempt, bytes, p => status(output, p),
+                        request.background || output !== "mix", output === "mix" && cuda ? () => enable(true) : null);
+                    attempt.throwIfAborted();
                     const file = out + ".json";
                     if ((await fs.promises.stat(file)).size > 12 * 1024 * 1024) throw Error("Invalid output");
                     const { transcription } = JSON.parse(await fs.promises.readFile(file, "utf8"));
                     if (!Array.isArray(transcription)) throw Error("Missing transcript");
+                    status(output, 100, true);
                     return { rows: transcription, gpu };
                 }
-                try {
-                    const start = await prepareStems({ modDir, work, tar: path.join(system, "tar.exe"),
-                        prepare, pcm, side, offset, signal: AbortSignal.any([signal, stop.signal]), progress });
-                    stem = start().catch(() => null); // optional, even when offline
-                } catch { signal.throwIfAborted(); }
-                const main = await pass(input, "Глубокий анализ · " + (cuda ? "CUDA" : "CPU"), "mix");
-                let extra = [], slow = [], large = [], isolated = [], vocalStart = offset;
-                if (cuda && main.gpu) {
-                    // Only change the offline copy. The worker transfers and detaches
-                    // the original buffers, so take the slower reading first.
-                    try {
-                        const retry = await pass(wav(original, reviewSpeed), "Проверяю фразы на 93% скорости", "slow");
-                        slow = originalClock(retry.rows, reviewSpeed);
-                    } catch { signal.throwIfAborted(); }
-                    try {
-                        progress("Усиливаю голос в миксе");
-                        const voice = await audioWorker(modDir, signal, { pcm, side }, side ? [pcm, side] : [pcm]);
-                        const samples = new Float32Array(voice).subarray(Math.round(offset * rate));
-                        extra = (await pass(wav(samples), "Сверяю вокал", "voice")).rows;
-                    } catch { signal.throwIfAborted(); } // Preserve a successful mix pass.
-                    try {
-                        const weights = await prepare("large.bin", "Whisper Large v3");
-                        large = (await pass(input, "Уточняю слова · Large v3", "large", weights)).rows;
-                    } catch { signal.throwIfAborted(); }
+                // Confirm GPU initialization from stderr, not just the driver DLL.
+                // This releases the reviews while the first pass is still decoding.
+                const primary = track(schedule(() => pass(input, "mix")));
+                primary.then(result => enable(cuda && result.gpu), () => enable(false));
+                const reviews = {};
+                const retry = [];
+                function review(name, makeInput) {
+                    const task = async () => {
+                        const data = await makeInput();
+                        if (!data) return;
+                        const read = async () => {
+                            try {
+                                const result = await pass(data.bytes, name, data.weights);
+                                reviews[name] = result.rows;
+                            } finally {
+                                if (!reviews[name]) stages.delete(name);
+                            }
+                        };
+                        try { await schedule(read); }
+                        catch {
+                            attempt.throwIfAborted();
+                            if (limit > 1) retry.push(read);
+                        }
+                    };
+                    return optional(task());
                 }
-                try {
-                    if (stem) progress("Проверяю отдельную дорожку вокала");
+                let vocalStart = offset;
+                const hasGpu = await gpuReady;
+                const checks = [review("isolated", async () => {
                     const voice = await stem;
-                    signal.throwIfAborted();
-                    if (voice) {
-                        vocalStart = voice.start;
-                        const samples = new Float32Array(voice.samples).subarray(Math.round(vocalStart * rate));
-                        isolated = (await pass(wav(samples), "Сверяю слова по вокалу", "isolated")).rows;
-                    }
-                } catch { signal.throwIfAborted(); }
-                if (!isolated.length) progress("Сверяю текст без отдельной дорожки");
-                return mergePasses(main.rows, extra, { offset, duration, title, vocalStart }, slow, large, isolated);
+                    if (!voice) return;
+                    vocalStart = voice.start;
+                    return { bytes: wav(new Float32Array(voice.samples).subarray(Math.round(vocalStart * rate))) };
+                })];
+                if (hasGpu) {
+                    checks.push(review("large", async () => ({
+                        bytes: input, weights: await prepareHere("large.bin", "Whisper Large v3"),
+                    })));
+                    checks.push(review("slow", () => ({ bytes: wav(original, reviewSpeed) })));
+                    checks.push(review("voice", async () => {
+                        const voice = await filtered;
+                        if (voice) return { bytes: wav(new Float32Array(voice).subarray(Math.round(offset * rate))) };
+                    }));
+                }
+                const [main] = await Promise.all([primary, ...checks]);
+                for (const read of retry) await optional(read());
+                attempt.throwIfAborted();
+                const slow = originalClock(reviews.slow || [], reviewSpeed);
+                const merge = extra => mergePasses(main.rows, reviews.voice || [], {
+                    offset, duration, title, vocalStart, ...extra,
+                }, slow, reviews.large, reviews.isolated);
+                const disputes = [], reviewRows = [];
+                const initial = merge({ disputes });
+                // Bound the extra cost to two non-overlapping sections of at most
+                // ten seconds. Only a corroborated reading can affect the final text.
+                const ranges = [];
+                for (const part of disputes.sort((a, b) => b.priority - a.priority)) {
+                    const start = Math.max(offset, part.start - 1), end = Math.min(duration, part.end + 1);
+                    if (ranges.some(range => end > range.start && start < range.end)) continue;
+                    ranges.push({ start, end });
+                    if (ranges.length === 2) break;
+                }
+                for (const [i, range] of ranges.sort((a, b) => a.start - b.start).entries()) {
+                    attempt.throwIfAborted();
+                    const clip = original.subarray(Math.round((range.start - offset) * rate), Math.round((range.end - offset) * rate));
+                    const result = await optional(pass(wav(clip), "detail" + (i + 1)));
+                    if (result) reviewRows.push(...originalClock(result.rows, 1, range.start));
+                }
+                attempt.throwIfAborted();
+                progress(reviews.isolated?.length ? "Сверяю результаты" : "Сверяю текст без отдельной дорожки", 100);
+                return reviewRows.length ? merge({ reviewRows }) : initial;
             } finally {
                 stop.abort();
-                await stem;
+                await Promise.allSettled(jobs);
                 await fs.promises.rm(work, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
             }
         }
-        if (useCuda()) {
+        if (cudaAvailable) {
             try { return await decode(true); }
             catch { signal.throwIfAborted(); }
         }
@@ -257,4 +380,4 @@ function createDeepRecognizer({ modDir = __dirname, folder = path.join(modDir, "
     };
 }
 
-module.exports = { createDeepRecognizer, prepareStems, wav, languageFor, originalClock };
+module.exports = { createDeepRecognizer, decoderQueue, decoderLimit, prepareStems, wav, languageFor, originalClock };

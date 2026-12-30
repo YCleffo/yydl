@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, provide, ref, shallowRef, useTemplateRef } from "vue";
 import AppIcon from "../../components/AppIcon.vue";
 import LyricsEditor from "./LyricsEditor.vue";
 import LyricsActions from "./LyricsActions.vue";
@@ -52,6 +52,7 @@ const full = useFullscreen(document, host, () => select("hidden"), openDialog);
 const { controls, content, visible, requested } = full;
 const clock = useLyricClock(() => mode.value !== "hidden" || visible.value || dialog.value);
 const { lyrics, active, jump, intro } = clock;
+provide("appYaLyricsNow", clock.now);
 const nativeSync = computed(() => !!lyrics.value?.lines && !lyrics.value.provider);
 const screenProps = computed(() => ({
     lyrics: lyrics.value, trackId: trackId.value, active: active.value, jump: jump.value,
@@ -296,7 +297,7 @@ defineExpose({ draw, finish: full.finish, isOpen: () => dialog.value || requeste
     </Teleport>
     <Teleport v-if="cover" :key="coverKey" :to="cover">
         <button ref="coverButton" class="appya-vibe-cover-lyrics" data-appya-vibe-action="lyrics" type="button"
-                title="Текст и распознавание" aria-label="Текст и распознавание" aria-haspopup="dialog"
+                title="Текст песни" aria-label="Текст песни" aria-haspopup="dialog"
                 aria-controls="appYa-lyrics-dialog" :aria-expanded="dialog" :aria-pressed="dialog"
                 @click.stop.prevent="dialog ? lyricsDialog?.dismiss() : openDialog()">
             <AppIcon name="recognition" :size="21" />

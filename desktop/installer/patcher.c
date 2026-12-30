@@ -1,5 +1,5 @@
 #include "patcher.h"
-#include "../../build/desktop/appya-version.h"
+#include "appya-version.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>

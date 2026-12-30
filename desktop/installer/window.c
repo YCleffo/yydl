@@ -203,7 +203,11 @@ static void Header(HDC dc) {
     for (int i = 0; i < 5; i++)
         BoxOn(dc, Px(36 + i * 7), Px(49 - bars[i] / 2), Px(4), Px(bars[i]), Px(2), RGB(20, 20, 23), accent);
     Line(dc, 93, 19, 241, 33, g_title, Foreground(), L"AppYa Desktop", 0);
+#ifdef APPYA_LITE
+    Line(dc, 94, 52, 246, 23, g_small, Muted(), L"Установщик Lite " APPYA_VERSION_W L"  ·  " APPYA_BUILD_W, 0);
+#else
     Line(dc, 94, 52, 246, 23, g_small, Muted(), L"Установщик " APPYA_VERSION_W L"  ·  " APPYA_BUILD_W, 0);
+#endif
 
     bool ready = (g_page == DONE && !g_job->shortcutWarning) || g_page == INFO ||
                  (g_page == DASHBOARD && g_job->status == INSTALLED);

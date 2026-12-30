@@ -7,7 +7,7 @@ const { playerScripts } = require("./module-lists.js");
 const yandex = require("../config/sources.json").sources.find((source) => source.id === "yandex");
 
 const root = path.resolve(__dirname, "..");
-const outputDir = path.join(root, "build/desktop");
+const { lite, out: outputDir } = require("../desktop/tools/desktop-target");
 
 function assemble(sources) {
     const content = sources.map((source) =>
@@ -16,11 +16,13 @@ function assemble(sources) {
     return content.join("\n\n") + "\n";
 }
 
-function bundleDesktopEntry(name) {
+function bundleDesktopEntry(name, lightweight = lite) {
     const result = esbuild.buildSync({
         absWorkingDir: root,
         entryPoints: ["desktop/mod/" + name],
         outfile: path.join(outputDir, name),
+        define: { "globalThis.__APPYA_LITE__": JSON.stringify(lightweight) },
+        minifySyntax: lightweight,
         bundle: true,
         platform: "node",
         target: "node20",
@@ -56,15 +58,15 @@ async function bundleLyricsLanguages() {
         runtime.outputFiles[0].text + "\nglobalThis.appYaLyricLanguages = appYaLyricLanguages;\n";
 }
 
-async function buildDesktopModules() {
+async function buildDesktopModules(lightweight = lite) {
     const { buildDesktopUI } = await import("./build-ui.mjs");
     const ui = await buildDesktopUI();
     // The renderer runs the shared page scripts in the same order as the extension.
     return {
-        "main.js": bundleDesktopEntry("main.js"),
-        "preload.js": bundleDesktopEntry("preload.js"),
-        "lyrics-worker.js": bundleDesktopEntry("lyrics-worker.js"),
-        "renderer.js": ";(() => {\n" + await bundleLyricsLanguages() + "\n" + ui.factory + "\n" + assemble([
+        "main.js": bundleDesktopEntry("main.js", lightweight),
+        "preload.js": bundleDesktopEntry("preload.js", lightweight),
+        ...(!lightweight && { "lyrics-worker.js": bundleDesktopEntry("lyrics-worker.js", false) }),
+        "renderer.js": ";(() => {\n" + (lightweight ? "" : await bundleLyricsLanguages()) + "\n" + ui.factory + "\n" + assemble([
             ...playerScripts(yandex),
             "js/sites/yandex/keyboard.js",
             "ui/injected/yandex/equalizer.js",
@@ -72,11 +74,14 @@ async function buildDesktopModules() {
             "desktop/mod/renderer.js",
             "desktop/mod/taskbar-player.js",
             "desktop/mod/lyrics-text.js",
-            "desktop/mod/lyrics-local.js",
-            "desktop/mod/lyrics-repeats.js",
-            "desktop/mod/lyrics-timing.js",
+            "desktop/mod/lyrics-marks.js",
+            ...(lightweight ? ["desktop/mod/lyrics-manual.js"] : [
+                "desktop/mod/lyrics-local.js",
+                "desktop/mod/lyrics-repeats.js",
+                "desktop/mod/lyrics-timing.js",
+                "desktop/mod/lyrics-start.js",
+            ]),
             "desktop/mod/lyrics-panel.js",
-            "desktop/mod/lyrics-start.js",
             "desktop/mod/wallpaper-player.js",
         ]) + "\n})();\n",
         "styles.css": assemble([...yandex.styles, "desktop/mod/styles.css"]) + ui.css,

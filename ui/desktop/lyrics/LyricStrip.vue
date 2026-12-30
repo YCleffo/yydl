@@ -162,8 +162,8 @@ defineExpose({ manual, resume, error });
                     :data-row="index" :title="title(line)" :aria-current="index === active ? 'true' : null"
                     :tabindex="index === Math.max(0, active) ? 0 : -1" :disabled="!seek || !Number.isFinite(line.fromSec)"
                     dir="auto" type="button" @click.stop="go(index)">
-                <LyricLine v-if="mini" :line="line" :reading="reading" />
-                <span v-else class="appYa-line-words"><LyricLine :line="line" :reading="reading" /></span>
+                <LyricLine :current="index === active" v-if="mini" :line="line" :reading="reading" />
+                <span v-else class="appYa-line-words"><LyricLine :current="index === active" :line="line" :reading="reading" /></span>
             </button>
         </template>
         <div v-else class="appYa-song-empty" role="status">

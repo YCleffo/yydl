@@ -1,5 +1,6 @@
 "use strict";
 
+const { loadCatalogPage } = require("./lyrics-route");
 const { clean, key, reference, acceptable, parseLrc, credits, sameArtist, matches, slug, transliteration,
     decodeText, russianTitle, estimatedLines, readLyricsText, lyricsSearchUrl, validQuery, creditsMatch } = require("./lyrics-format");
 
@@ -209,29 +210,10 @@ async function originalLines(fetcher, track) {
 async function requestText(fetcher, url, accept, browser = false) {
     const headers = { Accept: accept, "User-Agent": userAgent };
     if (browser) headers["Accept-Language"] = "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7";
-    const response = await fetcher(url, {
+    return fetcher(url, {
         headers, credentials: "omit", redirect: browser ? "follow" : "error",
         signal: AbortSignal.timeout(browser ? 5000 : 3000),
     });
-    if (!response.ok || !response.body) {
-        await response.body?.cancel();
-        return null;
-    }
-    const reader = response.body.getReader();
-    const chunks = [];
-    let length = 0;
-    try {
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            length += value.length;
-            if (length > 512 * 1024) return null;
-            chunks.push(value);
-        }
-        return Buffer.concat(chunks).toString("utf8");
-    } finally {
-        await reader.cancel().catch(() => {});
-    }
 }
 
 async function json(fetcher, url) {
@@ -481,14 +463,19 @@ function findLyrics(fetcher, track, instrumental, job) {
         }]);
     }
     const stop = new AbortController();
-    const request = (url, options) => {
+    const request = provider => (url, options) => {
         const signal = AbortSignal.any([options.signal, stop.signal]);
         signal.throwIfAborted();
-        return fetcher(url, { ...options, signal });
+        job.report.set(provider, "Ищу текст");
+        return loadCatalogPage(fetcher, job.fallback, url, { ...options, signal }, (status, retry) => {
+            if (stop.signal.aborted) return;
+            job.report.set(provider, (status || "Нет совпадений") + (retry ? " · резерв" : ""));
+            if (retry) job.report.set("Резервное подключение", job.route);
+        });
     };
     return new Promise(resolve => {
         let next = 0, active = 0, timer, grace, backup, extendedTimer;
-        let secondary = false, expired = false, extended = false;
+        let secondary = false, expired = false, extended = false, limit;
         const sync = new Map();
         const deadline = setTimeout(() => finish(backup), 4500);
         job.cancel = () => finish(null);
@@ -498,6 +485,11 @@ function findLyrics(fetcher, track, instrumental, job) {
             clearTimeout(grace);
             clearTimeout(deadline);
             clearTimeout(extendedTimer);
+            clearTimeout(limit);
+            for (const [provider, status] of job.report) {
+                if (status === "Ищу текст") job.report.set(provider, value ? "Поиск завершён" : "Истекло время");
+            }
+            if (value?.provider) job.report.set(value.provider, value.estimated ? "Текст без меток" : "Текст с метками");
             stop.abort();
             resolve(value?.instrumental || (!value && noVocals) ? instrumental : value || null);
         }
@@ -516,19 +508,20 @@ function findLyrics(fetcher, track, instrumental, job) {
             clearTimeout(grace);
             clearTimeout(deadline);
             clearTimeout(extendedTimer);
-            const limit = setTimeout(() => finish(backup || null), 7000);
+            limit = setTimeout(() => finish(backup || null), 7000);
             active++;
             Promise.allSettled([
-                findGenius(request, track).catch(() => null),
-                findShazam(request, track).catch(() => null),
+                findGenius(request("Genius"), track).catch(() => null),
+                findShazam(request("Shazam"), track).catch(() => null),
             ]).then(results => {
                 active--;
-                clearTimeout(limit);
                 if (stop.signal.aborted) return;
                 const found = results.map(item => item.status === "fulfilled" ? item.value : null)
                     .filter(value => value?.lines && acceptable(track, value.lines))
                     .sort((a, b) => b.lines.length - a.lines.length)[0];
-                finish(found || backup || null);
+                // Fast misses from the extended catalogs must not cancel a
+                // pending retry on the selected adapter.
+                if (found || backup || !job.fallback || !active) finish(found || backup || null);
             });
         }
         extendedTimer = setTimeout(startExtended, 1600);
@@ -552,7 +545,7 @@ function findLyrics(fetcher, track, instrumental, job) {
         function run(provider, search, timed = false) {
             active++;
             if (timed) sync.set(provider, false);
-            search(request, track, () => sync.set(provider, true)).catch(() => null).then(result => {
+            search(request(provider), track, () => sync.set(provider, true)).catch(() => null).then(result => {
                 active--;
                 if (stop.signal.aborted) return;
                 sync.delete(provider);
@@ -565,6 +558,7 @@ function findLyrics(fetcher, track, instrumental, job) {
                 if (!secondary) startSecondary();
                 else if (!backup && (!timed || active === sync.size)) startPlain();
                 if (backup) useBackup();
+                else if (extended && !active) finish(null);
             });
         }
         timer = setTimeout(startSecondary, job.automatic ? 100 : 500);
@@ -572,7 +566,7 @@ function findLyrics(fetcher, track, instrumental, job) {
     });
 }
 
-function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = false, cookies = null } = {}) {
+function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = false, cookies = null, fallback = null, route = "" } = {}) {
     const cache = new Map();
     const pending = new Map();
     const cacheKey = ({ artist, title, duration, arrangement }) =>
@@ -583,7 +577,7 @@ function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = f
         if (!cookie) return fetcher(url, options);
         return fetcher(url, { ...options, headers: { ...(options.headers || {}), Cookie: cookie } });
     } : fetcher;
-    return async (input, playing) => {
+    async function lookup(input, playing) {
         const artist = clean(input?.artist), title = clean(input?.title), duration = input?.duration;
         if (!validQuery({ artist, title, duration })) return null;
         const arrangement = input.arrangement === true;
@@ -599,7 +593,7 @@ function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = f
             entry.value = null;
             entry.expires = 0;
         }
-        const job = { automatic: !!playing && validQuery(playing) };
+        const job = { fallback, report: new Map(), route: route.replace(/^interface:/, "") || "Включено", automatic: !!playing && validQuery(playing) };
         if (pending.size >= 3) {
             // Several quick skips must not strand the current song or its
             // successor behind requests for tracks that have already left.
@@ -619,12 +613,25 @@ function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = f
             if (value?.lines) value.reference = reference(value.lines);
             cache.delete(id);
             if (cache.size >= 64) cache.delete(cache.keys().next().value);
-            cache.set(id, { value, rejected, expires: Date.now() + (value ? 3600000 : 120000) });
+            cache.set(id, { value, rejected, report: job.report, expires: Date.now() + (value ? 3600000 : 120000) });
             return value;
         });
         pending.set(id, job);
         return job.task;
+    }
+    lookup.details = input => {
+        const artist = clean(input?.artist), title = clean(input?.title), duration = input?.duration;
+        if (!validQuery({ artist, title, duration })) return [];
+        const id = cacheKey({ artist, title, duration, arrangement: input.arrangement === true });
+        const entry = pending.get(id) || cache.get(id);
+        return [...(entry?.report || [])].map(([source, status]) => ({ source, status }));
     };
+    lookup.clear = () => {
+        for (const job of pending.values()) job.cancel();
+        pending.clear();
+        cache.clear();
+    };
+    return lookup;
 }
 
 module.exports = { createLyricsLookup, parseLrc, estimatedLines, matches, lyricsSearchUrl };

@@ -53,7 +53,7 @@ function equalizer() {
                 </div>
                 <template v-if="settings">
                     <GeneralSettings :hidden="current.tab !== 'general'" :settings="settings"
-                                     :account="account" :auth-failed="authFailed" :busy="busy" @auth-retry="readAuth"
+                                     :read-interfaces="host.bridge.lyricsInterfaces" :account="account" :auth-failed="authFailed" :busy="busy" @auth-retry="readAuth"
                                      @action="action" @save="save" @equalizer="equalizer" />
                     <WallpaperSettings :hidden="current.tab !== 'screens'" :settings="settings" :screens="screens"
                                        :screen="screen" :failed="screensFailed" :busy="busy" @retry="readScreens"

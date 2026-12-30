@@ -30,7 +30,7 @@ const exeCandidates = [
 	path.join(path.dirname(path.dirname(sourceAsar)), "YandexMusic.exe"),
 ];
 const sourceExe = exeCandidates.find(c => fs.existsSync(c)) || exeCandidates[0];
-const executable = path.join(__dirname, "../../dist/desktop/AppYa.exe");
+const { exePath: executable, lite } = require("../tools/desktop-target");
 const hashFile = (file) =>
 	crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
@@ -84,10 +84,15 @@ test(
 			assert.equal(hashFile(fixtureAsar), patchedHash);
 			assert.ok(!fs.existsSync(path.join(appyaDir, "mod", "tinyasr.asar")));
 			assert.ok(fs.statSync(path.join(appyaDir, "mod", "wallpaper-host.exe")).size < 400 * 1024);
-			assert.ok(fs.statSync(path.join(appyaDir, "mod", "tinyasr.wasm")).size > 0);
-			assert.ok(fs.statSync(path.join(appyaDir, "mod", "lyrics-engine.exe")).size > 0);
-			assert.equal(hashFile(path.join(appyaDir, "mod", "lyrics-worker.js")),
-				crypto.createHash("sha256").update(bundleDesktopEntry("lyrics-worker.js")).digest("hex"));
+			if (lite) {
+				for (const name of ["tinyasr.wasm", "lyrics-engine.exe", "lyrics-worker.js"])
+					assert.ok(!fs.existsSync(path.join(appyaDir, "mod", name)));
+			} else {
+				assert.ok(fs.statSync(path.join(appyaDir, "mod", "tinyasr.wasm")).size > 0);
+				assert.ok(fs.statSync(path.join(appyaDir, "mod", "lyrics-engine.exe")).size > 0);
+				assert.equal(hashFile(path.join(appyaDir, "mod", "lyrics-worker.js")),
+					crypto.createHash("sha256").update(bundleDesktopEntry("lyrics-worker.js")).digest("hex"));
+			}
 			for (const name of ["wallpaper.html", "wallpaper-view.js"]) {
 				assert.equal(
 					hashFile(path.join(appyaDir, "mod", name)),

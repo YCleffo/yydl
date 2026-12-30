@@ -96,6 +96,8 @@
 }
 .au .appYa-general .au-hint { max-width: 470px; overflow-wrap: anywhere; }
 .au .appYa-setting-row .au-btn { flex-shrink: 0; }
+.au .appYa-setting-row .au-field:has(#appya-lyrics-route) { flex: 0 0 min(222px, 100%); }
+.au #appya-lyrics-route { text-overflow: ellipsis; }
 .au .appYa-empty { display: grid; justify-items: center; gap: 12px; text-align: center; padding: 64px 10px; }
 .au .appYa-empty h2 { font-size: 20px; }
 .au #appya-downloads article { gap: 10px; overflow-wrap: anywhere; }

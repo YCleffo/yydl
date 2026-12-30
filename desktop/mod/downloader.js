@@ -7,7 +7,7 @@ const { pipeline } = require("node:stream/promises");
 const { randomUUID } = require("node:crypto");
 const { tagAudioBuffer, coverMime } = require("../../js/core/audio-tagger.js");
 const { inspectAudio } = require("../../js/core/audio-format.js");
-const { maxBytes: maxLyricsBytes } = require("./lyrics-audio.js");
+const { maxBytes: maxLyricsBytes } = require("./lyrics-limits.js");
 const ID3Writer = require("../../js/vendor/browser-id3-writer.6.0.0.js");
 const rules = require("../../js/sites/yandex/download-common.js");
 const { TaskQueue, DownloadBatch } = require("../../js/core/download-queue.js");
@@ -275,6 +275,7 @@ class DownloadManager {
 
     rememberLyricsAudio(id, filename, { size, dev, ino, mtimeMs }) {
         this.localAudio.delete(id);
+        this.prefetchedAudio.delete(id);
         if (size <= maxLyricsBytes) {
             this.localAudio.set(id, { path: filename, size, dev, ino, mtimeMs });
             if (this.localAudio.size > 256) this.localAudio.delete(this.localAudio.keys().next().value);
@@ -308,16 +309,29 @@ class DownloadManager {
         return files.length === 1 ? files[0] : null;
     }
 
+    async availableLyricsFile(id, metadata) {
+        const entry = this.localAudio.get(id);
+        if (entry) {
+            const stat = await fs.promises.lstat(entry.path).catch(() => null);
+            if (stat?.isFile() && stat.size === entry.size && stat.dev === entry.dev &&
+                stat.ino === entry.ino && stat.mtimeMs === entry.mtimeMs) return entry;
+            if (this.localAudio.get(id) === entry) this.localAudio.delete(id);
+        }
+        return this.findLibraryTrack(metadata);
+    }
+
     async readLyricsAudio(id, metadata) {
         if (!rules.trackId(id)) return null;
         try {
+            const entry = await this.availableLyricsFile(id, metadata);
+            const local = await this.readAudioFile(entry);
+            if (local || metadata?.localOnly) return local;
             const cached = this.prefetchedAudio.get(id);
             if (cached && cached.expires > Date.now()) {
                 cached.expires = Date.now() + 5 * 60 * 1000;
                 return cached.bytes.slice().buffer;
             }
-            const entry = this.localAudio.get(id) || await this.findLibraryTrack(metadata);
-            return await this.readAudioFile(entry);
+            return null;
         } catch { return null; }
     }
 
@@ -340,7 +354,7 @@ class DownloadManager {
     async prefetchLyricsAudio(id, metadata) {
         id = rules.trackId(id);
         if (!id || !this.api || typeof this.api.getFileInfo !== "function") return false;
-        if (this.localAudio.has(id)) return true;
+        if (await this.availableLyricsFile(id, metadata)) return true;
         const cached = this.prefetchedAudio.get(id);
         if (cached && cached.expires > Date.now()) {
             cached.expires = Date.now() + 5 * 60 * 1000;
@@ -396,7 +410,7 @@ class DownloadManager {
                 bytes.set(chunk, offset);
                 offset += chunk.byteLength;
             }
-            this.rememberPrefetchedAudio(id, bytes);
+            if (!this.localAudio.has(id)) this.rememberPrefetchedAudio(id, bytes);
             return true;
         } catch { return false; }
         finally { clearTimeout(timer); }

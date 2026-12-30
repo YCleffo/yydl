@@ -1,6 +1,13 @@
 @echo off
 chcp 65001 >nul
 setlocal
+set "APPYA_LITE=0"
+set "TARGET=desktop"
+set "BINARY=AppYa.exe"
+if /I "%2"=="--lite" (
+    set "TARGET=desktop-lite"
+    set "BINARY=AppYa-Lite.exe"
+)
 
 REM 1. Determine project root directory regardless of current working directory
 set "PROJECT_ROOT=%~dp0.."
@@ -98,47 +105,50 @@ if errorlevel 1 (
     goto :fail
 )
 
+if "%TARGET%"=="desktop-lite" set "APPYA_LITE=1"
 call node ..\scripts\build-desktop-mod.js
 if errorlevel 1 (
     echo [ERROR] Desktop module assembly failed!
     goto :fail
 )
+if "%APPYA_LITE%"=="1" goto :pack_mod
 call node tools/prepare-tinyasr.js --runtime
 if errorlevel 1 goto :fail
 call node tools/build-lyrics-engine.js
 if errorlevel 1 goto :fail
+:pack_mod
 call node tools/configure_clangd.js
 if errorlevel 1 echo [WARN] Clangd configuration could not be generated.
-if not exist ..\dist\desktop mkdir ..\dist\desktop
+if not exist ..\dist\%TARGET% mkdir ..\dist\%TARGET%
 
 REM The UI starts several helpers during launch. Keep installer resources out of those processes.
-cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /DAPPYA_WALLPAPER_HOST /Fo"..\build\desktop\\" /Fe"..\build\desktop\wallpaper-host.exe" installer\wallpaper.c installer\wallpaper-lyrics.c /link /Brepro /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS user32.lib gdi32.lib ole32.lib dwmapi.lib
+cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /DAPPYA_WALLPAPER_HOST /Fo"..\build\%TARGET%\\" /Fe"..\build\%TARGET%\wallpaper-host.exe" installer\wallpaper.c installer\wallpaper-lyrics.c /link /Brepro /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS user32.lib gdi32.lib ole32.lib dwmapi.lib
 if errorlevel 1 goto :fail
 
-cl /nologo /O2 /MT /W3 /Fo"..\build\desktop\\" /Fe"..\build\desktop\pack-resources.exe" tools\pack-resources.c cabinet.lib
+cl /nologo /O2 /MT /W3 /Fo"..\build\%TARGET%\\" /Fe"..\build\%TARGET%\pack-resources.exe" tools\pack-resources.c cabinet.lib
 if errorlevel 1 goto :fail
 call node tools/pack-resources.js
 if errorlevel 1 goto :fail
-rc /nologo /i installer /i ..\build\desktop /fo ..\build\desktop\resources.res ..\build\desktop\resources.rc
+rc /nologo /i installer /i ..\build\%TARGET% /fo ..\build\%TARGET%\resources.res ..\build\%TARGET%\resources.rc
 if errorlevel 1 (
     echo [ERROR] Resource compilation failed with rc.exe!
     goto :fail
 )
 
-cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo"..\build\desktop\\" /c installer\main.c installer\window.c installer\patcher.c installer\mod_extractor.c installer\wallpaper.c installer\wallpaper-lyrics.c
+cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /I"..\build\%TARGET%" /Fo"..\build\%TARGET%\\" /c installer\main.c installer\window.c installer\patcher.c installer\mod_extractor.c installer\wallpaper.c installer\wallpaper-lyrics.c
 if errorlevel 1 (
     echo [ERROR] C compilation failed with cl.exe!
     goto :fail
 )
 
-link /nologo /Brepro /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\desktop\AppYa.exe ..\build\desktop\main.obj ..\build\desktop\window.obj ..\build\desktop\patcher.obj ..\build\desktop\mod_extractor.obj ..\build\desktop\wallpaper.obj ..\build\desktop\wallpaper-lyrics.obj ..\build\desktop\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
+link /nologo /Brepro /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\%TARGET%\%BINARY% ..\build\%TARGET%\main.obj ..\build\%TARGET%\window.obj ..\build\%TARGET%\patcher.obj ..\build\%TARGET%\mod_extractor.obj ..\build\%TARGET%\wallpaper.obj ..\build\%TARGET%\wallpaper-lyrics.obj ..\build\%TARGET%\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
 if errorlevel 1 (
     echo [ERROR] Linking failed with link.exe!
     goto :fail
 )
 
 REM Validate PE binary headers and embedded payload
-call node tools/verify_build.js ..\dist\desktop\AppYa.exe
+call node tools/verify_build.js ..\dist\%TARGET%\%BINARY%
 if errorlevel 1 (
     echo [ERROR] PE header verification failed!
     goto :fail
@@ -176,7 +186,7 @@ echo.
 echo ============================================================
 echo                   BUILD AND AUDIT SUCCESSFUL
 echo ============================================================
-type ..\dist\desktop\BUILD_INFO.txt
+type ..\dist\%TARGET%\BUILD_INFO.txt
 echo.
 echo ============================================================
 echo  Сборка успешно завершена!

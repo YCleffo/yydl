@@ -3,7 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createAudioAnalyzer } = require("../mod/lyrics-audio");
-const { createDeepRecognizer, wav, languageFor, originalClock } = require("../mod/lyrics-deep");
+const { createDeepRecognizer, wav, languageFor, originalClock, decoderLimit, decoderQueue } = require("../mod/lyrics-deep");
 const { mergePasses } = require("../mod/lyrics-deep-lines");
 
 const row = (from, to, text) => ({ text, offsets: { from, to } });
@@ -118,4 +118,38 @@ test("deep recognizer validates audio before requesting assets", async () => {
     const res = await deep.recognize({ title: "", artist: "", pcm: new ArrayBuffer(4) }, assert.fail);
     assert.ok(res.error);
     deep.close();
+});
+
+test("deep scheduling reserves memory and processor time for the player and background analysis", () => {
+    assert.equal(decoderLimit(10240, 16384, 16), 5);
+    assert.equal(decoderLimit(3500, 16384, 16), 1);
+    assert.equal(decoderLimit(10240, 2500, 16), 1);
+    assert.equal(decoderLimit(10240, 16384, 4), 2);
+    assert.equal(decoderLimit(NaN, 16384, 16), 2);
+});
+
+test("parallel reviews keep their input order and a failed job releases the next slot", async () => {
+    const schedule = decoderQueue(2, new AbortController().signal);
+    const order = [];
+    let finish;
+    const pending = [
+        schedule(async () => { order.push(1); return new Promise(resolve => { finish = resolve; }); }),
+        schedule(async () => { order.push(2); throw Error("optional pass failed"); }).catch(() => null),
+        schedule(async () => { order.push(3); finish("mix"); return "voice"; }),
+    ];
+    assert.deepEqual(order, [1, 2]);
+    assert.deepEqual(await Promise.all(pending), ["mix", null, "voice"]);
+    assert.deepEqual(order, [1, 2, 3]);
+});
+
+test("cancelling a deep run never starts queued native decoders", async () => {
+    const stop = new AbortController();
+    const schedule = decoderQueue(1, stop.signal);
+    let release;
+    const running = schedule(() => new Promise(resolve => { release = resolve; }));
+    const waiting = [schedule(assert.fail), schedule(assert.fail)];
+    stop.abort();
+    release();
+    await running;
+    for (const task of waiting) await assert.rejects(task, { name: "AbortError" });
 });

@@ -3,7 +3,7 @@
 // This module runs in Electron's isolated preload. Only recognized words,
 // timecodes and coverage cross the context bridge, never the file or its path.
 const sampleRate = 16000;
-const maxBytes = 48 * 1024 * 1024;
+const { maxBytes } = require("./lyrics-limits.js");
 const maxDuration = 600;
 const { validLanguage } = require("./lyrics-models");
 const { groupPhrases } = require("./lyrics-repeats");
@@ -109,7 +109,7 @@ async function slowReading(recognize, frame) {
     return { ...result, words: scale(result.words), check: scale(result.check) };
 }
 
-function createAudioAnalyzer(read, recognize) {
+function createAudioAnalyzer(read, recognize, readLocal) {
     // Keep at most the current and next decoded recordings in this isolated
     // world. Subsequent requests advance the listening window without a new
     // file read or a full decode on every update of the playback clock.
@@ -124,6 +124,7 @@ function createAudioAnalyzer(read, recognize) {
             cache.clear();
         }
     }
+    const selected = new WeakSet();
     function remember(id, audio) {
         cache.delete(id);
         if (cache.size >= 2) cache.delete(cache.keys().next().value);
@@ -178,6 +179,14 @@ function createAudioAnalyzer(read, recognize) {
         if (!/^\d{1,20}$/.test(id) || !Number.isFinite(duration) || duration <= 0 || duration > maxDuration)
             return { error: "Для анализа нужна запись до 10 минут" };
         let audio = cache.get(id);
+        if (readLocal && matches(audio, duration) && !selected.has(audio)) {
+            const local = await readLocal(id, { artist, title });
+            if (cancelled()) return null;
+            if (local?.byteLength && local.byteLength <= maxBytes) {
+                const fresh = await Promise.resolve(decode(local)).catch(() => null);
+                if (matches(fresh, duration)) audio = fresh;
+            }
+        }
         if (!matches(audio, duration)) {
             let bytes = await read(id, { artist, title });
             if (!bytes && !cancelled()) bytes = await readObjectUrl(blob).catch(() => null);
@@ -210,6 +219,7 @@ function createAudioAnalyzer(read, recognize) {
         if (version !== revision) return "cancelled";
         if (!matches(audio, duration)) return "duration";
         clear(id);
+        selected.add(audio);
         remember(id, audio);
         return "ready";
     };

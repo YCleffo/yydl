@@ -14,8 +14,7 @@ const { YandexMusicApi } = require("./api.js");
 const { DownloadManager } = require("./downloader.js");
 const { DesktopOAuthFlow } = require("./oauth.js");
 const { createWallpaper } = require("./wallpaper.js");
-const { createInstalledRecognizer } = require("./lyrics-recognizer.js");
-const { createDeepRecognizer } = require("./lyrics-deep.js");
+const { createLyricsRoute, localInterfaces } = require("./lyrics-route.js");
 const { createLyricsLookup } = require("./lyrics.js");
 const { lyricsSearchUrl, parseLyricsFile, importLyricsText, validQuery } = require("./lyrics-format.js");
 const { updateTaskbar } = require("./taskbar.js");
@@ -151,7 +150,7 @@ function initAppYa() {
 
     const wallpaper = createWallpaper(electron, storage, broadcast);
     const downloadManager = new DownloadManager(api, storage, {
-        onAudioReady: id => broadcast("appya:lyrics:available", id),
+        onAudioReady: globalThis.__APPYA_LITE__ ? undefined : id => broadcast("appya:lyrics:available", id),
         onProgress: (progress) => {
             broadcast("appya:download:progress-event", progress);
         },
@@ -206,18 +205,23 @@ function initAppYa() {
         return { success: true, status };
     });
 
+    let stopAnalysis;
+    const clientSettings = settings => globalThis.__APPYA_LITE__ ? {
+        ...settings, lyricsLite: true, lyricsAnalysis: false, lyricsBeforePlay: false, lyricsDeepMode: "manual",
+    } : settings;
     ipcMain.handle("appya:settings:get", async (event) => {
         assertTrustedSender(event);
-        return storage.getSettings();
+        return clientSettings(storage.getSettings());
     });
 
     ipcMain.handle("appya:settings:update", async (event, partial) => {
         assertTrustedSender(event);
-        const updated = storage.updateSettings(partial);
-        if (!updated.externalLyrics || !updated.lyricsAnalysis) {
-            recognizer.close();
-            deep.close();
+        const updated = clientSettings(storage.updateSettings(partial));
+        if (!updated.externalLyrics || partial?.lyricsRoute !== undefined || partial?.lyricsProxyPort !== undefined) {
+            lookupLyrics?.clear();
+            lookupLyrics = null;
         }
+        if (!updated.externalLyrics || !updated.lyricsAnalysis) stopAnalysis?.();
         wallpaper.setSettings(updated);
         if (partial?.downloadCount !== undefined) {
             downloadManager.queue.setConcurrency(updated.downloadCount);
@@ -226,49 +230,104 @@ function initAppYa() {
         return updated;
     });
 
-    const recognizer = createInstalledRecognizer({
-        onProgress: (name, percent) => broadcast("appya:lyrics:model", { name, percent }),
-    });
-    app.once("before-quit", recognizer.close);
-    const deep = createDeepRecognizer({ modDir });
-    app.once("before-quit", deep.close);
-    let deepOwner;
-    ipcMain.handle("appya:lyrics:deep", async (event, request) => {
-        assertTrustedSender(event);
-        const settings = storage.getSettings();
-        if (!settings.externalLyrics || !settings.lyricsAnalysis || !trackId(request?.id)) return null;
-        if (deepOwner) return { error: "Другой анализ ещё выполняется" };
-        const sender = deepOwner = event.sender;
-        sender.once("destroyed", deep.close);
-        try {
-            return await deep.recognize(request, progress => {
-                if (!sender.isDestroyed()) sender.send("appya:lyrics:deep-progress", request.id, progress);
-            });
-        } finally {
-            sender.removeListener("destroyed", deep.close);
-            deepOwner = null;
-        }
-    });
-    ipcMain.handle("appya:lyrics:deep-stop", event => {
-        assertTrustedSender(event);
-        if (event.sender === deepOwner) deep.close();
-    });
-    ipcMain.handle("appya:lyrics:audio", async (event, id, metadata) => {
-        assertTrustedSender(event);
-        const settings = storage.getSettings();
-        const key = trackId(id);
-        if (!settings.externalLyrics || !settings.lyricsAnalysis || !key) return null;
-        return downloadManager.readLyricsAudio(key, metadata);
-    });
-    ipcMain.handle("appya:lyrics:prefetch", async (event, metadata) => {
-        assertTrustedSender(event);
-        const settings = storage.getSettings();
-        const key = trackId(metadata?.id);
-        if (!settings.externalLyrics || !settings.lyricsAnalysis || !key) return false;
-        const title = typeof metadata?.title === "string" ? metadata.title.slice(0, 240) : "";
-        const artist = typeof metadata?.artist === "string" ? metadata.artist.slice(0, 240) : "";
-        return downloadManager.prefetchLyricsAudio(key, { title, artist, duration: Number(metadata?.duration) });
-    });
+    if (!globalThis.__APPYA_LITE__) {
+        const { createInstalledRecognizer } = require("./lyrics-recognizer.js");
+        const { createDeepRecognizer } = require("./lyrics-deep.js");
+        const { createLyricsLibrary, formatLrc } = require("./lyrics-library.js");
+        const recognizer = createInstalledRecognizer({
+            onProgress: (name, percent) => broadcast("appya:lyrics:model", { name, percent }),
+        });
+        app.once("before-quit", recognizer.close);
+        const library = createLyricsLibrary(storage.dataDir);
+        ipcMain.handle("appya:lyrics:library", (event, metadata) => {
+            assertTrustedSender(event);
+            const settings = storage.getSettings();
+            return settings.externalLyrics && settings.lyricsAnalysis ? library.read(metadata) : null;
+        });
+        ipcMain.handle("appya:lyrics:save", (event, metadata, result) => {
+            assertTrustedSender(event);
+            const settings = storage.getSettings();
+            return settings.externalLyrics && settings.lyricsAnalysis && library.save(metadata, result, true);
+        });
+        let exporting = false;
+        ipcMain.handle("appya:lyrics:export", async (event, metadata, result) => {
+            assertTrustedSender(event);
+            if (exporting || !storage.getSettings().externalLyrics) return false;
+            exporting = true;
+            try {
+                const data = formatLrc(metadata, result);
+                const base = [metadata.artist, metadata.title].filter(Boolean).join(" - ")
+                    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 150);
+                const choice = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+                    title: "Экспорт текста с метками", defaultPath: path.join(app.getPath("music"), base + ".lrc"),
+                    filters: [{ name: "Синхронизированный текст", extensions: ["lrc"] }],
+                });
+                if (choice.canceled) return null;
+                if (path.extname(choice.filePath).toLowerCase() !== ".lrc") return false;
+                await fs.promises.writeFile(choice.filePath, data, "utf8");
+                return true;
+            } catch { return false; }
+            finally { exporting = false; }
+        });
+        const deep = createDeepRecognizer({ modDir });
+        app.once("before-quit", deep.close);
+        let deepOwner;
+        ipcMain.handle("appya:lyrics:deep", async (event, request) => {
+            assertTrustedSender(event);
+            const settings = storage.getSettings();
+            if (!settings.externalLyrics || !settings.lyricsAnalysis || !trackId(request?.id)) return null;
+            if (request.background && settings.lyricsDeepMode === "manual") return null;
+            const saved = library.read(request);
+            if (saved && (request.background || saved.edited)) return saved;
+            if (deepOwner) return { error: "Другой анализ ещё выполняется" };
+            const sender = deepOwner = event.sender;
+            sender.once("destroyed", deep.close);
+            try {
+                const result = await deep.recognize(request, progress => {
+                    if (!sender.isDestroyed()) sender.send("appya:lyrics:deep-progress", request.id, progress);
+                });
+                if (result?.lines?.length) {
+                    if (!library.save(request, result)) {
+                        const previous = library.read(request);
+                        if (previous?.edited) return previous;
+                        result.unsaved = true;
+                    }
+                }
+                return result;
+            } finally {
+                sender.removeListener("destroyed", deep.close);
+                deepOwner = null;
+            }
+        });
+        ipcMain.handle("appya:lyrics:deep-stop", event => {
+            assertTrustedSender(event);
+            if (event.sender === deepOwner) deep.close();
+        });
+        ipcMain.handle("appya:lyrics:audio", async (event, id, metadata) => {
+            assertTrustedSender(event);
+            const settings = storage.getSettings();
+            const key = trackId(id);
+            if (!settings.externalLyrics || !settings.lyricsAnalysis || !key) return null;
+            return downloadManager.readLyricsAudio(key, metadata);
+        });
+        ipcMain.handle("appya:lyrics:prefetch", async (event, metadata) => {
+            assertTrustedSender(event);
+            const settings = storage.getSettings();
+            const key = trackId(metadata?.id);
+            if (!settings.externalLyrics || !settings.lyricsAnalysis || !key) return false;
+            const title = typeof metadata?.title === "string" ? metadata.title.slice(0, 240) : "";
+            const artist = typeof metadata?.artist === "string" ? metadata.artist.slice(0, 240) : "";
+            return downloadManager.prefetchLyricsAudio(key, { title, artist, duration: Number(metadata?.duration) });
+        });
+        ipcMain.handle("appya:lyrics:choose", event => chooseLyricsInput(event));
+        ipcMain.handle("appya:lyrics:recognize", (event, frame, warm) => {
+            assertTrustedSender(event);
+            const settings = storage.getSettings();
+            return settings.externalLyrics && settings.lyricsAnalysis
+                ? recognizer.run(frame, warm) : null;
+        });
+        stopAnalysis = () => { recognizer.close(); deep.close(); };
+    }
     let picking = false;
     async function chooseLyricsInput(event, metadata) {
         assertTrustedSender(event);
@@ -301,19 +360,18 @@ function initAppYa() {
             return await downloadManager.readAudioFile({ path: filename, ...stat }) || false;
         } finally { picking = false; }
     }
-    ipcMain.handle("appya:lyrics:choose", event => chooseLyricsInput(event));
     ipcMain.handle("appya:lyrics:import", (event, metadata, text) => {
         if (text === undefined) return chooseLyricsInput(event, metadata ?? null);
         assertTrustedSender(event);
         return storage.getSettings().externalLyrics && importLyricsText(text, metadata) || false;
     });
-    ipcMain.handle("appya:lyrics:recognize", (event, frame, warm) => {
+    ipcMain.handle("appya:lyrics:interfaces", event => {
         assertTrustedSender(event);
-        const settings = storage.getSettings();
-        return settings.externalLyrics && settings.lyricsAnalysis
-            ? recognizer.run(frame, warm) : null;
+        return localInterfaces();
     });
-    const lookupLyrics = createLyricsLookup(globalThis.fetch, {
+    let lookupLyrics;
+    const makeLookup = settings => createLyricsLookup(globalThis.fetch, {
+        fallback: createLyricsRoute(session, settings), route: settings.lyricsRoute,
         reportInstrumental: true,
         cookies: async origin => {
             const jar = session?.defaultSession?.cookies;
@@ -325,9 +383,15 @@ function initAppYa() {
             } catch { return ""; }
         },
     });
+    ipcMain.handle("appya:lyrics:diagnostics", (event, metadata) => {
+        assertTrustedSender(event);
+        return storage.getSettings().externalLyrics ? lookupLyrics?.details(metadata) || [] : [];
+    });
     ipcMain.handle("appya:lyrics:lookup", async (event, metadata, playing) => {
         assertTrustedSender(event);
-        if (!storage.getSettings().externalLyrics) return null;
+        const settings = storage.getSettings();
+        if (!settings.externalLyrics) return null;
+        lookupLyrics ??= makeLookup(settings);
         return lookupLyrics(metadata, playing);
     });
     ipcMain.handle("appya:lyrics:source", async (event, metadata, source) => {
@@ -426,7 +490,7 @@ function initAppYa() {
         if (!result.canceled && result.filePaths.length > 0) {
             const chosen = result.filePaths[0];
             storage.updateSettings({ downloadFolder: chosen });
-            broadcast("appya:settings:changed-event", storage.getSettings());
+            broadcast("appya:settings:changed-event", clientSettings(storage.getSettings()));
             return { success: true, folder: chosen };
         }
         return { success: false, canceled: true };

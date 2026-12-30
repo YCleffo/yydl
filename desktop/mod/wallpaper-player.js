@@ -339,15 +339,21 @@
     function observePlayer(bridge, doc, media) {
         const spectrum = createSpectrum(bridge);
         const playback = createPlaybackSource();
-        const sample = timing.createSampler(bridge, () => { if (timer) update(); });
-        const analyzeLocal = local.createLocalAnalyzer(bridge, target => {
+        const sample = timing.createSampler?.(bridge, () => { if (timer) update(); });
+        const analyzeLocal = local?.createLocalAnalyzer(bridge, target => {
             if (target === current?.lookup?.draft || target === current?.plainTiming || target === current?.nativeTiming)
                 queueMicrotask(() => { if (timer) update(); });
         });
         const drafts = new Map();
         const imports = new Map();
         const deepResults = new Map();
-        let deepJob;
+        let deepJob, deepMode = "manual";
+        const metadataFor = ({ id, title, artist, duration }) => ({ id, title, artist, duration });
+        function rememberDeep(key, value) {
+            deepResults.delete(key);
+            if (deepResults.size >= 12) deepResults.delete(deepResults.keys().next().value);
+            deepResults.set(key, value);
+        }
         function cancelDeep() {
             if (!deepJob) return;
             deepJob = null;
@@ -390,13 +396,6 @@
             if (timer) update(true);
             return true;
         }
-        async function restartFromStart(id, element) {
-            const owner = current;
-            if (!await seekTrack(id, 0, 0)) return;
-            if (current !== owner) return;
-            if (element) gate.start(owner, element);
-            if (timer) update(true);
-        }
         bridge.onWallpaperSeek?.(({ id, index }) => {
             if (!timer || !demand.lyrics || current?.id !== id || !Number.isInteger(index)) return;
             const row = current.display?.lines?.[index];
@@ -428,7 +427,7 @@
         let current;
         let audio;
         let prepareFirst = true;
-        const gate = start.createStartGate((owner, element) => current === owner &&
+        const gate = start?.createStartGate((owner, element) => current === owner &&
             String(player.root?.sonataState?.entityMeta?.id) === owner.id &&
             (player.state?.currentMediaPlayer?.value?.currentAudioElement?.value || audio) === element);
         let previous;
@@ -484,7 +483,7 @@
         // A minimized Chromium window may throttle intervals to one per second,
         // longer than the analyser buffer. Use the playing element's clock too.
         const onMediaTime = () => {
-            if (doc.hidden && sample.active()) update();
+            if (doc.hidden && sample?.active()) update();
         };
         function followAudio(next) {
             if (next === watchedAudio) return;
@@ -506,6 +505,7 @@
             if (current?.id === id) current.localReady = true;
             for (const lookup of [current?.lookup, ...upcoming.values()]) {
                 if (lookup?.track.id !== id || !activeLookup(lookup)) continue;
+                if (lookup.noAudio) lookup.noAudio = lookup.attempted = false;
                 if (lookup.draft) local.resetFile(lookup.draft);
                 prepare(lookup);
             }
@@ -520,7 +520,7 @@
         }
         const unsubscribeAudio = bridge.onLyricsAudioReady?.(audioReady);
         doc.defaultView?.addEventListener?.("pagehide", () => {
-            gate.release(false);
+            gate?.release(false);
             external = voice = false;
             cancelDeep();
             deepResults.clear();
@@ -530,7 +530,7 @@
             imports.clear();
             unsubscribeAudio?.();
             showLyrics?.(null, null);
-            sample();
+            sample?.();
             spectrum(null);
             playback.close();
             followAudio(null);
@@ -589,7 +589,77 @@
             lookup.draft = draft;
             return draft;
         }
+        async function startDeep(lookup, background) {
+            const { key, track, draft } = lookup;
+            const { id, title, artist, duration } = track;
+            lookup.attempted = true;
+            const job = deepJob = { key, title, background, lookup, progress: { caption: "Открываю запись…" } };
+            lookup.deepError = null;
+            const first = (draft?.value || draft?.preview)?.lines?.[0]?.fromSec;
+            const language = draft?.selection && draft.selection !== "auto" ? draft.selection :
+                draft?.detected || track.vocalLanguage || undefined;
+            if (timer) update();
+            try {
+                const value = await bridge.deepLyrics({ id, title, artist, duration, language, first, background,
+                    blob: current?.lookup === lookup ? current.blob : lookup.blob },
+                    status => { if (deepJob === job) job.progress = status; });
+                if (deepJob !== job || !voice) return;
+                if (value?.deferred) {
+                    lookup.retryAt = Date.now() + 30000;
+                    lookup.attempted = false;
+                    return;
+                }
+                if (!value) {
+                    lookup.noAudio = background;
+                    return;
+                }
+                if (!value.lines?.length) {
+                    lookup.deepError = value.error || "Не удалось разобрать вокал";
+                    return;
+                }
+                // A slow CPU job may finish several songs later. Keep its
+                // result only for this recording and never seek on arrival.
+                if (!deepResults.get(key)?.edited) rememberDeep(key, value);
+                if (value.unsaved) lookup.deepError = "Текст готов, но не сохранён";
+            } catch {
+                if (deepJob === job) lookup.deepError = "Не удалось обработать запись";
+            } finally {
+                if (deepJob === job) {
+                    deepJob = null;
+                    if (timer) update();
+                }
+            }
+        }
+        function considerDeep(lookup) {
+            if (!voice || deepMode === "manual" || !lookup.deep || deepJob || !activeLookup(lookup) ||
+                lookup.result || lookup.nativeOnly || !lookup.settled || lookup.instrumental || lookup.pending ||
+                lookup.attempted || lookup.retryAt > Date.now() || lookup.track.duration > 600 ||
+                !/^\d{1,20}$/.test(lookup.track.id) || deepResults.has(lookup.key)) return;
+            const draft = lookup.draft;
+            if (queued(lookup)) {
+                if (deepMode !== "max" || !current?.track?.playing || current.lookup?.pending) return;
+                const now = current.lookup;
+                if (now && !now.attempted && !now.result && !now.instrumental && !deepResults.has(now.key) &&
+                    now.track.duration <= 600 && !now.retryAt) return;
+            } else if (!lookup.track.playing) return;
+            // Allow the lightweight detector to confirm a language, without
+            // blocking on a silent intro or a failed lightweight model.
+            lookup.readySince ??= Date.now();
+            if (draft?.detect && !draft.detected && !draft.scanned && !draft.unavailable &&
+                Date.now() - lookup.readySince < 10000) return;
+            if (draft?.value?.lines?.length >= 4 && draft.value.lines.at(-1).fromSec > lookup.track.duration * .75 &&
+                deepMode !== "max") return;
+            startDeep(lookup, true);
+        }
         function prepare(lookup) {
+            if (voice && !lookup.result && deepResults.has(lookup.key)) {
+                draftFor(lookup);
+                return;
+            }
+            if (lookup.readingLibrary) return;
+            if (bridge.savedLyrics && !lookup.instrumental && (!lookup.result || lookup.timing)) prefetchAudio(lookup.track);
+            if (voice && lookup.started && !lookup.result && !lookup.instrumental && !lookup.nativeOnly) draftFor(lookup);
+            considerDeep(lookup);
             if (!voice || !bridge.recognizeLyrics || !lookup.started || lookup.instrumental) return;
             if (lookup.pending && (lookup.settled || /(?:\binstrumental\b|инструментал|минусовка)/i.test(lookup.track.title))) return;
             if (lookup.result && !lookup.timing) return;
@@ -620,7 +690,7 @@
         }
         function applyLookup(lookup, value) {
             const { track } = lookup;
-            lookup.pending = false;
+            lookup.readingLibrary = lookup.pending = false;
             lookup.started = lookup.settled = true;
             lookup.instrumental = value?.instrumental === true;
             lookup.guard = lookup.preview = false;
@@ -647,6 +717,23 @@
             const saved = imports.get(lookup.key);
             if (saved) return applyLookup(lookup, saved);
             const { title, artist, duration } = lookup.track;
+            if (!retry && voice && !lookup.checkedLibrary && (bridge.savedLyrics || deepResults.has(lookup.key))) {
+                const revision = ++lookup.revision;
+                lookup.checkedLibrary = lookup.readingLibrary = lookup.pending = lookup.started = true;
+                const finish = value => {
+                    if (lookup.revision !== revision || !activeLookup(lookup)) return;
+                    lookup.pending = lookup.readingLibrary = false;
+                    if (value?.lines?.length && voice) {
+                        rememberDeep(lookup.key, value);
+                        lookup.settled = true;
+                        prepare(lookup);
+                    } else searchLyrics(lookup);
+                    if (timer && current?.lookup === lookup) update();
+                };
+                if (deepResults.has(lookup.key)) return finish(deepResults.get(lookup.key));
+                Promise.resolve(bridge.savedLyrics(metadataFor(lookup.track))).then(finish, () => finish(null));
+                return;
+            }
             const reject = lookup.rejected;
             const revision = ++lookup.revision;
             lookup.started = lookup.pending = true;
@@ -676,17 +763,28 @@
         function makeLookup(track, key, meta) {
             const lookup = {
                 track, key, revision: 0, checkVersion: track.remix || timing.needsConfirmation(track.title),
-                profile: meta?.artists?.[0], auto: true, manual: false, restarted: false,
+                profile: meta?.artists?.[0], auto: true, manual: false,
+            };
+            lookup.diagnostics = async () => {
+                const entries = await bridge.lyricsDiagnostics?.({ ...metadataFor(lookup.track),
+                    arrangement: !!lookup.track.arrangement }) || [];
+                const saved = deepResults.get(key);
+                const whisper = deepJob?.key === key ? deepJob.progress.caption : lookup.deepError ||
+                    (saved?.edited ? "Сохранены правки" : saved ? "Анализ завершён" : lookup.noAudio ?
+                        "Нет записи" : lookup.retryAt > Date.now() ? "Ожидаю свободных ресурсов" : "Не запускался");
+                return [
+                    { source: "Яндекс Музыка", status: lookup.track.hasLyrics ? "Текст не получен" : "Текст отсутствует" },
+                    ...entries,
+                    ...(bridge.savedLyrics ? [{ source: "Библиотека", status: !voice ? "Отключена" : saved && !saved.unsaved && !lookup.deepError ?
+                        "Сохранено" : lookup.readingLibrary ? "Проверяю" : "Нет записи" },
+                    { source: "Whisper", status: whisper }] : []),
+                ];
             };
             lookup.run = () => {
                 if (current?.lookup !== lookup) return;
                 lookup.deepError = null;
-                // An explicit request is allowed to analyze the full recording
-                // at CPU speed and restart the song once the timings are ready.
                 lookup.auto = false;
                 lookup.manual = true;
-                lookup.restarted = false;
-                lookup.restartOnReady = !lookup.result;
                 if (lookup.draft && !lookup.result && !lookup.draft.alignment && !lookup.draft.value &&
                     lookup.draft.scanned) local.resetFile(lookup.draft);
                 searchLyrics(lookup, true);
@@ -710,47 +808,19 @@
                 // discarded even when the previous decoder has not returned yet.
                 if (deepJob?.key === key) cancelDeep();
                 deepResults.delete(key);
+                lookup.attempted = false;
+                lookup.readySince = Date.now();
                 lookup.deepError = null;
                 draftFor(lookup, choice);
                 if (timer) update();
             };
             const ownsTrack = () => external && current?.lookup === lookup && !current.lyrics;
-            if (bridge.deepLyrics) lookup.deep = async () => {
+            if (bridge.deepLyrics) lookup.deep = () => {
                 if (!ownsTrack() || !voice) return;
-                if (deepJob) {
+                if (deepJob?.key === key) {
                     cancelDeep();
                     if (timer) update();
-                    return;
-                }
-                if (!lookup.canDeep) return;
-                const { id, title, artist, duration } = lookup.track;
-                const job = deepJob = { key, title, progress: { caption: "Открываю запись…" } };
-                lookup.deepError = null;
-                const draft = lookup.draft;
-                const first = (draft?.value || draft?.preview)?.lines?.[0]?.fromSec;
-                const language = draft?.selection === "auto" ? lookup.track.vocalLanguage : draft?.selection;
-                if (timer) update();
-                try {
-                    const value = await bridge.deepLyrics({ id, title, artist, duration, language, first, blob: current.blob },
-                        status => { if (deepJob === job) job.progress = status; });
-                    if (deepJob !== job || !voice || !value) return;
-                    if (!value.lines?.length) {
-                        lookup.deepError = value.error || "Не удалось разобрать вокал";
-                        return;
-                    }
-                    // A slow CPU job may finish several songs later. Keep its
-                    // result only for this recording and never seek on arrival.
-                    deepResults.delete(key);
-                    if (deepResults.size >= 12) deepResults.delete(deepResults.keys().next().value);
-                    deepResults.set(key, value);
-                } catch {
-                    if (deepJob === job) lookup.deepError = "Не удалось обработать запись";
-                } finally {
-                    if (deepJob === job) {
-                        deepJob = null;
-                        if (timer) update();
-                    }
-                }
+                } else if (!deepJob && lookup.canDeep) return startDeep(lookup, false);
             };
             if (bridge.openLyricsSource) lookup.openSource = source => {
                 if (ownsTrack()) return bridge.openLyricsSource({ title: track.title, artist: track.artist }, source);
@@ -813,7 +883,7 @@
                 const blob = localRecording(element, metadata) || (offset === 1 ?
                     localRecording(player.state?.currentMediaPlayer?.value?.nextAudioElement?.value, metadata, true) : null);
                 if (next.isSyncLyricsAvailable && !(prepareFirst && blob)) continue;
-                prefetchAudio(metadata);
+                if (!bridge.savedLyrics || nativeOnly) prefetchAudio(metadata);
                 entries.set(lyricsKey(metadata), { metadata, next, nativeOnly, blob });
             }
             const first = entries.keys().next().value;
@@ -846,6 +916,7 @@
                 const newRecording = blob && lookup.blob !== blob;
                 lookup.blob = blob;
                 if (key === first || newRecording) prepare(lookup);
+                else if (deepMode === "max") considerDeep(lookup);
                 if (lookup.pending || lookup.draft?.offline) return;
             }
         }
@@ -936,8 +1007,8 @@
             }
             const lookup = current.lookup;
             lookup.track = track;
-            lookup.deepRunning = !!deepJob;
-            lookup.canDeep = voice && !!lookup.deep && (!!deepJob || (!lookup.result && !lookup.pending &&
+            lookup.deepRunning = deepJob?.key === key;
+            lookup.canDeep = voice && !!lookup.deep && (lookup.deepRunning || (!deepJob && !deepResults.get(key)?.edited && !lookup.result && !lookup.pending &&
                 track.duration <= 600 && /^\d{1,20}$/.test(track.id)));
             lookup.deepStatus = deepJob ? (deepJob.key === key ? deepJob.progress :
                 { caption: "Анализ в фоне", detail: deepJob.title }) :
@@ -959,6 +1030,10 @@
             if (!voice || !lookup.settled || lookup.result || lookup.instrumental) return null;
             return deepResults.get(key) || lookup.draft?.value || lookup.draft?.preview || null;
         }
+        function refreshLyrics() {
+            if (current) current.refreshLyrics = true;
+            update();
+        }
         function update(seek = false) {
             try {
                 const root = player.root || findPlayerModel(doc, player);
@@ -968,8 +1043,8 @@
                 followAudio(activeAudio || audio);
                 const track = readTrack(root, media, element, player.state);
                 if (!track) {
-                    gate.release(false);
-                    sample();
+                    gate?.release(false);
+                    sample?.();
                     spectrum(null);
                     playback.close();
                     if (!current) return;
@@ -1029,48 +1104,66 @@
                 current.blob = !staleAudio ? localRecording(activeAudio || audio, track, !activeAudio) : null;
                 Object.assign(track, versionOf(root?.sonataState?.entityMeta));
                 current.track = track;
-                if (voice && !staleAudio && bridge.prefetchLyricsAudio)
+                if (voice && !staleAudio && bridge.prefetchLyricsAudio && (!bridge.savedLyrics || track.hasLyrics))
                     prefetchAudio({ id: track.id, title: track.title, artist: track.artist, duration: track.duration });
-                const raw = resolveLyrics(track, root);
+                const nextLyrics = resolveLyrics(track, root);
+                // Recognition and queue preparation keep running on pause. Hold
+                // the visible snapshot (including its editor) until playback
+                // resumes. An explicit import or correction is still immediate.
+                if (track.playing || track.position > 0) current.played = true;
+                const hold = !track.playing && current.raw?.lines?.length && !current.refreshLyrics &&
+                    (current.played || !current.lyrics) &&
+                    !current.waitingText && !nextLyrics?.imported && !nextLyrics?.edited &&
+                    (current.raw.generated || nextLyrics?.generated || nextLyrics?.adjusted === "voice");
+                current.refreshLyrics = false;
+                const raw = hold ? current.raw : nextLyrics;
                 if (current.raw !== raw) {
                     current.raw = raw;
                     current.display = lyricText.addReadings(raw);
                 }
                 const resolved = current.display;
-                const alignment = !resolved?.lines || resolved.generated ? null : current.lyrics
+                if (resolved?.generated && current.lookup && current.generatedTiming?.value !== raw) {
+                    const { key } = current.lookup, metadata = metadataFor(track);
+                    current.generatedTiming = timing.createGeneratedTiming(raw, track.duration, value => {
+                        rememberDeep(key, value);
+                        if (deepJob?.key === key) cancelDeep();
+                        Promise.resolve(bridge.saveLyrics?.(metadata, value)).catch(() => false).then(saved => {
+                            if (current?.lookup?.key !== key || deepResults.get(key) !== value) return;
+                            current.lookup.deepError = saved ? null : "Правки не сохранены на диск";
+                            if (timer) update();
+                        });
+                    }, bridge.exportLyrics && (value => bridge.exportLyrics(metadata, value)));
+                }
+                const alignment = hold ? current.displayTiming : !resolved?.lines ? null : resolved.generated ? current.generatedTiming : current.lyrics
                     ? (resolved.estimated ? current.plainTiming : voice && prepareFirst && current.audited === current.lyrics
                         ? current.nativeTiming : null) : current.lookup?.timing || current.lookup?.correction;
-                const target = current.lyrics ? alignment : current.lookup?.draft;
+                current.displayTiming = alignment;
+                const cached = voice && nextLyrics && nextLyrics === deepResults.get(current.lookup?.key);
+                const target = current.lyrics ? (hold ? current.nativeTiming || current.plainTiming : alignment) :
+                    cached ? null : current.lookup?.draft;
                 const hasText = !!current.lyrics || !!current.lookup?.result || !!current.lookup?.draft?.value ||
                     !!current.lookup?.draft?.alignment;
                 // A song without any text keeps playing normally until the user
                 // asks to find lyrics. Timing for already found text can still
                 // be prepared before the first line is heard.
-                gate.update(current, staleAudio ? null : activeAudio || audio, hasText ? target : null,
+                gate?.update(current, staleAudio ? null : activeAudio || audio, hasText ? target : null,
                     voice && prepareFirst, seek);
                 if (current.waitingText || (hasText && target?.preparing)) {
                     track.position = 0;
                     track.playing = false;
                 }
-                if (current.lookup?.manual && current.lookup.restartOnReady && !current.lookup.restarted &&
-                    !staleAudio && track.playing && track.position > 1 && (current.lookup.result ||
-                        current.lookup.draft?.value || current.lookup.draft?.scanned ||
-                        current.lookup.draft?.alignment?.marks?.length)) {
-                    current.lookup.restarted = true;
-                    restartFromStart(track.id, activeAudio || audio).catch(() => { });
-                }
                 const listening = voice && !staleAudio && local.needsLive(target, track.position);
                 const source = playback.resolve(element, track.playing && (listening || (demand.wallpaper && reactive)));
-                sample(track, element, listening ? target : null, track.speed, source.vocal);
-                if (target) target.listening = sample.active();
-                if (alignment) alignment.listening = sample.active();
+                sample?.(track, element, listening ? target : null, track.speed, source.vocal);
+                if (target) target.listening = sample?.active();
+                if (alignment) alignment.listening = sample?.active();
                 const at = demand.queue || external ? getCursor() : null;
                 if (!demand.queue && !external) followQueue(null);
                 prefetch(track, at);
                 if (demand.client) {
                     const search = !track.hasLyrics || current.lookup?.started ? current.lookup : null;
                     showLyrics(track, resolved?.provider || resolved?.hasReadings ? resolved : null,
-                        alignment, update, nativeClock ? null : activeAudio, search, resolved, voice ? target : null);
+                        alignment, refreshLyrics, nativeClock ? null : activeAudio, search, resolved, voice ? target : null);
                 }
                 if (!demand.wallpaper) {
                     previous = track;
@@ -1107,7 +1200,7 @@
                 previous = { ...track, lyrics, queueKey, wave, neighbors: queue, waitingSince };
                 if (reactive) spectrum(track, source.levels);
             } catch (error) {
-                sample();
+                sample?.();
                 spectrum(null);
                 playback.close();
                 console.warn("[AppYa/wallpaper]", error.message);
@@ -1155,7 +1248,7 @@
             }
             if (!active.length) spectrum(null);
             if (!active.length && !client && !auto) {
-                sample();
+                sample?.();
                 playback.close();
                 if (timer) {
                     clearInterval(timer);
@@ -1205,14 +1298,19 @@
         function setEnabled(settings) {
             const request = ++version;
             external = typeof bridge.lookupLyrics === "function" && settings.externalLyrics !== false;
-            voice = external && settings.lyricsAnalysis !== false;
+            voice = external && !!local && settings.lyricsAnalysis !== false;
+            deepMode = ["auto", "max"].includes(settings.lyricsDeepMode) ? settings.lyricsDeepMode : "manual";
+            if (deepJob?.background && (deepMode === "manual" || (deepMode === "auto" && queued(deepJob.lookup)))) {
+                deepJob.lookup.attempted = false;
+                cancelDeep();
+            }
             accurate = settings.lyricsMode === "accurate";
             prepareFirst = settings.lyricsBeforePlay !== false;
-            if (!voice || !prepareFirst) gate.release(true);
+            if (!voice || !prepareFirst) gate?.release(true);
             if (!voice) {
                 cancelDeep();
                 deepResults.clear();
-                sample();
+                sample?.();
                 drafts.clear();
                 for (const lookup of [current?.lookup, ...upcoming.values()]) {
                     if (!lookup) continue;

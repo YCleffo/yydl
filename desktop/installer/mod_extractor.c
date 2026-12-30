@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include "mod_extractor.h"
+#include "appya-version.h"
 #include "patcher.h"
 
 #pragma comment(lib, "cabinet.lib")
@@ -20,10 +21,12 @@ static const ResourceMapping MOD_RESOURCES[] = {
     {IDR_EQUALIZER_JS, L"equalizer.js"},
     {IDR_WALLPAPER_VIEW_JS, L"wallpaper-view.js"},
     {IDR_WALLPAPER_HTML, L"wallpaper.html"},
+#ifndef APPYA_LITE
     {IDR_LYRICS_WORKER_JS, L"lyrics-worker.js"},
     {IDR_TINYASR_RUNTIME, L"tinyasr.wasm"},
     {IDR_TINYASR_LICENSES, L"TinyASR-LICENSES.txt"},
     {IDR_LYRICS_ENGINE, L"lyrics-engine.exe"},
+#endif
     {IDR_WALLPAPER_HOST, L"wallpaper-host.exe"},
 };
 
@@ -111,6 +114,9 @@ bool ExtractModFiles(const wchar_t *targetDir) {
 
     // Remove files from earlier versions only after all new resources are in place.
     const wchar_t *obsolete[] = {
+#ifdef APPYA_LITE
+        L"lyrics-worker.js", L"tinyasr.wasm", L"TinyASR-LICENSES.txt", L"lyrics-engine.exe",
+#endif
         L"api.js", L"downloader.js", L"id3.js", L"oauth.js", L"storage.js",
         L"wallpaper.js", L"wallpaper-player.js", L"yandex-download-common.js"
     };

@@ -16,7 +16,7 @@ function sha256File(filePath) {
 	return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
-const appyaExe = path.resolve(__dirname, "../../dist/desktop/AppYa.exe");
+const { lite, exePath: appyaExe, out } = require("../tools/desktop-target");
 
 // ============================================================================
 // SUITE 1: Standalone Reproducible Unit Tests (Zero External Dependencies)
@@ -53,7 +53,7 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 	before(async () => {
 		assert.ok(
 			fs.existsSync(appyaExe),
-			"dist/desktop/AppYa.exe must be compiled before running tests!",
+			appyaExe + " must be compiled before running tests!",
 		);
 		modules = await buildDesktopModules();
 
@@ -338,13 +338,14 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 			"wallpaper-view.js": "desktop/mod/wallpaper-view.js",
 			"wallpaper.html": "desktop/mod/wallpaper.html",
 		};
-		const binaries = ["lyrics-engine.exe", "wallpaper-host.exe"];
+		const binaries = lite ? ["wallpaper-host.exe"] : ["lyrics-engine.exe", "wallpaper-host.exe"];
+		const runtime = lite ? [] : ["tinyasr.wasm", "TinyASR-LICENSES.txt"];
 		assert.deepEqual(fs.readdirSync(modDir).sort(),
-			[...Object.keys(modules), ...Object.keys(sources), "tinyasr.wasm", "TinyASR-LICENSES.txt", ...binaries].sort());
+			[...Object.keys(modules), ...Object.keys(sources), ...runtime, ...binaries].sort());
 		assert.ok(fs.statSync(appyaExe).size < 3 * 1024 * 1024, "the installer must stay independent of language packs");
 		for (const name of binaries) {
 			const file = path.join(modDir, name);
-			const built = path.join(root, "build/desktop", name);
+			const built = path.join(out, name);
 			if (fs.existsSync(built)) assert.equal(sha256File(file), sha256File(built));
 			assert.equal(fs.readFileSync(file).toString("ascii", 0, 2), "MZ");
 		}
@@ -355,10 +356,6 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		assert.ok(probe.every(b => b <= 3));
 		const events = execFileSync(host, ["/wallpaper-events"], { input: Buffer.alloc(0), windowsHide: true, timeout: 5000 });
 		assert.ok(events.every(b => b === 2 || b === 3), "event-only mode must not perform coverage checks");
-		const { assets, models } = require("../mod/lyrics-models");
-		assert.equal(sha256File(path.join(modDir, "tinyasr.wasm")), assets["tinyasr.wasm"][1]);
-		const notices = fs.readFileSync(path.join(modDir, "TinyASR-LICENSES.txt"), "utf8");
-		assert.ok(notices.includes("GNU GENERAL PUBLIC LICENSE") && notices.includes("Silero VAD"));
 		for (const [name, content] of Object.entries(modules)) {
 			const digest = crypto.createHash("sha256").update(content).digest("hex");
 			assert.equal(sha256File(path.join(modDir, name)), digest, name);
@@ -366,6 +363,17 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		for (const [name, source] of Object.entries(sources)) {
 			assert.equal(sha256File(path.join(modDir, name)), sha256File(path.join(root, source)), name);
 		}
+		if (lite) {
+			for (const name of ["main.js", "preload.js", "renderer.js"]) {
+				assert.doesNotMatch(fs.readFileSync(path.join(modDir, name), "utf8"),
+					/huggingface\.co|tinyasr\.wasm|whisper-cli|silero_vad|appya:lyrics:(?:recognize|deep|audio|prefetch|choose|model)|franc-all/);
+			}
+			return;
+		}
+		const { assets, models } = require("../mod/lyrics-models");
+		assert.equal(sha256File(path.join(modDir, "tinyasr.wasm")), assets["tinyasr.wasm"][1]);
+		const notices = fs.readFileSync(path.join(modDir, "TinyASR-LICENSES.txt"), "utf8");
+		assert.ok(notices.includes("GNU GENERAL PUBLIC LICENSE") && notices.includes("Silero VAD"));
 		// A clean offline build need not download any weights. Run an actual
 		// recognition when the developer has the local test packs available.
 		const cacheDir = path.join(root, "models/tinyasr");

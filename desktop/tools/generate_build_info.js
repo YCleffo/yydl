@@ -4,13 +4,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
-const rootDir = path.resolve(__dirname, "..");
-const distDir = path.join(rootDir, "..", "dist", "desktop");
-const exePath = path.join(distDir, "AppYa.exe");
+const { distDir, exePath, filename, flavor, lite, out: intermediateDir } = require("./desktop-target");
 const { resources, version, buildId } = require("./pack-resources");
 
 if (!fs.existsSync(exePath)) {
-	console.error("[ERROR] dist/desktop/AppYa.exe does not exist!");
+	console.error("[ERROR] Missing installer " + exePath);
 	process.exit(1);
 }
 
@@ -23,7 +21,7 @@ let modPayloadBytes = 0;
 for (const { packed } of resources) modPayloadBytes += fs.statSync(packed).size;
 
 // Write dist/desktop/SHA256SUMS.txt
-const sumsContent = `${exeSha256}  AppYa.exe\n`;
+const sumsContent = `${exeSha256}  ${filename}\n`;
 fs.writeFileSync(path.join(distDir, "SHA256SUMS.txt"), sumsContent, "utf8");
 
 // Generate dist/desktop/BUILD_INFO.txt
@@ -42,14 +40,14 @@ const buildInfo = [
 	"============================================================",
 	"            APPYA DESKTOP BUILD INFORMATION",
 	"============================================================",
-	`AppYa Desktop ${version} · ${buildId()}`,
+	`AppYa Desktop${lite ? " Lite" : ""} ${version} · ${buildId()}`,
 	`Build Timestamp (Local): ${localTimeStr}`,
 	`Build Timestamp (UTC):   ${nowUtc}`,
-	`Executable: dist/desktop/AppYa.exe`,
-	`AppYa.exe Size: ${exeSize.toLocaleString("en-US")} bytes (${(exeSize / 1024).toFixed(1)} KB)`,
+	`Executable: dist/${flavor}/${filename}`,
+	`${filename} Size: ${exeSize.toLocaleString("en-US")} bytes (${(exeSize / 1024).toFixed(1)} KB)`,
 	`Embedded Mod Payload Size: ${modPayloadBytes.toLocaleString("en-US")} bytes (${(modPayloadBytes / 1024).toFixed(1)} KB)`,
 	`Total Dist Size: ${exeSize.toLocaleString("en-US")} bytes`,
-	`SHA-256 (AppYa.exe): ${exeSha256}`,
+	`SHA-256 (${filename}): ${exeSha256}`,
 	"",
 	"------------------------------------------------------------",
 	"Client version and ASAR hashes are derived at install time.",
@@ -59,7 +57,7 @@ const buildInfo = [
 fs.writeFileSync(path.join(distDir, "BUILD_INFO.txt"), buildInfo, "utf8");
 
 // Remove only the files embedded in the executable and the compiler intermediates.
-const intermediateDir = path.resolve(rootDir, "../build/desktop");
+
 for (const name of [
 	"main.js", "preload.js", "renderer.js", "styles.css", "tinyasr.wasm", "TinyASR-LICENSES.txt", "resources.res", "AppYa.exe.manifest",
 	"lyrics-engine.exe", "lyrics-engine.pdb", "lyrics-worker.js", "wallpaper-host.exe",
@@ -70,8 +68,8 @@ for (const name of [
 }
 
 console.log(
-	"[BUILD_INFO] Generated dist/desktop/BUILD_INFO.txt and dist/desktop/SHA256SUMS.txt.",
+	`[BUILD_INFO] Generated dist/${flavor}/BUILD_INFO.txt and dist/${flavor}/SHA256SUMS.txt.`,
 );
 console.log(
-	`AppYa.exe size: ${exeSize} bytes | SHA256: ${exeSha256}`,
+	`${filename} size: ${exeSize} bytes | SHA256: ${exeSha256}`,
 );
