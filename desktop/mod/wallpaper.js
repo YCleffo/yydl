@@ -52,7 +52,7 @@ function normalizeUpdate(data) {
     if (data.hasLyrics === true) update.hasLyrics = true;
     const lyrics = data.lyrics?.draft ? null : data.lyrics;
     if (["Яндекс Музыка", "LRCLIB", "Песни.net", "MySongs", "Lyricsnet", "lyrics.ovh", "TxTsong.ru",
-        "Lyricsify", "Perevod-pesen.ru", "Мой текст", "Мой LRC", "Авторасшифровка"].includes(lyrics?.provider)) {
+        "Lyricsify", "Perevod-pesen.ru", "Мой текст", "Мой LRC", "Авторасшифровка", "Глубокий анализ"].includes(lyrics?.provider)) {
         update.lyricsProvider = lyrics.provider;
         update.estimated = lyrics.estimated === true;
         if (update.estimated && ["manual", "voice"].includes(lyrics.adjusted)) update.adjusted = lyrics.adjusted;

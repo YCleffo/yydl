@@ -3,7 +3,8 @@ import { computed, nextTick, ref, watch } from "vue";
 import LyricsSelect from "./LyricsSelect.vue";
 import LyricsPaste from "./LyricsPaste.vue";
 
-const props = defineProps({ lookup: Object, retry: Boolean, pending: Boolean, choose: Function, choosing: Boolean, reject: Boolean });
+const props = defineProps({ lookup: Object, retry: Boolean, pending: Boolean, choose: Function,
+    choosing: Boolean, reject: Boolean, deepAction: String });
 const busy = ref(false);
 const pasting = ref(false);
 const error = ref("");
@@ -11,6 +12,7 @@ const sources = computed(() => [
     { value: "", label: busy.value ? "Открываю…" : "Источники", disabled: true },
     ...(props.retry && !props.pending ? [{ value: "retry",
         label: props.lookup?.draft?.value ? "Искать в интернете снова" : "Найти текст" }] : []),
+    ...(props.deepAction ? [{ value: "deep", label: props.deepAction }] : []),
     ...(props.reject ? [{ value: "reject", label: "Не тот текст · найти другой" }] : []),
     ...(props.lookup?.importText ? [{ value: "paste", label: "Вставить текст или LRC…" }] : []),
     ...(props.lookup?.importFile ? [{ value: "file", label: "Открыть LRC или TXT…" }] : []),
@@ -33,6 +35,7 @@ async function select(source) {
     const lookup = props.lookup;
     error.value = "";
     if (source === "retry") return lookup.run();
+    if (source === "deep") return lookup.deep();
     if (source === "reject") return lookup.reject();
     if (source === "audio") return props.choose?.();
     if (source === "paste") {

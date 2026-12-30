@@ -27,6 +27,7 @@ const catalog = shallowRef(null);
 const unverified = ref(false);
 const message = ref("");
 const progress = shallowRef({});
+const deepAction = ref("");
 const choosing = ref(false);
 const fileError = ref("");
 const progressProps = computed(() => ({ ...progress.value, error: fileError.value }));
@@ -62,6 +63,7 @@ const sourceProps = computed(() => ({
     retry: !!(source.value?.run && !catalog.value && !source.value.instrumental),
     reject: !!catalog.value,
     pending: searching.value,
+    deepAction: deepAction.value,
     choose: progress.value.canChoose && host.chooseAudio ? chooseAudio : undefined,
     choosing: choosing.value,
 }));
@@ -202,8 +204,9 @@ function draw(track, value, alignment, update, audio, lookup, artwork, onWave, t
     language.value = (!value || value.generated || value.estimated) && !lookup?.pending && selected || "";
     searching.value = Boolean(lookup?.pending);
     const model = target && host.modelProgress?.(target.language, target.reviewLanguage || alignment?.alternate, target.detect);
-    const next = analysisProgress(track, target, alignment, value, model);
-    if (selected === "auto" && target?.detected) {
+    deepAction.value = lookup?.canDeep ? (lookup.deepRunning ? "Отменить глубокий анализ" : "Глубокий анализ") : "";
+    const next = lookup?.deepStatus || analysisProgress(track, target, alignment, value, model);
+    if (!lookup?.deepStatus && selected === "auto" && target?.detected && value?.provider !== "Глубокий анализ") {
         const label = globalThis.appYaLyricLanguages.options.find(option => option.value === target.detected)?.label;
         if (label) next.detail = [label, next.detail].filter(Boolean).join(" · ");
     }

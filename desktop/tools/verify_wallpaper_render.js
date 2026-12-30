@@ -556,6 +556,20 @@ async function verifyFollowing(win, run, capture) {
     assert.equal(await run('followCurrent === one(".appYa-lyric-line[aria-current]")'), true);
     await delay(150);
     await capture("lyrics-follow");
+    win.setContentSize(1255, 780);
+    await delay(500);
+    assert.deepEqual(await inspect(), [wrapped, true, true, false]);
+    assert.equal(await run(`(() => {
+        const line = one(".appYa-lyric-line[aria-current]");
+        const ratio = node => {
+            const words = node.querySelector(".appYa-line-words");
+            return words.getBoundingClientRect().width / words.offsetWidth;
+        };
+        const box = line.getBoundingClientRect();
+        return ratio(line) > .99 && ratio(line.nextElementSibling) < .9 &&
+            Math.abs(box.top + box.height / 2 - innerHeight * .45) < 6;
+    })()`), true, "the current phrase is larger and stays at the native reading height");
+    await capture("lyrics-follow-1255");
     await run(`const scrolling = one(".appYa-song-scroll");
         scrolling.dispatchEvent(new WheelEvent("wheel", {deltaY:-400}));
         scrolling.scrollTop = 0; followDraw(18)`);
@@ -1251,12 +1265,23 @@ async function verifySettings(bundle, player, clock) {
         true;
     `);
     await run(fs.readFileSync(path.join(bundle, "renderer.js"), "utf8") + "\n;true");
+    // Measure the three-second preview from mount. Navigating the settings
+    // and capturing multiple windows can itself take longer on a busy PC.
+    await delay(1100);
+    assert.equal(await run('one(".appYa-lyrics").hidden'), false);
     await run('clickTest(".appYa-settings-trigger")');
     await delay(260);
     await capture("general");
+    assert.equal(await run('one("#appya-lyrics-mode").value'), "accurate");
+    for (const mode of ["fast", "accurate"]) {
+        await run(`(() => { const select = one("#appya-lyrics-mode");
+            select.value = "${mode}"; select.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+        assert.equal(await run("saved.lyricsMode"), mode);
+    }
     for (const enabled of [false, true]) {
         await run('clickTest("#appya-asr-model")');
         assert.equal(await run('saved.lyricsAnalysis'), enabled);
+        assert.equal(await run('one("#appya-lyrics-mode").disabled'), !enabled);
     }
     await run(`
         window.scrollStyle = el => {
@@ -1296,11 +1321,9 @@ async function verifySettings(bundle, player, clock) {
     assert.equal(await run('one("[name=clockWeight]").value'), "300");
     await run('clickTest(".appYa-modal-close")');
     assert.equal(await run('step === null && one(".appYa-modal-overlay") === null'), true);
-    await delay(1100);
     assert.equal(await run("lookups"), 1);
     const external = require("../mod/wallpaper.js").normalizeUpdate(await run("lastTrack"));
     assert.equal(external.lyricsProvider, "LRCLIB");
-    assert.equal(await run('one(".appYa-lyrics").hidden'), false);
     await delay(2400);
     assert.equal(await run('one(".appYa-lyrics").hidden'), true);
     const buttonCount = () => run('document.querySelectorAll(".appYa-lyrics-trigger").length');
@@ -1410,7 +1433,14 @@ async function verifySettings(bundle, player, clock) {
         const draftTrack = { id: "draft", position: 1, duration: 20, playing: false, speed: 1 };
         const draft = { generated: true, provider: "Авторасшифровка", lines: [{ text: "Проверка", fromSec: 0 }] };
         let attempts = 0;
-        const search = { run() { attempts++; search.pending = true; } };
+        const search = {
+            canDeep: true,
+            deep() {
+                search.deepRunning = !search.deepRunning;
+                search.deepStatus = search.deepRunning ? { caption: "Сверяю вокал", percent: 47 } : null;
+            },
+            run() { attempts++; search.pending = true; },
+        };
         const draw = () => show(draftTrack, draft, null, null, null, search);
         draw();
         document.querySelector(".appYa-lyrics-trigger").click();
@@ -1424,6 +1454,16 @@ async function verifySettings(bundle, player, clock) {
         await Promise.resolve();
         mutations += observer.takeRecords().length;
         observer.disconnect();
+        await globalThis.editTest("lyricsSource", "deep");
+        draw();
+        await Promise.resolve();
+        const progress = panel.querySelector(".appYa-recognition-progress").textContent;
+        if (!/Сверяю вокал\s*47%/.test(progress)) throw Error("Missing manual analysis progress");
+        await globalThis.editTest("lyricsSource", "deep");
+        if (search.deepRunning) throw Error("Analysis was not cancelled");
+        search.canDeep = false;
+        draw();
+        await Promise.resolve();
         await globalThis.editTest("lyricsSource", "retry");
         draw();
         await Promise.resolve();

@@ -278,6 +278,46 @@ function playerFixture(t, overrides) {
         } };
 }
 
+test("manual deep pass never restarts playback, cancels independently and follows the recording", async t => {
+    const pending = [];
+    let stopped = 0;
+    const player = playerFixture(t, {
+        deepLyrics(query, report) {
+            report({ caption: "Сверяю вокал", percent: 37 });
+            return new Promise(resolve => pending.push({ query, resolve }));
+        },
+        cancelDeepLyrics() { stopped++; },
+    });
+    const result = { generated: true, provider: "Глубокий анализ",
+        lines: [{ text: "Первая проверка", fromSec: .75 }, { text: "Вторая проверка", fromSec: 5 }] };
+    await flush();
+    await player.play(1);
+    const lookup = player.lookup, draft = lookup.draft;
+    assert.equal(pending.length, 0);
+    const cancelled = lookup.deep();
+    await player.play(1);
+    assert.equal(lookup.deepStatus.percent, 37);
+    assert.equal(lookup.draft, draft);
+    await lookup.deep();
+    assert.equal(stopped, 1);
+    pending[0].resolve(result);
+    await cancelled;
+    assert.notEqual(player.screen.at(-1)?.provider, result.provider);
+    const request = lookup.deep();
+    assert.equal(pending[1].query.id, track.id);
+    player.state.entityMeta.id = "8";
+    await player.play(1);
+    pending[1].resolve(result);
+    await request;
+    assert.notEqual(player.screen.at(-1)?.provider, result.provider);
+    player.state.entityMeta.id = track.id;
+    await player.play(1);
+    assert.deepEqual(player.screen.at(-1)?.lines, result.lines);
+    assert.equal(player.state.position, 4);
+    assert.equal(player.state.isPlaying, true);
+    assert.equal(lookup.manual, false);
+});
+
 test("a hidden player keeps transcribing on media events with no wallpaper and restores the same draft", async t => {
     let calls = 0;
     const player = playerFixture(t, {
@@ -310,6 +350,68 @@ test("a hidden player keeps transcribing on media events with no wallpaper and r
     assert.equal(player.screen.at(-1), draft.preview);
     assert.equal(player.state.position, 10);
 });
+
+test("an advertised but missing native text keeps the intro until the automatic search finishes", async t => {
+    const searches = [], frames = [];
+    const player = playerFixture(t, {
+        getSettings: async () => ({ wallpaper: false, lyricsBeforePlay: false, lyricsMode: "accurate" }),
+        lookupLyrics: async query => { searches.push(query.title); return null; },
+        recognizeLyrics: async frame => { frames.push(frame); return { words: [], check: [] }; },
+    });
+    player.state.entityMeta.isSyncLyricsAvailable = true;
+    await flush();
+    await player.play(2);
+    assert.deepEqual(searches, []);
+    assert.deepEqual(frames, []);
+    await player.play(1);
+    assert.deepEqual(searches, [track.title]);
+    assert.ok(frames[0].verify && frames[0].accurate);
+    assert.ok(frames[0].pcm.byteLength / 64000 >= 2.5);
+});
+
+for (const found of [false, true]) {
+    test("accurate mode follows ordinary playback while hidden, catalog " + (found ? "hit" : "miss"), async t => {
+        const response = Promise.withResolvers();
+        const searches = [], files = [], live = [];
+        const player = playerFixture(t, {
+            getSettings: async () => ({ wallpaper: false, lyricsBeforePlay: false, lyricsMode: "accurate" }),
+            lookupLyrics: async query => { searches.push(query.title); return response.promise; },
+            analyzeLyricsAudio: async request => { files.push(request); return false; },
+            recognizeLyrics: async frame => {
+                live.push(frame);
+                const origin = player.state.position - frame.pcm.byteLength / 64000;
+                const words = rows.flatMap((row, i) => row.map(({ text, start, end }) => ({
+                    text, start: start + i * 3 - origin, end: end + i * 3 - origin,
+                }))).filter(word => word.start >= 0 && word.end <= frame.pcm.byteLength / 64000);
+                return { words, check: shifted(words), detected: "ru" };
+            },
+        });
+        player.hide(true);
+        await flush();
+        const renders = player.screen.length;
+        await player.play(3);
+        assert.deepEqual(searches, [track.title]);
+        assert.equal(files.length + live.length, 0);
+        const ready = { provider: "LRCLIB", lines: [{ text: "Готовая строка", fromSec: 1 }] };
+        response.resolve(found ? ready : null);
+        await flush();
+        await player.play(7);
+        assert.equal(searches.length, 1);
+        assert.equal(player.screen.length, renders);
+        assert.equal(player.wallpaper.length, 0);
+        player.hide(false);
+        if (found) {
+            assert.equal(files.length + live.length, 0);
+            assert.equal(player.screen.at(-1), ready);
+        } else {
+            assert.equal(files.length, 1);
+            assert.ok(live.length >= 2);
+            assert.ok(files.concat(live).every(frame => frame.accurate && frame.verify));
+            assert.deepEqual(player.screen.at(-1).lines[0], { text: "Первое учебное предложение.", fromSec: .5 });
+        }
+        assert.equal(player.state.position, 10);
+    });
+}
 
 test("a stream starts before search settles and never publishes uncorroborated words", async t => {
     const request = Promise.withResolvers();

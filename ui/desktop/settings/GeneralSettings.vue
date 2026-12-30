@@ -16,6 +16,7 @@ const { settings, account } = defineProps({
 defineEmits(["auth-retry", "action", "save", "equalizer"]);
 const covers = coverOptions(["100", "200", "400", "600", "800", "1000"]);
 const quality = computed(() => globalThis.appYaYandexDownload.audioQuality(settings.audioQuality));
+const recognitionModes = [{ value: "accurate", label: "Точный" }, { value: "fast", label: "Быстрый" }];
 const status = computed(() => !account ? "Проверяем вход…" : account.source === "session" ? "Вход через Яндекс Музыку"
     : account.authorized ? "Вход через AppYa" : "Нет авторизации");
 </script>
@@ -55,6 +56,16 @@ const status = computed(() => !account ? "Проверяем вход…" : acco
                        :model-value="settings.lyricsAnalysis !== false"
                        hint="AppYa показывает текст Яндекса сразу. Для строк без времени анализирует вокал и готовит очередь в фоне. Звук остаётся на компьютере."
                        @update:model-value="$emit('save', { lyricsAnalysis: $event })" />
+            <div class="appYa-setting-row">
+                <div>
+                    <span class="au-label">Авторасшифровка</span>
+                    <p class="au-hint">Если текст не найден, точный режим приглушает фон и сверяет повторы. Быстрый режим меньше нагружает процессор.</p>
+                </div>
+                <AppSelect id="appya-lyrics-mode" label="Режим" :options="recognitionModes"
+                           :disabled="settings.externalLyrics === false || settings.lyricsAnalysis === false"
+                           :model-value="settings.lyricsMode || 'accurate'"
+                           @update:model-value="$emit('save', { lyricsMode: $event })" />
+            </div>
             <AppSwitch id="appya-lyrics-before-play" label="Готовить текст до старта"
                        :disabled="settings.externalLyrics === false || settings.lyricsAnalysis === false"
                        :model-value="settings.lyricsBeforePlay !== false"

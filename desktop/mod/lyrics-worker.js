@@ -12,6 +12,7 @@ const { gunzipSync } = require("node:zlib");
 const { createNative } = require("./lyrics-native");
 const { createWasm } = require("./lyrics-wasm");
 const { createDetector } = require("./lyrics-detector");
+const { focusVocals, compareReadings, hasBacking } = require("./lyrics-vocals");
 const { folder, models, assets, executable, warm } = workerData;
 let loading, detector;
 function checked(name) {
@@ -85,7 +86,7 @@ function highPass(input, coefficient = .7) {
     return output;
 }
 
-async function processFrame({ samples, language, partner, name, verify, refine }) {
+async function processFrame({ samples, language, partner, name, verify, refine, accurate, side }) {
     // A still-running client may start this worker during an update.
     name ??= language === "en" && models[partner] === models.pt ? models.pt : models[language];
     // Only a missing catalog entry needs a second decoding. Use different
@@ -102,6 +103,7 @@ async function processFrame({ samples, language, partner, name, verify, refine }
         const [primary, extra] = await Promise.allSettled([engine.load(name), busy ? null : prepareVerifier(name)]);
         loading = null;
         if (primary.status === "rejected") throw primary.reason;
+        const started = performance.now();
         const filtered = highPass(samples, .94);
         const [first, second] = await Promise.allSettled([
             engine.recognize(samples, language), extra.value?.recognize(filtered, language),
@@ -110,7 +112,33 @@ async function processFrame({ samples, language, partner, name, verify, refine }
         else if (extra.value) retire = setTimeout(releaseVerifier, 3000);
         if (first.status === "rejected") throw first.reason;
         const words = first.value;
-        return { words, check: words.length ? second.value ?? await engine.recognize(filtered, language) : [] };
+        const check = words.length || accurate ? second.value ?? await engine.recognize(filtered, language) : [];
+        if (!accurate) return { words, check };
+        const baseline = compareReadings([words, check]);
+        // Keep both original readings even when the vocal mask suppresses
+        // a quiet syllable. Skip extra work under load or on clear speech.
+        const budget = Math.min(2200, samples.length / 64);
+        if (performance.now() - started > budget ||
+            (words.length && baseline.check.length === Math.max(words.length, check.length) &&
+                !hasBacking(samples, side))) return baseline;
+        const focused = focusVocals(samples, side);
+        const blend = highPass(focused.map((v, i) => .7 * v + .3 * samples[i]), .9);
+        const parallelReader = second.status === "fulfilled" ? extra.value : null;
+        if (parallelReader) clearTimeout(retire);
+        try {
+            const [vocal, mixed] = await Promise.allSettled([
+                engine.recognize(focused, language), parallelReader?.recognize(blend, language),
+            ]);
+            if (mixed.status === "rejected") releaseVerifier();
+            if (vocal.status !== "fulfilled") return baseline;
+            const readings = [words, check, vocal.value];
+            if (mixed.value) readings.push(mixed.value);
+            else if (vocal.value.length && performance.now() - started < budget)
+                readings.push(await engine.recognize(blend, language));
+            return compareReadings(readings);
+        } finally {
+            if (parallelReader && verifier) retire = setTimeout(releaseVerifier, 3000);
+        }
     }
     await activate(name);
     if (refine) return engine.recognize(highPass(samples, .9), language);
@@ -153,7 +181,16 @@ async function start() {
     parentPort.postMessage(engine.backend);
 }
 
-if (workerData.languageOnly) {
+if (workerData.deep && workerData.dir) {
+    const result = require("./lyrics-stems").processStem(workerData);
+    parentPort.postMessage(result, result.samples ? [result.samples] : []);
+} else if (workerData.deep) {
+    // One dedicated, short-lived worker. It never loads a TinyASR model
+    // or takes a job from either of the background recognizers.
+    const { pcm, side } = workerData;
+    const focused = focusVocals(new Float32Array(pcm), side && new Float32Array(side));
+    parentPort.postMessage(focused.buffer, [focused.buffer]);
+} else if (workerData.languageOnly) {
     const identify = createDetector(checked);
     parentPort.on("message", ({ samples }) => {
         const result = identify(samples);

@@ -60,7 +60,7 @@ async function readObjectUrl(url) {
     return bytes.byteLength === length ? bytes : null;
 }
 
-async function analyzeBuffer(audio, language, recognize, report, start = 0, span = Infinity, verify = false, refine = false, detect = false) {
+async function analyzeBuffer(audio, language, recognize, report, start = 0, span = Infinity, verify = false, refine = false, detect = false, accurate = false) {
     if (audio.sampleRate !== sampleRate || ![1, 2].includes(audio.numberOfChannels)) return false;
     const left = audio.getChannelData(0);
     const right = audio.numberOfChannels === 2 ? audio.getChannelData(1) : null;
@@ -71,12 +71,15 @@ async function analyzeBuffer(audio, language, recognize, report, start = 0, span
         const end = Math.min(limit, offset + windowSize);
         if (end - offset < sampleRate / 2) break;
         const pcm = left.slice(offset, end);
+        const side = right && accurate && verify ? new Float32Array(pcm.length) : null;
         let peak = 0;
         for (let i = 0; i < pcm.length; i++) {
+            if (side) side[i] = (pcm[i] - right[offset + i]) * .5;
             if (right) pcm[i] = (pcm[i] + right[offset + i]) * .5;
             peak = Math.max(peak, Math.abs(pcm[i]));
         }
         const result = peak < .003 ? [] : await recognize({ pcm: pcm.buffer, language, verify,
+            ...(accurate && verify && { accurate: true }), ...(side && { side: side.buffer }),
             ...(refine && { refine }), ...(detect && { detect: true }) });
         const words = Array.isArray(result) ? result : result?.words;
         if (!Array.isArray(words) || (verify && words.length && !Array.isArray(result.check))) return false;
@@ -90,13 +93,17 @@ async function analyzeBuffer(audio, language, recognize, report, start = 0, span
 // Only a short isolated gap may need this pass. Resample the private mono
 // analysis copy and convert word times back to the original media clock.
 async function slowReading(recognize, frame) {
-    const rate = .92, source = new Float32Array(frame.pcm);
-    const copy = new Float32Array(Math.round(source.length / rate));
-    for (let i = 0; i < copy.length; i++) {
-        const t = i * rate, j = Math.floor(t), f = t - j;
-        copy[i] = source[j] * (1 - f) + (source[j + 1] || 0) * f;
+    const rate = .92;
+    function stretch(buffer) {
+        const source = new Float32Array(buffer);
+        const copy = new Float32Array(Math.round(source.length / rate));
+        for (let i = 0; i < copy.length; i++) {
+            const t = i * rate, j = Math.floor(t), f = t - j;
+            copy[i] = source[j] * (1 - f) + (source[j + 1] || 0) * f;
+        }
+        return copy.buffer;
     }
-    const result = await recognize({ ...frame, pcm: copy.buffer });
+    const result = await recognize({ ...frame, pcm: stretch(frame.pcm), ...(frame.side && { side: stretch(frame.side) }) });
     const scale = words => words?.map(w => ({ ...w, start: w.start * rate, end: w.end * rate }));
     if (!result || Array.isArray(result)) return scale(result);
     return { ...result, words: scale(result.words), check: scale(result.check) };
@@ -161,10 +168,36 @@ function createAudioAnalyzer(read, recognize) {
                 ? frame => slowReading(recognize, frame) : recognize;
             return await analyzeBuffer(audio, language, decodeFrame,
                 (...args) => !job.cancelled && report(...args), start, span, request.verify === true, request.refine === true,
-                request.detect === true);
+                request.detect === true, request.accurate === true);
         } finally { active = null; }
     }
     analyze.clear = clear;
+    // A manual pass borrows the decoded file without taking the queue's
+    // active window, clearing its cache or changing the playback clock.
+    analyze.deep = async ({ id, duration, title, artist, blob }, pick, cancelled) => {
+        if (!/^\d{1,20}$/.test(id) || !Number.isFinite(duration) || duration <= 0 || duration > maxDuration)
+            return { error: "Для анализа нужна запись до 10 минут" };
+        let audio = cache.get(id);
+        if (!matches(audio, duration)) {
+            let bytes = await read(id, { artist, title });
+            if (!bytes && !cancelled()) bytes = await readObjectUrl(blob).catch(() => null);
+            if (!bytes && !cancelled()) bytes = await pick();
+            if (bytes == null || cancelled()) return null;
+            if (!bytes.byteLength || bytes.byteLength > maxBytes) return { error: "Не удалось прочитать запись" };
+            audio = await decode(bytes);
+        }
+        if (cancelled()) return null;
+        if (!matches(audio, duration) || audio.sampleRate !== sampleRate)
+            return { error: "Проверьте длительность и формат записи" };
+        const left = audio.getChannelData(0);
+        const right = audio.numberOfChannels === 2 ? audio.getChannelData(1) : null;
+        const pcm = left.slice(), side = right && new Float32Array(left.length);
+        if (right) for (let i = 0; i < left.length; i++) {
+            pcm[i] = (left[i] + right[i]) * .5;
+            side[i] = (left[i] - right[i]) * .5;
+        }
+        return { pcm: pcm.buffer, side: side?.buffer };
+    };
     // Manual input is session-only. No path or audio reaches the page.
     analyze.choose = async (id, duration, pick) => {
         if (typeof id !== "string" || !/^\d{1,20}$/.test(id) || !Number.isFinite(duration) ||

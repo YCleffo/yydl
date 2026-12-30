@@ -15,6 +15,7 @@ const { DownloadManager } = require("./downloader.js");
 const { DesktopOAuthFlow } = require("./oauth.js");
 const { createWallpaper } = require("./wallpaper.js");
 const { createInstalledRecognizer } = require("./lyrics-recognizer.js");
+const { createDeepRecognizer } = require("./lyrics-deep.js");
 const { createLyricsLookup } = require("./lyrics.js");
 const { lyricsSearchUrl, parseLyricsFile, importLyricsText, validQuery } = require("./lyrics-format.js");
 const { updateTaskbar } = require("./taskbar.js");
@@ -213,7 +214,10 @@ function initAppYa() {
     ipcMain.handle("appya:settings:update", async (event, partial) => {
         assertTrustedSender(event);
         const updated = storage.updateSettings(partial);
-        if (!updated.externalLyrics || !updated.lyricsAnalysis) recognizer.close();
+        if (!updated.externalLyrics || !updated.lyricsAnalysis) {
+            recognizer.close();
+            deep.close();
+        }
         wallpaper.setSettings(updated);
         if (partial?.downloadCount !== undefined) {
             downloadManager.queue.setConcurrency(updated.downloadCount);
@@ -226,6 +230,29 @@ function initAppYa() {
         onProgress: (name, percent) => broadcast("appya:lyrics:model", { name, percent }),
     });
     app.once("before-quit", recognizer.close);
+    const deep = createDeepRecognizer({ modDir });
+    app.once("before-quit", deep.close);
+    let deepOwner;
+    ipcMain.handle("appya:lyrics:deep", async (event, request) => {
+        assertTrustedSender(event);
+        const settings = storage.getSettings();
+        if (!settings.externalLyrics || !settings.lyricsAnalysis || !trackId(request?.id)) return null;
+        if (deepOwner) return { error: "Другой анализ ещё выполняется" };
+        const sender = deepOwner = event.sender;
+        sender.once("destroyed", deep.close);
+        try {
+            return await deep.recognize(request, progress => {
+                if (!sender.isDestroyed()) sender.send("appya:lyrics:deep-progress", request.id, progress);
+            });
+        } finally {
+            sender.removeListener("destroyed", deep.close);
+            deepOwner = null;
+        }
+    });
+    ipcMain.handle("appya:lyrics:deep-stop", event => {
+        assertTrustedSender(event);
+        if (event.sender === deepOwner) deep.close();
+    });
     ipcMain.handle("appya:lyrics:audio", async (event, id, metadata) => {
         assertTrustedSender(event);
         const settings = storage.getSettings();

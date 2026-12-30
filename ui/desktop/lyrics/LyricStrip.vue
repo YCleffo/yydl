@@ -47,13 +47,14 @@ function center(immediate) {
     }
     // A new timing object can arrive every few frames. Keep the animation
     // alive for the same destination, or retarget from the current pixel.
-    const duration = props.mini ? 300 : 390;
+    const duration = props.mini ? 300 : 380;
     const start = performance.now();
     const run = motion = { top };
     function step(now) {
         if (motion !== run) return;
         const t = Math.min(1, Math.max(0, (now - start) / duration));
-        view.scrollTop = from + (top - from) * (t * t * (3 - 2 * t));
+        const progress = props.mini ? t * t * (3 - 2 * t) : 1 - (1 - t) ** 3;
+        view.scrollTop = from + (top - from) * progress;
         if (t < 1) run.frame = requestAnimationFrame(step);
         else motion = null;
     }
@@ -161,7 +162,8 @@ defineExpose({ manual, resume, error });
                     :data-row="index" :title="title(line)" :aria-current="index === active ? 'true' : null"
                     :tabindex="index === Math.max(0, active) ? 0 : -1" :disabled="!seek || !Number.isFinite(line.fromSec)"
                     dir="auto" type="button" @click.stop="go(index)">
-                <LyricLine :line="line" :reading="reading" />
+                <LyricLine v-if="mini" :line="line" :reading="reading" />
+                <span v-else class="appYa-line-words"><LyricLine :line="line" :reading="reading" /></span>
             </button>
         </template>
         <div v-else class="appYa-song-empty" role="status">

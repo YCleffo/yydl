@@ -25,7 +25,10 @@ const {
 	getQualityProfile,
 } = require("../mod/api.js");
 
-test("a stalled audio body and an empty response release the slot without leaving partial files", { timeout: 2000 }, async () => {
+test("a stalled audio body and an empty response release the slot without leaving partial files", { timeout: 10000 }, async t => {
+	// Advance only the deliberately stalled transfer. Disk scheduling for
+	// the successful fixture must not consume its simulated 30 ms timeout.
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const folder = fs.mkdtempSync(path.join(os.tmpdir(), "appya-recovery-"));
 	const events = [];
 	const originalFetch = global.fetch;
@@ -36,7 +39,9 @@ test("a stalled audio body and an empty response release the slot without leavin
 	};
 	const audio = Buffer.concat([flacHeader, flacFrame]);
 	global.fetch = async (url) => {
-		if (url.endsWith("/1")) return new Response(new ReadableStream({ start() {} }));
+		if (url.endsWith("/1")) return new Response(new ReadableStream({
+			start() { setImmediate(() => t.mock.timers.tick(30)); },
+		}));
 		if (url.endsWith("/2")) return new Response(new Uint8Array());
 		return new Response(new ReadableStream({ start(controller) { controller.enqueue(audio); controller.close(); } }));
 	};

@@ -129,6 +129,40 @@
         return hits;
     }
 
+    // A repeat can resolve one disputed word between two matching pairs.
+    // Both occurrences must have their own measured onsets. Do not fill a
+    // silence, copy a chorus wholesale, or feed a correction back as evidence.
+    function verifyRepeats(tokens) {
+        if (tokens.length < 10 || tokens.every(w => w.supported)) return tokens;
+        const known = new Map(), pending = [];
+        const keys = tokens.map(word => wordsOf(word.text).join(""));
+        for (let i = 2; i + 2 < tokens.length; i++) {
+            const context = [i - 2, i - 1, i + 1, i + 2];
+            if (!context.every(j => tokens[j].supported && keys[j]) ||
+                tokens[i + 2].start - tokens[i - 2].start > 4) continue;
+            const parts = context.map(j => keys[j]);
+            if (new Set(parts).size < 3 || parts.join("").length < 10) continue;
+            const key = parts.join(" ");
+            if (!tokens[i].supported) pending.push({ key, i });
+            else if (!known.has(key)) known.set(key, i);
+            else if (keys[known.get(key)] !== keys[i]) known.set(key, -1);
+        }
+        let result = tokens;
+        for (const { key, i } of pending) {
+            const j = known.get(key);
+            if (j == null || j < 0 || Math.abs(j - i) < 5) continue;
+            const shift = tokens[j].start - tokens[i].start;
+            if (Math.abs(shift) < 4 || ![-2, -1, 1, 2].every(d =>
+                Math.abs(tokens[j + d].start - tokens[i + d].start - shift) <= .16)) continue;
+            const word = tokens[i];
+            const text = keys[j] === keys[i] ? word.text : word.alternative;
+            if (!text || wordsOf(text).join("") !== keys[j]) continue;
+            if (result === tokens) result = tokens.slice();
+            result[i] = { ...word, text, supported: true };
+        }
+        return result;
+    }
+
     // Format the same recognized words for the live preview and the finished
     // transcript. Only a measured word onset can start a new display row.
     function transcriptRows(tokens, partial) {
@@ -228,6 +262,7 @@
         const tokens = [], verifiedLive = [];
         let value = null, preview, firstOrigin, confirmed = false;
         let detected, voiceHits = 0, misses = 0, lastVoice, detectMisses = 0;
+        const display = target => target.accurate ? verifyRepeats(tokens) : tokens;
         return {
             get selection() { return automatic ? "auto" : selection; },
             get language() { return (automatic && this.alignment?.guide) || detected || hint; },
@@ -282,7 +317,7 @@
             get preview() {
                 if (!this.autoListen || this.alignment || this.referencePending || this.preparing || value ||
                     (automatic && !confirmed)) return null;
-                if (preview === undefined) preview = progressiveTranscript(tokens);
+                if (preview === undefined) preview = progressiveTranscript(display(this));
                 return preview;
             },
             clearEvidence() {
@@ -301,12 +336,12 @@
                 // internal gap, late start or uncorroborated transcription.
                 if (!confirmed || verifiedLive.length !== 1 || verifiedLive[0][0] > .25 ||
                     verifiedLive[0][1] < track.duration - .25) return false;
-                value = finalTranscript(tokens, track.duration);
+                value = finalTranscript(display(this), track.duration);
                 return !!value;
             },
             finalize() {
                 if (this.scanned && !this.alignment && confirmed)
-                    value = finalTranscript(tokens, track.duration);
+                    value = finalTranscript(display(this), track.duration);
             },
             align(target) {
                 // A late catalog hit consumes words already heard without restarting capture.
@@ -385,7 +420,10 @@
                     const start = origin + word.start;
                     const end = Number.isFinite(word.end) && word.end >= word.start
                         ? origin + Math.min(length, word.end) : start + .25;
-                    added.push({ text, start, end });
+                    const token = { text, start, end };
+                    if (this.accurate && typeof word.alternative === "string" && scripts[language].test(word.alternative))
+                        token.alternative = word.alternative.trim().slice(0, 100);
+                    added.push(token);
                 }
                 added.sort((a, b) => a.start - b.start);
                 if (partial) trimPartial(added, origin + length);
@@ -430,7 +468,8 @@
                 if (!room) return;
                 if (hi - lo === added.length && added.every((word, i) => {
                     const old = tokens[lo + i];
-                    return word.supported === old.supported && word.text === old.text && Math.abs(old.start - word.start) < .1 && Math.abs(old.end - word.end) < .1;
+                    return word.supported === old.supported && word.text === old.text && word.alternative === old.alternative &&
+                        Math.abs(old.start - word.start) < .1 && Math.abs(old.end - word.end) < .1;
                 })) return;
                 tokens.splice(lo, hi - lo, ...added.slice(0, room));
                 preview = undefined;
@@ -586,6 +625,7 @@
                 const { id, duration, artist, title } = track;
                 const languageCode = item?.language || target.language;
                 const request = { id, duration, artist, title, start, language: languageCode, blob, verify,
+                    ...(verify && target.accurate && { accurate: true }),
                     ...(verify && !item && !file.regions && { phrases: true }),
                     ...(!item && !retry && target.detect && { detect: true }),
                     ...(retry && { span: retry.span }),

@@ -78,10 +78,18 @@ function createRecognizer({ modDir = __dirname, languageOnly = false,
         if (!frame) return true;
         const samples = new Float32Array(frame.pcm);
         if (!samples.every(Number.isFinite)) return null;
+        const accurate = frame.verify === true && frame.accurate === true;
+        let side;
+        if (accurate && frame.side != null) {
+            if (!(frame.side instanceof ArrayBuffer) || frame.side.byteLength !== samples.byteLength ||
+                frame.side === frame.pcm) return null;
+            side = new Float32Array(frame.side);
+            if (!side.every(Number.isFinite)) return null;
+        }
         const active = worker;
         active.postMessage({ samples, language: frame.language, name: modelName(frame.language, frame.partner),
-            verify: frame.verify === true,
-            refine: frame.refine === true }, [samples.buffer]);
+            verify: frame.verify === true, accurate, side,
+            refine: frame.refine === true }, side ? [samples.buffer, side.buffer] : [samples.buffer]);
         const message = await wait(active);
         if (!message || worker !== active) return null;
         backend = message.backend;

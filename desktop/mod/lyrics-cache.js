@@ -5,6 +5,53 @@ const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { assets, modelBase, languageDetector } = require("./lyrics-models");
 
+async function downloadAsset(destination, url, [size, expected], signal, onProgress, fetchFile = globalThis.fetch) {
+    const temp = destination + "." + randomUUID() + ".part";
+    await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+    const response = await fetchFile(url, { signal, credentials: "omit" });
+    if (!response.ok || !response.body) {
+        await response.body?.cancel?.();
+        throw Error("Model unavailable");
+    }
+    signal.throwIfAborted();
+    const file = await fs.promises.open(temp, "wx");
+    try {
+        const digest = createHash("sha256");
+        let received = 0, last = 0;
+        try {
+            for await (const bytes of response.body) {
+                signal.throwIfAborted();
+                received += bytes.byteLength;
+                if (received > size) throw Error("Unexpected model size");
+                digest.update(bytes);
+                await file.writeFile(bytes);
+                const percent = Math.min(99, Math.floor(100 * received / size));
+                if (percent >= last + 4 && !signal.aborted) {
+                    last = percent;
+                    onProgress(percent);
+                }
+            }
+        } finally {
+            // Even a rejected first chunk must wait for the Windows
+            // handle to close before cleanup or atomic replacement.
+            await file.close();
+        }
+        if (received !== size || digest.digest("hex") !== expected) throw Error("Invalid model");
+        signal.throwIfAborted();
+        await fs.promises.rename(temp, destination);
+    } finally {
+        await fs.promises.unlink(temp).catch(() => {});
+    }
+}
+
+async function verifiedAsset(file, [size, expected], signal) {
+    const stat = await fs.promises.stat(file).catch(() => null);
+    if (!stat?.isFile() || stat.size !== size) return false;
+    const digest = createHash("sha256");
+    for await (const bytes of fs.createReadStream(file, { signal })) digest.update(bytes);
+    return digest.digest("hex") === expected;
+}
+
 const detector = "silero_vad.onnx.gz";
 
 // The optional model data is separate from the installed program. A regular
@@ -22,54 +69,6 @@ function createModelCache(modDir, { fetchFile = globalThis.fetch, manifest = ass
         } catch { return false; }
     }
 
-    async function download(name, signal) {
-        const [size, expected] = manifest[name];
-        const destination = path.join(folder, name);
-        const temp = destination + "." + randomUUID() + ".part";
-        await fs.promises.mkdir(folder, { recursive: true });
-        const response = await fetchFile(modelBase + name, { signal, credentials: "omit" });
-        if (!response.ok || !response.body) {
-            await response.body?.cancel?.();
-            throw Error("Model unavailable");
-        }
-        signal.throwIfAborted();
-        const file = await fs.promises.open(temp, "wx");
-        try {
-            const digest = createHash("sha256");
-            let received = 0, last = 0;
-            try {
-                for await (const bytes of response.body) {
-                    signal.throwIfAborted();
-                    received += bytes.byteLength;
-                    if (received > size) throw Error("Unexpected model size");
-                    digest.update(bytes);
-                    await file.writeFile(bytes);
-                    const percent = Math.min(99, Math.floor(100 * received / size));
-                    if (percent >= last + 4 && !signal.aborted) {
-                        last = percent;
-                        onProgress(name, percent);
-                    }
-                }
-            } finally {
-                // Even a rejected first chunk must wait for the Windows
-                // handle to close before cleanup or atomic replacement.
-                await file.close();
-            }
-            if (received !== size || digest.digest("hex") !== expected) throw Error("Invalid model");
-            signal.throwIfAborted();
-            await fs.promises.rename(temp, destination);
-        } finally {
-            await fs.promises.unlink(temp).catch(() => {});
-        }
-    }
-
-    async function cached(name) {
-        if (!await hasFile(folder, name)) return false;
-        const digest = createHash("sha256");
-        for await (const bytes of fs.createReadStream(path.join(folder, name))) digest.update(bytes);
-        return digest.digest("hex") === manifest[name][1];
-    }
-
     function ensure(name, allowNetwork, owner) {
         if (pending.has(name)) {
             const entry = pending.get(name);
@@ -79,7 +78,7 @@ function createModelCache(modDir, { fetchFile = globalThis.fetch, manifest = ass
         const entry = { requested: allowNetwork };
         pending.set(name, entry);
         entry.promise = (async () => {
-            if (await cached(name)) {
+            if (await verifiedAsset(path.join(folder, name), manifest[name], owner.signal)) {
                 if (retryAt.delete(name) && !owner.signal.aborted) onProgress(name, null);
                 return true;
             }
@@ -88,7 +87,8 @@ function createModelCache(modDir, { fetchFile = globalThis.fetch, manifest = ass
             if (!entry.requested || owner.signal.aborted || Date.now() < retryAt.get(name)) return false;
             const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(180000)]);
             onProgress(name, 0);
-            await download(name, signal);
+            await downloadAsset(path.join(folder, name), modelBase + name, manifest[name], signal,
+                percent => onProgress(name, percent), fetchFile);
             if (owner.signal.aborted) return false;
             retryAt.delete(name);
             onProgress(name, null);
@@ -133,4 +133,4 @@ function createModelCache(modDir, { fetchFile = globalThis.fetch, manifest = ass
     return { prepare, close };
 }
 
-module.exports = { createModelCache };
+module.exports = { createModelCache, downloadAsset, verifiedAsset };

@@ -95,9 +95,9 @@ dialog.appYa-lyrics-dialog {
 .appYa-song-playback svg { fill: currentColor; stroke-width: 2.6px; }
 .appYa-song-playback button[data-control=toggle] { width: 49px; height: 49px; color: #181610; background: var(--accent); }
 .appYa-song-playback button[data-control=toggle]:enabled:hover { background: #ffda66; }
-.appYa-lyrics-dialog .appYa-full-lyrics { position: relative; inset: auto; min-height: 0; min-width: 0; }
+.appYa-lyrics-dialog .appYa-full-lyrics { position: relative; inset: auto; min-height: 0; min-width: 0; grid-template-rows: minmax(0, 1fr); }
 .appYa-lyrics-dialog .appYa-full-lyrics .appYa-lyric-line {
-    font-size: clamp(22px, min(2.6dvw, 5.2dvh), 56px); padding: clamp(9px, 1.8dvh, 26px) 2%;
+    font-size: clamp(23px, min(3dvw, 5dvh), 60px); padding: clamp(9px, 1.6dvh, 24px) 2%;
 }
 .appYa-lyrics-dialog .appYa-full-lyrics footer { position: absolute; inset: auto 0 3px; }
 .appYa-lyrics-dialog .appYa-full-lyrics footer > button:last-child { width: auto; padding: 0 16px; background: #393941; color: white; }

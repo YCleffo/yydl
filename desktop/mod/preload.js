@@ -19,6 +19,10 @@ function isTrustedOrigin() {
 if (isTrustedOrigin()) {
     const recognizeLyrics = (frame, warm) => ipcRenderer.invoke("appya:lyrics:recognize", frame, warm);
     const analyze = createAudioAnalyzer((id, metadata) => ipcRenderer.invoke("appya:lyrics:audio", id, metadata), recognizeLyrics);
+    let deep;
+    ipcRenderer.on("appya:lyrics:deep-progress", (_event, id, progress) => {
+        if (deep?.id === id) deep.report(progress);
+    });
     const packages = new Map();
     ipcRenderer.on("appya:lyrics:model", (_event, { name, percent }) => {
         if (percent == null) packages.delete(name);
@@ -26,6 +30,7 @@ if (isTrustedOrigin()) {
     });
     ipcRenderer.on("appya:settings:changed-event", (_event, settings) => {
         if (!settings.externalLyrics || !settings.lyricsAnalysis) {
+            deep = null;
             analyze.clear();
             packages.clear();
         }
@@ -59,6 +64,24 @@ if (isTrustedOrigin()) {
         },
         warmLyrics: language => recognizeLyrics(null, language),
         analyzeLyricsAudio: (request, report) => analyze(request, report),
+        async deepLyrics(request, report) {
+            if (deep || typeof report !== "function") return { error: "Анализ уже идёт" };
+            const { id, title, artist, language, first } = request;
+            const job = deep = { id, report };
+            try {
+                const frame = await analyze.deep(request, () => ipcRenderer.invoke("appya:lyrics:choose"),
+                    () => deep !== job);
+                if (!frame || deep !== job) return null;
+                if (frame.error) return frame;
+                return await ipcRenderer.invoke("appya:lyrics:deep", { id, title, artist, language, first, ...frame });
+            } finally {
+                if (deep === job) deep = null;
+            }
+        },
+        cancelDeepLyrics() {
+            deep = null;
+            return ipcRenderer.invoke("appya:lyrics:deep-stop");
+        },
         prefetchLyricsAudio: metadata => ipcRenderer.invoke("appya:lyrics:prefetch", metadata),
         chooseLyricsAudio: (id, duration) => analyze.choose(id, duration, () => ipcRenderer.invoke("appya:lyrics:choose")),
         onLyricsAudioReady: callback => {

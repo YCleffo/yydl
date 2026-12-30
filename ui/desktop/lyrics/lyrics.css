@@ -244,9 +244,9 @@ span[class*="SyncLyricsLine_root__"][data-appya-reading]::after { content: attr(
 .appYa-fullscreen-lyrics-button.appYa-lyrics-pinned { position: absolute; top: 40px; left: 40px; z-index: 3; }
 .appYa-full-lyrics {
     position: absolute;
-    inset: max(3dvh, 18px) 2.5dvw max(3dvh, 18px) 52.5dvw;
+    inset: 0 1.5dvw max(2dvh, 12px) 51.5dvw;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) minmax(clamp(48px, 8dvh, 84px), auto);
     color: #fff;
     font-family: var(--ym-font-text, "Segoe UI Variable", "Segoe UI", sans-serif);
     user-select: none;
@@ -261,7 +261,7 @@ span[class*="SyncLyricsLine_root__"][data-appya-reading]::after { content: attr(
     min-height: 0;
     scrollbar-width: none;
     overflow-anchor: none;
-    mask-image: linear-gradient(transparent, #0007 15%, #000 33% 63%, #0007 83%, transparent);
+    mask-image: linear-gradient(transparent, #0006 14%, #000 38% 62%, #0006 86%, transparent);
 }
 .appYa-song-scroll::before, .appYa-song-scroll::after { content: ""; display: block; height: 50%; }
 .appYa-song-scroll:has(.appYa-song-status) { display: grid; place-items: center; }
@@ -282,15 +282,20 @@ span[class*="SyncLyricsLine_root__"][data-appya-reading]::after { content: attr(
     display: block;
     width: 100%;
     box-sizing: border-box;
-    padding: clamp(9px, min(.85dvw, 1.6dvh), 24px) 3%;
+    padding: clamp(9px, min(1dvw, 1.6dvh), 24px) 1%;
     text-align: center;
     font-weight: 730;
-    font-size: clamp(23px, min(2.45dvw, 5.2dvh), 56px);
+    font-size: clamp(24px, min(3.05dvw, 5dvh), 62px);
     letter-spacing: -.026em;
     line-height: 1.24;
     overflow-wrap: anywhere;
-    color: #ffffff59;
-    transition: color .17s, opacity .17s;
+    color: #ffffff40;
+    transition: color .32s ease-out;
+}
+/* Keep line breaks and row geometry stable as the highlight moves. */
+.appYa-full-lyrics .appYa-line-words { display: block; transform: scale(.84); }
+.appYa-full-lyrics .appYa-lyric-line:is([aria-current=true], :focus-visible, .appYa-lyrics-preview) .appYa-line-words {
+    transform: scale(1);
 }
 .appYa-full-lyrics .appYa-lyric-line[aria-current=true],
 .appYa-full-lyrics .appYa-lyric-line:focus-visible { color: #fff; }
@@ -335,6 +340,7 @@ span[class*="SyncLyricsLine_root__"][data-appya-reading]::after { content: attr(
 }
 @media (prefers-reduced-motion: no-preference) {
     .appYa-full-lyrics { animation: appYaLyricsEnter .4s ease-out; }
+    .appYa-full-lyrics .appYa-line-words { transition: transform .38s cubic-bezier(.22,.7,.25,1); }
     .appYa-lyric-dots[aria-current=true] i { animation: appYaLyricsBeat 1.25s ease-in-out infinite; }
     .appYa-lyric-dots i:nth-child(2) { animation-delay: .14s; }
     .appYa-lyric-dots i:nth-child(3) { animation-delay: .28s; }

@@ -736,6 +736,9 @@
             // Submit its tail while this track is still the active source.
             const remaining = ((track.duration ?? Infinity) - track.position) / speed;
             const tail = remaining <= (target.autoListen && !target.alignment ? .25 : .65);
+            // Buffer the opening while the catalogs answer. If a lookup
+            // outlasts the rolling buffer, keep private evidence as before.
+            if (target.awaitingLyrics && !tail && size < samples.length - rate * .5) return;
             // Retry at 3.25 s instead of waiting for a whole 5 s window.
             // Keep enough context to hear the first complete phrase.
             const checking = target.draft && !target.heard && !target.alignment?.verified;
@@ -795,6 +798,7 @@
             const secondary = alternate && alternate !== primary && windows % 3 === 2 &&
                 alignment?.needsReview(origin, origin + length * scale);
             const request = { language: secondary ? alternate : primary, pcm: pcm.buffer,
+                ...(verify && target.accurate && { accurate: true }),
                 ...(verify && { verify: true }), ...(!secondary && target.detect && { detect: true }),
                 ...(alternate && { partner: secondary ? primary : alternate }) };
             pending = bridge.recognizeLyrics(request).then(result => {

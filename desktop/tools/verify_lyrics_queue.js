@@ -118,7 +118,7 @@ function interference(voice) {
 }
 
 // Exercise the real Web Audio tap without sending anything to the speakers.
-async function playback(input, lines, frequency, speed, trace, intro = 0, live = false) {
+async function playback(input, lines, frequency, speed, trace, intro = 0, live = false, accurate = false) {
     const ctx = new globalThis.AudioContext({ sampleRate: frequency });
     const audio = new globalThis.Audio();
     const source = audio.__appYaSourceNode = ctx.createMediaElementSource(audio);
@@ -143,6 +143,7 @@ async function playback(input, lines, frequency, speed, trace, intro = 0, live =
         if (target) draft.align(target);
         if (live) {
             draft.autoListen = true;
+            draft.accurate = accurate;
             await globalThis.appYaDesktop.warmLyrics(draft.language);
         }
         const frames = [], markTimes = new Map();
@@ -242,7 +243,9 @@ app.whenReady().then(async () => {
     }));
     const events = [], reads = [], searches = [], errors = [];
     let frames = 0, firstLineMs, firstMarkMs, verifiedWindows = 0;
-    ipcMain.handle("appya:settings:get", () => ({ wallpaper: true, externalLyrics: true, lyricsAnalysis: true }));
+    const accurate = process.argv.includes("--accurate");
+    ipcMain.handle("appya:settings:get", () => ({ wallpaper: true, externalLyrics: true, lyricsAnalysis: true,
+        lyricsMode: accurate ? "accurate" : "fast" }));
     ipcMain.handle("appya:wallpaper:screens", () => [{ view: "player", lyrics: true }]);
     ipcMain.on("appya:wallpaper:state", (_, data) => events.push(data));
     ipcMain.handle("appya:lyrics:lookup", (_, query) => {
@@ -508,7 +511,7 @@ app.whenReady().then(async () => {
         console.log("Noise without voice passed");
     }
     if (process.argv.includes("--live")) {
-        const args = [mp3.toString("base64"), [], 48000, 1, true, 0, true];
+        const args = [mp3.toString("base64"), [], 48000, 1, true, 0, true, accurate];
         const result = await wc.executeJavaScript("(" + playback + ")(..." + JSON.stringify(args) + ")", true);
         fs.writeFileSync(path.join(out, "stream-complete.json"), JSON.stringify(result.trace));
         delete result.trace;
