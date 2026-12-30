@@ -187,6 +187,23 @@ async function findLyricsify(fetcher, track, preferSync) {
     return null;
 }
 
+// The left column contains the original, the adjacent column is a translation.
+// Accept a page only when its own heading confirms both release and artist.
+async function originalLines(fetcher, track) {
+    const artist = slug(track.artist), title = slug(track.title);
+    if (!artist || !title) return [];
+    const html = await requestText(fetcher, "https://www.perevod-pesen.ru/" + artist + "-" + title + "/", "text/html");
+    const main = html?.match(/<article\b[^<>]*>([\s\S]*?)<\/article>/i)?.[1];
+    const heading = main?.match(/<h1\b[^<>]*>\s*Перевод песни\s+([^<>]+)<\/h1>/i)?.[1];
+    if (!heading || !creditsMatch(decodeText(heading), track)) return [];
+    const rows = [];
+    for (const [, text] of main.matchAll(/<div\s+class=["']stroka["']>\s*<div\s+class=["']text["']>([^<>]{1,1000})<\/div>/gi)) {
+        const line = clean(decodeText(text));
+        if (line && !line.includes("<")) rows.push(line);
+    }
+    return rows.length >= 2 ? estimatedLines(rows.join("\n"), track.duration) : [];
+}
+
 async function requestText(fetcher, url, accept) {
     const response = await fetcher(url, {
         headers: { Accept: accept, "User-Agent": userAgent },
@@ -218,26 +235,62 @@ async function json(fetcher, url) {
     return text ? JSON.parse(text) : null;
 }
 
+// Some catalog entries consist solely of the uploader's social handles.
+// Strip standalone credits before parsing so other timestamps stay intact.
+function catalogText(value) {
+    if (typeof value !== "string") return "";
+    return value.slice(0, 96000).split(/\r\n?|\n/).filter(row => {
+        const text = row.replace(/^(?:\s*\[\d+:\d+(?:[.:]\d+)?\])+/, "")
+            .normalize("NFKD").replace(/\p{M}/gu, "").trim();
+        return !/^(?:instagram|insta|ig|tiktok|telegram|vk|twitter|youtube)\s*:\s*@?[\w.-]+$/i.test(text) &&
+            !/^(?:https?:\/\/)?(?:www\.)?(?:instagram\.com|tiktok\.com|t\.me|vk\.com|twitter\.com|youtube\.com)\/\S+$/i.test(text);
+    }).join("\n");
+}
+
 async function findLrc(fetcher, track, preferSync) {
     const { artist, title, duration } = track;
+    const base = title.replace(/\s*(?:[-–—]\s*|\(\s*|\[\s*|\s+)(?:piano|acoustic)(?:\s+version)?\s*[)\]]?\s*$/i, "").trim() || title;
+    const arrangement = base !== title || track.arrangement;
+    const lead = artist.split(", ")[0];
     const search = new URL("https://lrclib.net/api/v2/search");
-    search.searchParams.set("track_name", title);
-    search.searchParams.set("artist_name", artist.split(", ")[0]);
+    search.searchParams.set("track_name", base);
+    search.searchParams.set("artist_name", lead);
     const records = await json(fetcher, search);
     if (!Array.isArray(records)) return null;
-    const candidates = records.filter(record => Number.isSafeInteger(record?.id) && matches(record, track))
-        .sort((a, b) => Number(!!b.hasSyncedLyrics) - Number(!!a.hasSyncedLyrics) ||
-            Math.abs(a.duration - duration) - Math.abs(b.duration - duration));
+    function rank(record) {
+        if (matches(record, track)) return 0;
+        if (record?.instrumental || key(record?.trackName) !== key(base) || !Number.isFinite(record.duration)) return Infinity;
+        const delta = Math.abs(record.duration - duration);
+        // A duet can be filed under the lead alone. Require a matching
+        // eponymous single, title, duration and timed lyrics for this exception.
+        if (!arrangement && artist !== lead && sameArtist(record.artistName, lead) &&
+            key(record.albumName) === key(base) && delta <= 1) return 1;
+        if (arrangement && sameArtist(record.artistName, artist) && delta <= duration * .4)
+            return delta <= 1 ? 2 : 3;
+        return Infinity;
+    }
+    const candidates = records.filter(record => Number.isSafeInteger(record?.id) && Number.isFinite(rank(record)) &&
+        (rank(record) !== 1 || record.hasSyncedLyrics))
+        .sort((a, b) => Number(rank(a) === 3) - Number(rank(b) === 3) ||
+            Number(!!b.hasSyncedLyrics) - Number(!!a.hasSyncedLyrics) || rank(a) - rank(b) ||
+            Math.abs(a.duration - duration) - Math.abs(b.duration - duration) ||
+            Number(key(b.albumName) === key(base)) - Number(key(a.albumName) === key(base)));
     if (candidates[0]?.instrumental) return { instrumental: true };
     let fallback;
     for (const candidate of candidates.slice(0, Math.min(5, 2 + track.rejected.size))) {
         if (!candidate.hasSyncedLyrics && !candidate.hasPlainLyrics) continue;
         if (candidate.hasSyncedLyrics) preferSync();
         const record = await json(fetcher, "https://lrclib.net/api/get/" + candidate.id).catch(() => null);
-        if (!matches(record, track) || record.instrumental) continue;
-        const lines = parseLrc(record.syncedLyrics, duration);
-        if (acceptable(track, lines)) return { lines, provider: "LRCLIB", estimated: false };
-        const plain = estimatedLines(record.plainLyrics, duration);
+        if (!record || record.instrumental || rank(record) !== rank(candidate) ||
+            (record.id != null && record.id !== candidate.id)) continue;
+        const kind = rank(record);
+        const lines = parseLrc(catalogText(record.syncedLyrics), record.duration);
+        if (kind !== 3 && acceptable(track, lines)) return { lines, provider: "LRCLIB", estimated: false };
+        if (kind === 1) continue;
+        // An arrangement with a different running time can share words,
+        // never its timestamps. The timing engine must hear this version.
+        const words = catalogText(record.plainLyrics) || (kind === 3 ? lines.map(row => row.text).join("\n") : "");
+        const plain = estimatedLines(words, duration);
         if (acceptable(track, plain)) fallback ||= { lines: plain, provider: "LRCLIB", estimated: true, exactCredits: true };
         if (fallback && !candidates[1]?.hasSyncedLyrics) break;
     }
@@ -247,7 +300,7 @@ async function findLrc(fetcher, track, preferSync) {
 // LRCLIB gets a head start, then Lyricsify and the plain catalogs race.
 // A slow index may hold a plain result for 180 ms at most. Only a matching
 // timed candidate can extend that wait to the overall deadline.
-function findLyrics(fetcher, track, instrumental) {
+function findLyrics(fetcher, track, instrumental, job) {
     const { artist, title, duration } = track;
     const noVocals = /(?:\binstrumental\b|инструментал|минусовка)/i.test(title);
     const providers = [];
@@ -257,6 +310,7 @@ function findLyrics(fetcher, track, instrumental) {
             if (credits(artist).length > 1) providers.push(["MySongs", mySongsLines]);
             providers.push(["Песни.net", pesniLines]);
         }
+        if (russian || /[a-z]/i.test(title)) providers.push(["Perevod-pesen.ru", originalLines]);
         if (russian) providers.push(["TxTsong.ru", txtSongLines], ["Lyricsnet", lyricsnetLines]);
         providers.push(["lyrics.ovh", async request => {
             const url = "https://api.lyrics.ovh/v1/" + encodeURIComponent(artist) + "/" + encodeURIComponent(title);
@@ -275,6 +329,7 @@ function findLyrics(fetcher, track, instrumental) {
         let secondary = false, expired = false;
         const sync = new Map();
         const deadline = setTimeout(() => finish(backup), 4500);
+        job.cancel = () => finish(null);
         function finish(value) {
             if (stop.signal.aborted) return;
             clearTimeout(timer);
@@ -298,7 +353,7 @@ function findLyrics(fetcher, track, instrumental) {
                 if (!active) finish(null);
                 return;
             }
-            if (next + 1 < providers.length) timer = setTimeout(startPlain, 300);
+            if (next + 1 < providers.length) timer = setTimeout(startPlain, job.automatic ? 120 : 300);
             run(...providers[next++]);
         }
         function startSecondary() {
@@ -317,7 +372,7 @@ function findLyrics(fetcher, track, instrumental) {
                 sync.delete(provider);
                 if (Array.isArray(result)) {
                     result = acceptable(track, result) ? { lines: result, provider, estimated: true,
-                        exactCredits: ["MySongs", "Песни.net", "TxTsong.ru"].includes(provider) } : null;
+                        exactCredits: ["MySongs", "Песни.net", "TxTsong.ru", "Perevod-pesen.ru"].includes(provider) } : null;
                 }
                 if (result && !result.estimated) return finish(result);
                 if (result && (!backup || (!backup.exactCredits && result.exactCredits))) backup = result;
@@ -326,7 +381,7 @@ function findLyrics(fetcher, track, instrumental) {
                 if (backup) useBackup();
             });
         }
-        timer = setTimeout(startSecondary, 500);
+        timer = setTimeout(startSecondary, job.automatic ? 100 : 500);
         run("LRCLIB", findLrc, true);
     });
 }
@@ -334,11 +389,14 @@ function findLyrics(fetcher, track, instrumental) {
 function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = false } = {}) {
     const cache = new Map();
     const pending = new Map();
-    return async input => {
+    const cacheKey = ({ artist, title, duration, arrangement }) =>
+        JSON.stringify([key(artist), key(title), Math.round(duration), !!arrangement]);
+    return async (input, playing) => {
         const artist = clean(input?.artist), title = clean(input?.title), duration = input?.duration;
         if (!validQuery({ artist, title, duration })) return null;
-        const id = JSON.stringify([key(artist), key(title), Math.round(duration)]);
-        if (pending.has(id)) return pending.get(id);
+        const arrangement = input.arrangement === true;
+        const id = cacheKey({ artist, title, duration, arrangement });
+        if (pending.has(id)) return pending.get(id).task;
         const entry = cache.get(id);
         const rejected = entry?.rejected || new Set();
         const skip = input.reject && input.reject === entry?.value?.reference;
@@ -349,9 +407,21 @@ function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = f
             entry.value = null;
             entry.expires = 0;
         }
-        if (pending.size >= 3) return null;
-        const result = findLyrics(fetcher, { artist, title, duration, rejected }, reportInstrumental ? { instrumental: true } : null);
-        const task = result.catch(() => null).then(value => {
+        const job = { automatic: !!playing && validQuery(playing) };
+        if (pending.size >= 3) {
+            // Several quick skips must not strand the current song or its
+            // successor behind requests for tracks that have already left.
+            if (!job.automatic) return null;
+            const keep = cacheKey(playing);
+            const oldest = [...pending.keys()].find(k => k !== keep);
+            const stale = pending.get(oldest);
+            pending.delete(oldest);
+            stale.cancel();
+        }
+        const result = findLyrics(fetcher, { artist, title, duration, rejected, arrangement },
+            reportInstrumental ? { instrumental: true } : null, job);
+        job.task = result.catch(() => null).then(value => {
+            if (pending.get(id) !== job) return null;
             pending.delete(id);
             if (value?.estimated) value.untimed = true;
             if (value?.lines) value.reference = reference(value.lines);
@@ -360,8 +430,8 @@ function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = f
             cache.set(id, { value, rejected, expires: Date.now() + (value ? 3600000 : 120000) });
             return value;
         });
-        pending.set(id, task);
-        return task;
+        pending.set(id, job);
+        return job.task;
     };
 }
 

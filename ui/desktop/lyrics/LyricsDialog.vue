@@ -103,6 +103,7 @@ async function dismiss() {
 }
 
 defineExpose({
+    dismiss,
     reopen() {
         if (!closing.value) return;
         closing.value = false;

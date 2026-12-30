@@ -59,8 +59,8 @@ dialog.appYa-lyrics-dialog {
 .appYa-lyrics-dialog > header button:hover, .appYa-song-playback button:enabled:hover,
 .appYa-song-tools :where(button:enabled:hover) { background: #ffffff24; }
 .appYa-song-layout {
-    display: grid; min-height: 0; grid-template-columns: minmax(0, .44fr) minmax(0, .56fr);
-    gap: clamp(14px, 3dvw, 78px); padding: 0 var(--pad-x) 12px;
+    display: grid; min-height: 0; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: calc(2 * var(--pad-x)); padding: 0 var(--pad-x) 12px;
 }
 .appYa-song-player {
     --art: clamp(80px, min(44dvh, 30dvw), 560px);
@@ -102,11 +102,10 @@ dialog.appYa-lyrics-dialog {
 .appYa-lyrics-dialog .appYa-full-lyrics footer { position: absolute; inset: auto 0 3px; }
 .appYa-lyrics-dialog .appYa-full-lyrics footer > button:last-child { width: auto; padding: 0 16px; background: #393941; color: white; }
 .appYa-song-tools {
-    display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-height: 24dvh; overflow-y: auto;
+    display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; max-height: max(24dvh, 116px); overflow-y: auto;
     padding: clamp(14px, 2.6dvh, 32px) var(--pad-x); font-size: 13px;
 }
-.appYa-song-tools > :first-child { margin-right: auto; }
-.appYa-song-tools :where(button) { padding: 0 14px; min-height: 35px; white-space: nowrap; font-weight: 580; }
+.appYa-song-tools :where(button) { padding: 0 14px; min-height: 36px; white-space: nowrap; font-weight: 580; }
 .appYa-song-tools :where(button[aria-pressed=true]) { color: var(--accent); background: #ffce351c; }
 .appYa-song-tools .appYa-vocal { --control: #ffffff0f; --edge: #ffffff17; }
 .appYa-song-tools .appYa-vocal .au-control { border-radius: 20px; }
@@ -140,12 +139,11 @@ dialog.appYa-lyrics-dialog {
     .appYa-song-position input { order: 2; flex: 1; min-width: 0; }
     .appYa-song-position span:last-child { order: 3; }
     .appYa-song-tools { gap: 6px; padding-block: 10px; justify-content: center; }
-    .appYa-song-tools :where(button) { padding: 0 10px; min-height: 32px; }
+    .appYa-song-tools :where(button) { padding: 0 10px; }
     .appYa-lyrics-dialog .appYa-song-tools .appYa-recognition-progress { flex: 1 0 100%; }
     .appYa-song-tools .appYa-vocal .au-label {
         position: absolute; width: 1px; height: 1px; white-space: nowrap;
         overflow: hidden; clip-path: inset(50%);
     }
     .appYa-song-tools .appYa-vocal .au-field { display: block; }
-    .appYa-song-tools .appYa-vocal .au-control { max-width: 126px; }
 }

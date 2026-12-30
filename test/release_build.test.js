@@ -4,11 +4,26 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { unzipSync } = require("fflate");
-const { createPackages, validatePackage } = require("../scripts/build-release.js");
+const { createPackages, validatePackage, writeUnpacked } = require("../scripts/build-release.js");
 
 const root = path.resolve(__dirname, "..");
 let result;
 before(async () => { result = await createPackages(); });
+
+test("the checkout popup, settings and media pages reuse the compiled Chrome entrypoints", t => {
+	const output = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "appya-checkout-"));
+	t.after(() => fs.rmSync(output, { recursive: true, force: true }));
+	const { files } = result.packages.find(pkg => pkg.browser === "chrome");
+	writeUnpacked(files, result.yandexCss, output);
+	for (const name of ["popup", "options", "media-offscreen"]) {
+		const file = "html/" + name + ".html";
+		const shell = fs.readFileSync(path.join(output, file), "utf8");
+		assert.equal(fs.readFileSync(path.join(root, file), "utf8").trim(), shell.trim());
+		assert.equal(shell.replaceAll("../dist/chrome/assets/", "../assets/"), files.get(file).toString());
+	}
+	assert.ok(files.has("assets/page-yandex.js"));
+	assert.ok(fs.statSync(path.join(output, "build/ui/yandex.css")).size > 0);
+});
 
 function makeContext(manifest, href = "https://soundcloud.com/artist/track") {
 	const listeners = [];

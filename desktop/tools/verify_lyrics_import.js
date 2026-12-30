@@ -95,12 +95,10 @@ async function verify() {
     `);
     await until('one(".appYa-mini-line")?.textContent === "Первая проверка."');
     await run('one(".appYa-lyrics-trigger").click()');
-    await until('!!one(".appYa-lyrics .appYa-sources select")');
-    await run(`
-        const box = one(".appYa-lyrics .appYa-sources select");
-        box.value = "paste";
-        box.dispatchEvent(new Event("change", { bubbles: true }));
-    `);
+    await until('!!one(".appYa-lyrics .appYa-sources button")');
+    await run('one(".appYa-lyrics .appYa-sources button").click()');
+    await until('!!one(".appYa-choice-popup [data-value=paste]")');
+    await run('one(".appYa-choice-popup [data-value=paste]").click()');
     await until('!!one(".appYa-paste-lyrics:modal textarea")');
     await run(`
         const area = one(".appYa-paste-lyrics textarea");

@@ -14,7 +14,7 @@ const { YandexMusicApi } = require("./api.js");
 const { DownloadManager } = require("./downloader.js");
 const { DesktopOAuthFlow } = require("./oauth.js");
 const { createWallpaper } = require("./wallpaper.js");
-const { createRecognizer } = require("./lyrics-recognizer.js");
+const { createInstalledRecognizer } = require("./lyrics-recognizer.js");
 const { createLyricsLookup } = require("./lyrics.js");
 const { lyricsSearchUrl, parseLyricsFile, importLyricsText, validQuery } = require("./lyrics-format.js");
 const { updateTaskbar } = require("./taskbar.js");
@@ -73,7 +73,10 @@ function attachDocument(contents, files) {
         async function apply(name, run) {
             if (state[name] || !valid()) return;
             try {
-                await run(fs.readFileSync(files[name], "utf8"));
+                const source = await fs.promises.readFile(files[name], "utf8");
+                // A navigation may have finished while the disk was busy.
+                if (!valid()) return;
+                await run(source);
                 state[name] = true;
             } catch (error) {
                 console.warn("[AppYa/main]", name, error.message);
@@ -87,12 +90,12 @@ function attachDocument(contents, files) {
                 await contents.insertCSS(source, { cssOrigin: "user" });
             }
         });
-        const scripts = apply("equalizer", script).then(() => apply("renderer", script));
-        state.pending = Promise.all([css, scripts]).finally(() => {
+        // Keep the first render styled even when the scripts are already cached.
+        state.pending = css.then(() => apply("equalizer", script)).then(() => apply("renderer", script)).then(() => {
             state.pending = null;
             if (state.retry && valid()) {
                 state.retry = false;
-                inject();
+                return inject();
             }
         });
         return state.pending;
@@ -219,9 +222,10 @@ function initAppYa() {
         return updated;
     });
 
-    const recognizer = createRecognizer();
+    const recognizer = createInstalledRecognizer({
+        onProgress: (name, percent) => broadcast("appya:lyrics:model", { name, percent }),
+    });
     app.once("before-quit", recognizer.close);
-    const modelArchive = path.join(modDir, "tinyasr.asar");
     ipcMain.handle("appya:lyrics:audio", async (event, id, metadata) => {
         assertTrustedSender(event);
         const settings = storage.getSettings();
@@ -271,13 +275,13 @@ function initAppYa() {
         assertTrustedSender(event);
         const settings = storage.getSettings();
         return settings.externalLyrics && settings.lyricsAnalysis
-            ? recognizer.run(modelArchive, frame, warm) : null;
+            ? recognizer.run(frame, warm) : null;
     });
     const lookupLyrics = createLyricsLookup(globalThis.fetch, { reportInstrumental: true });
-    ipcMain.handle("appya:lyrics:lookup", async (event, metadata) => {
+    ipcMain.handle("appya:lyrics:lookup", async (event, metadata, playing) => {
         assertTrustedSender(event);
         if (!storage.getSettings().externalLyrics) return null;
-        return lookupLyrics(metadata);
+        return lookupLyrics(metadata, playing);
     });
     ipcMain.handle("appya:lyrics:source", async (event, metadata, source) => {
         assertTrustedSender(event);

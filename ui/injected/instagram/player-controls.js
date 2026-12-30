@@ -68,13 +68,53 @@
 		return host;
 	}
 
-	function nativeVolume(root) {
-		const selector = '[aria-label*="громкост" i], [aria-label*="volume" i], [aria-label*="звук" i], [aria-label*="mute" i]';
+	// A post may have a volume slider inside the player AND a floating button
+	// in a sibling layer. Never search an entire feed or cross into a carousel.
+	function soundScope(host) {
+		let root = host;
+		for (let depth = 0; depth < 7 && root.tagName !== "ARTICLE"; depth++) {
+			const parent = root.parentElement;
+			if (!parent || parent === document.body || /^(MAIN|SECTION|HTML)$/.test(parent.tagName) ||
+				parent.querySelectorAll?.("video")?.length !== 1) break;
+			root = parent;
+		}
+		return root;
+	}
+
+	const hiddenClass = "instagram-native-sound-hidden";
+	const volumeLabels = [
+		/^(?:включить(?: или (?:выключить|отключить))?|выключить|отключить|переключить|вернуть|вкл\.?|выкл\.?) (?:звук|аудио)(?: (?:видео|ролика|в видео|в ролике))?$/iu,
+		/^(?:(?:звук|аудио) (?:включен[оа]?|выключен[оа]?|отключен[оа]?)|без звука|(?:регулировать |настроить |изменить )?громкость)$/iu,
+		/^(?:un)?mute(?:d| (?:audio|sound|video|reel|volume))?$/i,
+		/^(?:(?:turn )?(?:audio|sound) (?:is )?(?:on|off|muted|unmuted)|(?:adjust |toggle )?volume|(?:tap|click) (?:for sound|to (?:un)?mute))$/i,
+	];
+	const isVolumeLabel = text => {
+		if (!text) return false;
+		const label = text.trim().replace(/\s+/g, " ").replace(/ё/gi, "е").replace(/\.$/, "");
+		return volumeLabels.some(pattern => pattern.test(label));
+	};
+	function nativeVolume(root, targets) {
+		const selector = '[aria-label], [title], svg title, [role="slider"], [data-testid*="mute" i]';
 		for (const node of root.querySelectorAll?.(selector) || []) {
 			if (node.closest?.(".instagram-ui")) continue;
-			if (node.getAttribute?.("role") === "slider") return node;
-			const button = node.closest?.('button, [role="button"]');
-			if (button && !button.querySelector?.("video") && !button.contains?.(root)) return button;
+			const title = node.tagName?.toLowerCase() === "title";
+			const labels = [node.getAttribute?.("aria-label"), node.getAttribute?.("title"), title && node.textContent];
+			if (!labels.some(isVolumeLabel) &&
+				!/(?:^|[-_])(?:un)?mute(?:[-_]button)?$/i.test(node.getAttribute?.("data-testid") || "")) continue;
+			const symbol = title ? node.closest?.("svg") : node;
+			const slider = symbol?.closest?.('[role="slider"]');
+			const button = symbol?.closest?.('button, [role="button"], [tabindex="0"]');
+			let control = slider || button;
+			// Some posts use a labelled wrapper without a button role.
+			if (!control && (symbol?.tagName?.toLowerCase() === "svg" || symbol?.querySelector?.("svg"))) control = symbol;
+			if (!control || control === root || !root.contains?.(control)) continue;
+			// Do not hide an entire tap-to-pause overlay if it owns the icon.
+			if (control.matches?.("a[href]") || control.querySelector?.('video, .instagram-video-controls, a[href], [role="slider"]') ||
+				(!slider && control.querySelectorAll?.("svg")?.length > 1)) {
+				if (symbol?.tagName?.toLowerCase() !== "svg") continue;
+				control = symbol;
+			}
+			targets.add(control);
 		}
 	}
 
@@ -158,7 +198,8 @@
 		const mute = add("button", "volume", volumeGroup);
 		const volume = range(volumeGroup, "volume-slider", "1", "0.01", "Громкость");
 		const expand = add("button", "fs");
-		let timer, scrub, hiddenNative, lastSound, lastBuffered, lastTime, lastSeek;
+		let timer, scrub, soundRoot, observer, lastSound, lastBuffered, lastTime, lastSeek;
+		let hiddenNative = new Set();
 		let inside = false, keyboard = false, generation = 0, audible = 1;
 		const hide = bar._hideControls = () => {
 			clearTimeout(timer);
@@ -216,7 +257,7 @@
 		}
 		on(mute, "click", () => setVolume(video.muted || video.volume === 0 ? audible : 0));
 		on(volume, "input", () => setVolume(clamp(volume.value, 1)));
-		on(video, "volumechange", soundUi);
+		on(video, "volumechange", () => { soundUi(); bar._syncNative(); });
 		on(play, "click", () => {
 			if (video.paused) video.play?.()?.catch?.(() => {});
 			else video.pause?.();
@@ -321,17 +362,33 @@
 		};
 		on(seek, up + " change", bar._endScrub);
 		bar._syncNative = () => {
-			const button = nativeVolume(overlay) || (overlay !== host && nativeVolume(host));
-			if (button === hiddenNative) return;
-			hiddenNative?.classList?.remove("instagram-native-sound-hidden");
-			hiddenNative = button;
-			hiddenNative?.classList?.add("instagram-native-sound-hidden");
+			if (mounted.get(video) !== bar) return;
+			const root = soundScope(host);
+			if (root !== soundRoot && typeof MutationObserver === "function") {
+				observer?.disconnect();
+				soundRoot = root;
+				observer = new MutationObserver(records => {
+					if (records.some(({ target, attributeName }) => !target.closest?.(".instagram-ui") &&
+						(attributeName !== "class" || (hiddenNative.has(target) && !target.classList.contains(hiddenClass)))))
+						bar._syncNative();
+				});
+				observer.observe(root, { childList: true, subtree: true, attributes: true,
+					attributeFilter: ["aria-label", "title", "role", "class", "data-testid"] });
+			}
+			const next = new Set();
+			if (root.querySelectorAll?.("video")?.length === 1) nativeVolume(root, next);
+			else if (overlay !== host && !overlay.querySelector?.("video")) nativeVolume(overlay, next);
+			for (const node of hiddenNative) if (!next.has(node)) node.classList.remove(hiddenClass);
+			for (const node of next) if (!node.classList.contains(hiddenClass)) node.classList.add(hiddenClass);
+			hiddenNative = next;
 		};
 		bar._cleanupActivity = () => {
 			cancelScrub();
 			clearTimeout(timer);
 			clear(events);
-			hiddenNative?.classList?.remove("instagram-native-sound-hidden");
+			observer?.disconnect();
+			for (const node of hiddenNative) node.classList.remove(hiddenClass);
+			hiddenNative.clear();
 			bar._fullscreenHost?.classList.remove("instagram-fullscreen-host");
 			if (dragged === bar) dragged = null;
 			mounted.delete(video);

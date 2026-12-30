@@ -23,9 +23,6 @@ describe("Architecture Consolidation contract tests", () => {
 
 		// Forbidden flat site files and legacy paths
 		const forbiddenFiles = [
-			"html/popup.html",
-			"html/options.html",
-			"html/media-offscreen.html",
 			"js/options.js",
 			"js/popup.js",
 			"js/core/ui.js",
@@ -51,6 +48,13 @@ describe("Architecture Consolidation contract tests", () => {
 			);
 		}
 
+		// Old unpacked installations still address these URLs. Keep only
+		// generated shells here, with no UI or executable code of their own.
+		for (const name of ["popup", "options", "media-offscreen"]) {
+			const html = fs.readFileSync(path.join(root, "html", name + ".html"), "utf8");
+			assert.match(html, /src="\.\.\/dist\/chrome\/assets\//);
+			assert.doesNotMatch(html, /<script\b(?![^>]*\bsrc=)|<style|\.\.\/js\//i);
+		}
 		const config = JSON.parse(
 			fs.readFileSync(path.join(root, "config/sources.json"), "utf8"),
 		);

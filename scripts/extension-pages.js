@@ -3,7 +3,7 @@
 const { buildPlan } = require("./generate-loaders.js");
 const { corePopup } = require("./module-lists.js");
 
-// Source declarations only. Extension pages are emitted into dist alongside their compiled assets.
+// Both a release and an unpacked checkout use the same compiled pages.
 function pages(plan = buildPlan(require("../config/sources.json"))) {
     return {
         popup: {
@@ -35,4 +35,10 @@ function documentFor(name, page, scripts) {
         "</head><body>" + mount + loader + module + "</body></html>";
 }
 
-module.exports = { pages, documentFor };
+// Keep the old action URL working for Chrome profiles installed from the
+// repository root. Relative script URLs must stay on the extension origin.
+function unpackedPage(html) {
+    return String(html).replaceAll('"../assets/', '"../dist/chrome/assets/');
+}
+
+module.exports = { pages, documentFor, unpackedPage };

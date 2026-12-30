@@ -1,17 +1,19 @@
 <script setup>
 import { computed, nextTick, ref, watch } from "vue";
-import AppSelect from "../../components/AppSelect.vue";
+import LyricsSelect from "./LyricsSelect.vue";
 import LyricsPaste from "./LyricsPaste.vue";
 
-const props = defineProps({ lookup: Object });
-const choice = ref("");
+const props = defineProps({ lookup: Object, retry: Boolean, pending: Boolean, choose: Function, choosing: Boolean, reject: Boolean });
 const busy = ref(false);
 const pasting = ref(false);
 const error = ref("");
 const sources = computed(() => [
     { value: "", label: busy.value ? "Открываю…" : "Источники", disabled: true },
+    ...(props.retry && !props.pending ? [{ value: "retry", label: "Искать в интернете снова" }] : []),
+    ...(props.reject ? [{ value: "reject", label: "Не тот текст · найти другой" }] : []),
     ...(props.lookup?.importText ? [{ value: "paste", label: "Вставить текст или LRC…" }] : []),
     ...(props.lookup?.importFile ? [{ value: "file", label: "Открыть LRC или TXT…" }] : []),
+    ...(props.choose ? [{ value: "audio", label: "Открыть аудиофайл…" }] : []),
     ...(props.lookup?.openSource ? [
         { value: "Lyricsify", label: "Lyricsify ↗" },
         { value: "TxTsong", label: "TxTsong.ru ↗" },
@@ -21,7 +23,7 @@ const sources = computed(() => [
 ]);
 
 watch(() => props.lookup, () => {
-    choice.value = error.value = "";
+    error.value = "";
     pasting.value = busy.value = false;
 });
 
@@ -29,10 +31,12 @@ async function select(source) {
     if (!source || busy.value) return;
     const lookup = props.lookup;
     error.value = "";
+    if (source === "retry") return lookup.run();
+    if (source === "reject") return lookup.reject();
+    if (source === "audio") return props.choose?.();
     if (source === "paste") {
         pasting.value = true;
         await nextTick();
-        choice.value = "";
         return;
     }
     busy.value = true;
@@ -45,7 +49,6 @@ async function select(source) {
         if (props.lookup === lookup) error.value = "Не удалось открыть источник";
     } finally {
         if (props.lookup === lookup) {
-            choice.value = "";
             busy.value = false;
         }
     }
@@ -54,8 +57,8 @@ async function select(source) {
 
 <template>
     <div v-if="sources.length > 1" class="au appYa-sources">
-        <AppSelect v-model="choice" name="lyricsSource" label="Источник текста" :options="sources"
-                   :disabled="busy" @update:model-value="select" />
+        <LyricsSelect model-value="" name="lyricsSource" label="Источник текста" :options="sources"
+                      :disabled="busy || choosing" @update:model-value="select" />
         <span v-if="error" role="alert">{{ error }}</span>
     </div>
     <Teleport v-if="pasting && lookup" to="body">

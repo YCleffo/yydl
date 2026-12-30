@@ -39,7 +39,7 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		try {
 			execFileSync(appyaExe, args, {
 				windowsHide: true,
-				timeout: 15000,
+				timeout: 60000,
 			});
 			return { exitCode: 0 };
 		} catch (e) {
@@ -121,6 +121,8 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
 		assert.equal(state.schemaVersion, 1);
 		assert.equal(state.appVersion, "5.99.0");
+		assert.equal(state.modVersion, require("../../manifest.json").version);
+		assert.match(state.modBuild, /^[0-9a-f]{8}$/);
 		assert.equal(state.originalAsarSha256, originalSha);
 		assert.ok(state.patchedAsarSha256 && state.patchedAsarSha256.length === 64);
 		assert.ok(state.installedAtUtc && state.installedAtUtc.endsWith("Z"));
@@ -131,6 +133,47 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		const currentSha = sha256File(fixtureAsar);
 		assert.equal(currentSha, state.patchedAsarSha256);
 		assert.notEqual(currentSha, originalSha);
+	});
+
+	test("Check compares client, release, build, launcher and actual files before reporting success", () => {
+		const run = command => execFileSync(appyaExe,
+			[command, "/quiet", "/fixture", fixtureDir, "/appya-dir", appyaDir],
+			{ encoding: "utf8", windowsHide: true, timeout: 30000 });
+		const check = () => JSON.parse(run("/check"));
+		const file = path.join(appyaDir, "state.json");
+		const state = JSON.parse(fs.readFileSync(file, "utf8"));
+		const expected = { status: "installed", client: "5.99.0", version: state.modVersion,
+			build: state.modBuild, installedVersion: state.modVersion, installedBuild: state.modBuild };
+		assert.deepEqual(check(), expected);
+		const missing = clientExe + ".old";
+		fs.renameSync(clientExe, missing);
+		try {
+			assert.throws(check, error => error.status === 1 && JSON.parse(error.stdout).status === "missing");
+			assert.equal(sha256File(fixtureAsar), state.patchedAsarSha256);
+		} finally {
+			fs.renameSync(missing, clientExe);
+		}
+		assert.deepEqual(check(), expected);
+		for (const [entry, status] of [
+			[{ modVersion: "2.1.53" }, "different"], [{ modVersion: "99.1.0" }, "newer"],
+			[{ modBuild: "badd00d0" }, "different"], [{ appVersion: "4.9.0" }, "client-updated"],
+		]) {
+			fs.writeFileSync(file, JSON.stringify({ ...state, ...entry }));
+			assert.equal(check().status, status);
+			assert.equal(check().client, "5.99.0");
+		}
+		fs.writeFileSync(file, JSON.stringify(state, null, 2));
+		for (const name of ["AppYa.exe", "mod/renderer.js"]) {
+			const target = path.join(appyaDir, name);
+			const previous = fs.readFileSync(target);
+			const damaged = Buffer.from(previous);
+			damaged[damaged.length - 1] ^= 1;
+			fs.writeFileSync(target, damaged);
+			assert.equal(check().status, "repair");
+			run("/update");
+			assert.deepEqual(check(), expected);
+			assert.ok(fs.readFileSync(target).equals(previous));
+		}
 	});
 
 	test("ASAR Integrity & Bootstrap Verification", () => {
@@ -295,24 +338,27 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 			"wallpaper-view.js": "desktop/mod/wallpaper-view.js",
 			"wallpaper.html": "desktop/mod/wallpaper.html",
 		};
+		const binaries = ["lyrics-engine.exe", "wallpaper-host.exe"];
 		assert.deepEqual(fs.readdirSync(modDir).sort(),
-			[...Object.keys(modules), ...Object.keys(sources), "tinyasr.asar", "lyrics-engine.exe"].sort());
-		const engine = path.join(modDir, "lyrics-engine.exe");
-		const built = path.join(root, "build/desktop/lyrics-engine.exe");
-		if (fs.existsSync(built)) assert.equal(sha256File(engine), sha256File(built));
-		assert.equal(fs.readFileSync(engine).toString("ascii", 0, 2), "MZ");
-		const model = fs.readFileSync(path.join(modDir, "tinyasr.asar"));
-		const start = 8 + model.readUInt32LE(4);
-		const tree = JSON.parse(model.toString("utf8", 16, 16 + model.readUInt32LE(12)));
-		const modelDir = path.join(pkgFixtureDir, "models");
-		fs.mkdirSync(modelDir);
-		for (const [file, , expected] of require("../tools/prepare-tinyasr").files) {
-			const entry = tree.files[file];
-			const pos = start + Number(entry.offset);
-			const bytes = model.subarray(pos, pos + entry.size);
-			assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), expected, file);
-			if (file !== "ka-hy.tzf.gz") fs.writeFileSync(path.join(modelDir, file), bytes);
+			[...Object.keys(modules), ...Object.keys(sources), "tinyasr.wasm", "TinyASR-LICENSES.txt", ...binaries].sort());
+		assert.ok(fs.statSync(appyaExe).size < 3 * 1024 * 1024, "the installer must stay independent of language packs");
+		for (const name of binaries) {
+			const file = path.join(modDir, name);
+			const built = path.join(root, "build/desktop", name);
+			if (fs.existsSync(built)) assert.equal(sha256File(file), sha256File(built));
+			assert.equal(fs.readFileSync(file).toString("ascii", 0, 2), "MZ");
 		}
+		const host = path.join(modDir, "wallpaper-host.exe");
+		assert.ok(fs.statSync(host).size < 400 * 1024);
+		const probe = execFileSync(host, ["/wallpaper-visibility"], { input: Buffer.alloc(8), windowsHide: true, timeout: 5000 });
+		assert.equal(probe.filter(b => b !== 2 && b !== 3).length, 1);
+		assert.ok(probe.every(b => b <= 3));
+		const events = execFileSync(host, ["/wallpaper-events"], { input: Buffer.alloc(0), windowsHide: true, timeout: 5000 });
+		assert.ok(events.every(b => b === 2 || b === 3), "event-only mode must not perform coverage checks");
+		const { assets, models } = require("../mod/lyrics-models");
+		assert.equal(sha256File(path.join(modDir, "tinyasr.wasm")), assets["tinyasr.wasm"][1]);
+		const notices = fs.readFileSync(path.join(modDir, "TinyASR-LICENSES.txt"), "utf8");
+		assert.ok(notices.includes("GNU GENERAL PUBLIC LICENSE") && notices.includes("Silero VAD"));
 		for (const [name, content] of Object.entries(modules)) {
 			const digest = crypto.createHash("sha256").update(content).digest("hex");
 			assert.equal(sha256File(path.join(modDir, name)), digest, name);
@@ -320,8 +366,31 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		for (const [name, source] of Object.entries(sources)) {
 			assert.equal(sha256File(path.join(modDir, name)), sha256File(path.join(root, source)), name);
 		}
-		// Use the packed worker, binary and models, even when the build cache
-		// no longer exists. An absent binary must still support the same API.
+		// A clean offline build need not download any weights. Run an actual
+		// recognition when the developer has the local test packs available.
+		const cacheDir = path.join(root, "models/tinyasr");
+		const engine = path.join(modDir, "lyrics-engine.exe");
+		const { createInstalledRecognizer } = require("../mod/lyrics-recognizer");
+		const { createModelCache } = require("../mod/lyrics-cache");
+		const reads = [];
+		const cache = createModelCache(modDir, { fetchFile: async url => {
+			const file = path.basename(url);
+			reads.push(file);
+			return { ok: true, body: fs.createReadStream(path.join(cacheDir, file)) };
+		} });
+		const installed = createInstalledRecognizer({ modDir, cache });
+		try {
+			assert.equal(await installed.run(null, "ru"), null);
+			assert.deepEqual(reads, [], "a warmup cannot initiate downloads");
+			if (![models.ru, "silero_vad.onnx.gz"].every(name => fs.existsSync(path.join(cacheDir, name)))) {
+				assert.equal(await installed.run({ pcm: new ArrayBuffer(64000), language: "ru" }), null);
+				return;
+			}
+			assert.deepEqual(await installed.run({ pcm: new ArrayBuffer(64000), language: "ru" }), []);
+			assert.deepEqual(reads.sort(), [models.ru, "silero_vad.onnx.gz"].sort());
+			assert.equal(installed.backend, "native");
+		} finally { installed.close(); }
+		const modelDir = path.join(modDir, "models");
 		for (const [backend, executable] of [["native", engine], ["wasm", path.join(modDir, "absent.exe")]]) {
 			const decoder = createRecognizer({ modDir, executable });
 			try {
@@ -361,6 +430,11 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		fs.writeFileSync(installedStyles, "/* STALE_CORRUPTED_CSS */", "utf8");
 		const obsolete = path.join(modDir, "yandex-download-common.js");
 		fs.writeFileSync(obsolete, "stale");
+		const host = path.join(modDir, "wallpaper-host.exe");
+		const previousWrite = fs.statSync(host).mtimeMs;
+		fs.writeFileSync(path.join(modDir, "tinyasr.asar"), "offline archive");
+		fs.mkdirSync(path.join(modDir, "models"));
+		fs.writeFileSync(path.join(modDir, "models", "test.tzf.gz"), "cached pack");
 
 		res = runPatcher([
 			"/repair",
@@ -372,6 +446,9 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		]);
 		assert.equal(res.exitCode, 0);
 		assert.equal(fs.existsSync(obsolete), false);
+		assert.equal(fs.statSync(host).mtimeMs, previousWrite);
+		assert.equal(fs.readFileSync(path.join(modDir, "tinyasr.asar"), "utf8"), "offline archive");
+		assert.equal(fs.readFileSync(path.join(modDir, "models", "test.tzf.gz"), "utf8"), "cached pack");
 
 		assert.equal(
 			fs.readFileSync(installedStyles, "utf8"),

@@ -1791,6 +1791,8 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 				);
 			if (sel.includes("[data-instancekey]"))
 				return Boolean(this.getAttribute("data-instancekey"));
+			if (sel === "[aria-label]") return Boolean(this.getAttribute("aria-label"));
+			if (sel === "[title]") return Boolean(this.getAttribute("title"));
 			const dirMatch = sel.match(/^(?:span|div)?\[dir="([^"]+)"\]$/);
 			if (dirMatch) return this.getAttribute("dir") === dirMatch[1];
 			const roleMatch = sel.match(/^\[role="([^"]+)"\]$/);
@@ -3996,6 +3998,46 @@ describe("Instagram Reels behavioral lifecycle and exact resolution", () => {
 		adapter.cleanup();
 		assert.equal(slider.classList.contains("instagram-native-sound-hidden"), false);
 		assert.equal(controls.parentElement, null);
+	});
+
+	test("separate native slider and floating mute badge stay hidden when the post is redrawn", async () => {
+		const { adapter, body } = setupReelContext("https://www.instagram.com/p/DUAL/");
+		const post = new MockNode("ARTICLE");
+		const media = new MockNode("DIV");
+		const video = new MockNode("VIDEO");
+		video.volume = .62;
+		video.muted = false;
+		body.appendChild(post);
+		post.appendChild(media);
+		media.appendChild(video);
+		const slider = new MockNode("DIV", { role: "slider", "aria-label": "Регулировать громкость" });
+		media.appendChild(slider);
+		const badge = new MockNode("DIV", { role: "button" });
+		badge.appendChild(new MockNode("SVG", { "aria-label": "Звук выключен" }));
+		post.appendChild(badge);
+		const save = new MockNode("BUTTON", { "aria-label": "Сохранить" });
+		const other = new MockNode("BUTTON", { "aria-label": "Mute notifications" });
+		post.appendChild(save);
+		post.appendChild(other);
+		const hidden = node => node.classList.contains("instagram-native-sound-hidden");
+		adapter.mountVideoControls(video, media);
+		assert.ok(hidden(badge) && hidden(slider));
+		assert.ok(!hidden(save) && !hidden(other));
+		const own = media.querySelector(".instagram-ctrl-volume");
+		assert.equal(own.dataset.icon, "sound");
+		post.removeChild(badge);
+		const replacement = new MockNode("BUTTON", { title: "Включить звук" });
+		post.appendChild(replacement);
+		video.muted = true;
+		await video.dispatch("volumechange");
+		assert.equal(own.dataset.icon, "mute");
+		assert.ok(!hidden(badge) && hidden(replacement) && hidden(slider) && !hidden(own));
+		video.muted = false;
+		await video.dispatch("volumechange");
+		assert.equal(own.dataset.icon, "sound");
+		assert.equal(video.volume, .62);
+		adapter.clearVideoControls();
+		assert.ok(!hidden(slider) && !hidden(replacement));
 	});
 
 	test("Controls survive repeated sync without replacing icons, listeners or native buttons on other cards", async () => {

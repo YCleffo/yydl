@@ -55,6 +55,7 @@ function mockAudio(t) {
 function queueFixture() {
     const data = [1, 2, 3].map(id => ({
         id, title: "Тест " + id, artists: [{ name: track.artist }], durationMs: 16000, isLyricsAvailable: id !== 2,
+        isSyncLyricsAvailable: id !== 2,
     }));
     const queueState = { index: { value: 0 }, order: { value: [0, 1, 2] },
         entityList: { value: data.map(meta => ({ entity: { data: { meta } } })) } };
@@ -64,6 +65,10 @@ function queueFixture() {
     const doc = { querySelector: () => bar, addEventListener() {}, removeEventListener() {} };
     return { data, queueState, root, doc };
 }
+
+// Isolate the second track's audio job while the surrounding tracks
+// advertise built-in words.
+const secondOnly = lookup => q => q.title === "Тест 2" ? lookup(q) : Promise.resolve({ instrumental: true });
 
 for (const missing of [true, false]) {
     test("queued audio is analyzed before playback and handed off once " + (missing ? "without any text" : "with plain lyrics"), async t => {
@@ -84,7 +89,7 @@ for (const missing of [true, false]) {
         observePlayer({
             getSettings: async () => ({ wallpaper: true }),
             onSettingsChanged(fn) { change = fn; },
-            lookupLyrics: async q => { queries.push(q); return missing ? null : plain; },
+            lookupLyrics: secondOnly(async q => { queries.push(q); return missing ? null : plain; }),
             analyzeLyricsAudio: createAudioAnalyzer(async id => { reads.push(id); return new ArrayBuffer(16); }, recognizeLyrics),
             recognizeLyrics,
             sendWallpaper: x => updates.push(x),
@@ -109,7 +114,7 @@ for (const missing of [true, false]) {
             assert.deepEqual(result.lines.map(line => line.fromSec), [1, 7, 13]);
             assert.ok(updates.every(item => !item.lyrics || item.lyrics === result));
         }
-        assert.equal(frames, missing ? 3 : 1);
+        assert.equal(frames, 3, "the queued pass verifies the tail even after all known lines matched");
         assert.deepEqual(reads, ["2"]);
         assert.deepEqual(queries, [{ title: "Тест 2", artist: track.artist, duration: 16 }]);
         if (missing) {
@@ -126,12 +131,95 @@ for (const missing of [true, false]) {
         }
         root.fullscreenPlayer = { syncLyrics: { currentTrackId: 2, isResolved: true, lines: [{ text: "Родной", fromSec: 3 }] } };
         t.mock.timers.tick(250);
-        assert.equal(updates.at(-1).lyrics.lines[0].text, "Родной");
+        assert.equal(updates.findLast(item => item.lyrics).lyrics.lines[0].text, "Родной");
         change({ wallpaper: false, externalLyrics: false });
     });
 }
 
-test("the next track waits for its catalog response and only runs timing when text was found", async t => {
+test("native plain lyrics reuse queued word timings with no external lookup or change to the displayed wording", async t => {
+    t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
+    const { data, queueState, root, doc } = queueFixture();
+    data[1].isLyricsAvailable = true;
+    const calls = [], updates = [];
+    let settings;
+    root.fullscreenPlayer = { syncLyrics: { currentTrackId: 1, isResolved: true,
+        lines: [{ text: "Готовые метки", fromSec: 1 }] } };
+    root.trackLyrics = { async getLyrics(id) {
+        calls.push(["native", id]);
+        Object.assign(this, { currentTrackId: id, isResolved: true, lyrics: row + "!" });
+    } };
+    observePlayer({
+        getSettings: async () => ({ wallpaper: true }),
+        onSettingsChanged(fn) { settings = fn; },
+        lookupLyrics: async () => { calls.push("external"); },
+        recognizeLyrics: async () => [],
+        async analyzeLyricsAudio(request, report) {
+            calls.push(["file", request.id, request.verify]);
+            report(words, 0, 8, 50, "ru");
+            report([], 6, 8, 88, "ru");
+            report([], 12, 4, 100, "ru");
+            return true;
+        },
+        sendWallpaper: update => updates.push(normalizeUpdate(update)),
+    }, doc);
+    await flush();
+    assert.deepEqual(calls, [["file", "2", false]]);
+    root.sonataState.entityMeta = data[1];
+    root.sonataState.position = 2;
+    queueState.index.value = 1;
+    t.mock.timers.tick(250);
+    await flush();
+    assert.deepEqual(calls, [["file", "2", false], ["native", 2]]);
+    assert.equal(updates.at(-1).lyricsProvider, "Яндекс Музыка");
+    assert.equal(updates.at(-1).lines[0].text, row + "!");
+    assert.equal(updates.at(-1).lines[0].fromSec, 1);
+    settings({ externalLyrics: false });
+});
+
+test("an isolated slow retry maps times to the original clock and keeps the decoded recording intact", async t => {
+    mockAudio(t);
+    const lengths = [], onsets = [];
+    let reads = 0;
+    const analyzer = createAudioAnalyzer(async () => { reads++; return new ArrayBuffer(32); }, async frame => {
+        lengths.push(frame.pcm.byteLength / 64000);
+        return [{ text: "Пример", start: .5, end: 1 }];
+    });
+    const request = { ...track, start: 4, language: "ru", span: 1.84 };
+    for (const slow of [true, false]) await analyzer({ ...request, slow }, (list, origin) => {
+        if (list?.length) onsets.push([origin + list[0].start, origin + list[0].end]);
+        return true;
+    });
+    assert.deepEqual(lengths, [2, 1.84]);
+    assert.deepEqual(onsets, [[4.46, 4.92], [4.5, 5]]);
+    assert.equal(reads, 1);
+    analyzer.clear();
+});
+
+test("a catalog result arriving while the queued file is read cannot force a second read or a stale decode", async t => {
+    mockAudio(t);
+    const pending = Promise.withResolvers();
+    const draft = createTranscript(track);
+    const modes = [];
+    let reads = 0;
+    const analyze = createAudioAnalyzer(() => { reads++; return pending.promise; }, async frame => {
+        modes.push(frame.verify);
+        return words;
+    });
+    const prepare = createLocalAnalyzer({ analyzeLyricsAudio: analyze });
+    const first = prepare(track, draft, () => true);
+    await flush();
+    const { createTiming } = require("../mod/lyrics-timing");
+    draft.align(createTiming(track, plain));
+    const second = prepare(track, draft, () => true);
+    pending.resolve(new ArrayBuffer(12));
+    await Promise.all([first, second]);
+    assert.equal(reads, 1);
+    assert.deepEqual(modes, [false]);
+    assert.equal(draft.alignment.marks[0][1], 1);
+    analyze.clear();
+});
+
+test("queued decoding starts alongside search and a late reference reuses the first window through handoff", async t => {
     t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
     const { data, queueState, root, doc } = queueFixture();
     const reads = [], updates = [];
@@ -139,20 +227,25 @@ test("the next track waits for its catalog response and only runs timing when te
     observePlayer({
         getSettings: async () => ({ wallpaper: true }),
         onSettingsChanged(fn) { settings = fn; },
-        lookupLyrics: () => new Promise(resolve => { lookup = resolve; }),
+        lookupLyrics: secondOnly(() => new Promise(resolve => { lookup = resolve; })),
         recognizeLyrics: async () => true,
         analyzeLyricsAudio: async (request, report) => {
-            reads.push(request.id);
-            assert.equal(request.verify, false);
-            assert.ok(report(words, 0, 8, 50));
-            await new Promise(resolve => { deliver = resolve; });
-            report(words, 6, 8, 88);
+            reads.push([request.id, request.start, request.verify]);
+            if (request.start === 0) {
+                assert.ok(report(words, 0, 8, 50, "ru", words));
+                await new Promise(resolve => { deliver = resolve; });
+                assert.equal(report(words, 6, 8, 88), false);
+            } else {
+                assert.equal(request.start, 6);
+                assert.equal(report(words, 6, 8, 88), true);
+                assert.equal(report([], 12, 4, 100), true);
+            }
             return true;
         },
         sendWallpaper: update => updates.push(update),
     }, doc);
     await flush();
-    assert.deepEqual(reads, [], "file decoding must wait for the catalog");
+    assert.deepEqual(reads, [["2", 0, true]]);
     lookup({ ...plain, lines: [...plain.lines, { text: row, fromSec: 7 }] });
     await flush();
     root.sonataState.entityMeta = data[1];
@@ -165,11 +258,11 @@ test("the next track waits for its catalog response and only runs timing when te
     assert.equal(result.provider, plain.provider);
     assert.equal(result.adjusted, "voice");
     assert.deepEqual(result.lines.map(line => line.fromSec), [1, 7]);
-    assert.deepEqual(reads, ["2"]);
+    assert.deepEqual(reads, [["2", 0, true], ["2", 6, false]]);
     settings({ externalLyrics: false });
 });
 
-test("a slow lookup buffers the intro without decoding it until the reference arrives", async t => {
+test("a slow lookup uses the already decoded intro without a click or a replay", async t => {
     t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
     const ctx = { sampleRate: 48000, state: "running", currentTime: 0,
         createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.1) }) };
@@ -197,14 +290,14 @@ test("a slow lookup buffers the intro without decoding it until the reference ar
         t.mock.timers.tick(250);
         await flush();
     }
-    assert.deepEqual(frames, []);
+    assert.deepEqual(frames, [2]);
     assert.ok(!updates.some(item => item.lyrics), "do not flash a draft before the pending catalog response");
     finish(plain);
     await flush();
     ctx.currentTime = element.currentTime = 2.75;
     t.mock.timers.tick(250);
     await flush();
-    assert.deepEqual(frames, [2.75]);
+    assert.deepEqual(frames, [2]);
     const approved = updates.findLast(item => item.lyrics).lyrics;
     assert.equal(approved.provider, plain.provider);
     assert.equal(approved.adjusted, "voice");
@@ -222,7 +315,7 @@ test("a completed download can supply the next track after an earlier miss and a
     observePlayer({
         getSettings: async () => ({}), onSettingsChanged(fn) { settings = fn; },
         onLyricsAudioReady(fn) { ready = fn; },
-        lookupLyrics: async () => null, recognizeLyrics: async () => true,
+        lookupLyrics: secondOnly(async () => null), recognizeLyrics: async () => true,
         analyzeLyricsAudio: async (request, callback) => {
             reads.push(request.id);
             report = callback;
@@ -236,7 +329,7 @@ test("a completed download can supply the next track after an earlier miss and a
     await Promise.resolve();
     assert.deepEqual(reads, ["2", "2"]);
     assert.equal(report(), true);
-    queueState.order.value = [0, 2, 1];
+    queueState.order.value = [0, 2];
     t.mock.timers.tick(250);
     assert.equal(report(words, 0, 8, 50), false);
     settings({ lyricsAnalysis: false, externalLyrics: false });

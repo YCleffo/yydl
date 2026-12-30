@@ -7,7 +7,7 @@ const crypto = require("node:crypto");
 const rootDir = path.resolve(__dirname, "..");
 const distDir = path.join(rootDir, "..", "dist", "desktop");
 const exePath = path.join(distDir, "AppYa.exe");
-const resources = fs.readFileSync(path.join(rootDir, "installer", "resources.rc"), "utf8");
+const { resources, version, buildId } = require("./pack-resources");
 
 if (!fs.existsSync(exePath)) {
 	console.error("[ERROR] dist/desktop/AppYa.exe does not exist!");
@@ -20,9 +20,7 @@ const exeSha256 = crypto.createHash("sha256").update(exeBuf).digest("hex");
 
 // Calculate embedded mod payload size
 let modPayloadBytes = 0;
-for (const [, file] of resources.matchAll(/\bRCDATA\s+"([^"]+)"/g)) {
-	modPayloadBytes += fs.statSync(path.join(rootDir, file)).size;
-}
+for (const { packed } of resources) modPayloadBytes += fs.statSync(packed).size;
 
 // Write dist/desktop/SHA256SUMS.txt
 const sumsContent = `${exeSha256}  AppYa.exe\n`;
@@ -44,6 +42,7 @@ const buildInfo = [
 	"============================================================",
 	"            APPYA DESKTOP BUILD INFORMATION",
 	"============================================================",
+	`AppYa Desktop ${version} · ${buildId()}`,
 	`Build Timestamp (Local): ${localTimeStr}`,
 	`Build Timestamp (UTC):   ${nowUtc}`,
 	`Executable: dist/desktop/AppYa.exe`,
@@ -62,9 +61,10 @@ fs.writeFileSync(path.join(distDir, "BUILD_INFO.txt"), buildInfo, "utf8");
 // Remove only the files embedded in the executable and the compiler intermediates.
 const intermediateDir = path.resolve(rootDir, "../build/desktop");
 for (const name of [
-	"main.js", "preload.js", "renderer.js", "styles.css", "tinyasr.asar", "resources.res", "AppYa.exe.manifest",
-	"lyrics-engine.exe", "lyrics-engine.pdb", "lyrics-worker.js",
-	"main.obj", "mod_extractor.obj", "patcher.obj", "wallpaper.obj", "wallpaper-lyrics.obj",
+	"main.js", "preload.js", "renderer.js", "styles.css", "tinyasr.wasm", "TinyASR-LICENSES.txt", "resources.res", "AppYa.exe.manifest",
+	"lyrics-engine.exe", "lyrics-engine.pdb", "lyrics-worker.js", "wallpaper-host.exe",
+	"resources.rc", "pack-resources.exe", "pack-resources.obj", ...resources.map(r => path.basename(r.packed)),
+	"main.obj", "window.obj", "mod_extractor.obj", "patcher.obj", "wallpaper.obj", "wallpaper-lyrics.obj",
 ]) {
 	fs.rmSync(path.join(intermediateDir, name), { force: true });
 }

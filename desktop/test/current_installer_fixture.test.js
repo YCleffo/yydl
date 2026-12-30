@@ -82,7 +82,9 @@ test(
 			fs.writeFileSync(path.join(fixtureDir, "Яндекс Музыка.exe"), "");
 			run("/install");
 			assert.equal(hashFile(fixtureAsar), patchedHash);
-			assert.ok(fs.statSync(path.join(appyaDir, "mod", "tinyasr.asar")).size > 36000000);
+			assert.ok(!fs.existsSync(path.join(appyaDir, "mod", "tinyasr.asar")));
+			assert.ok(fs.statSync(path.join(appyaDir, "mod", "wallpaper-host.exe")).size < 400 * 1024);
+			assert.ok(fs.statSync(path.join(appyaDir, "mod", "tinyasr.wasm")).size > 0);
 			assert.ok(fs.statSync(path.join(appyaDir, "mod", "lyrics-engine.exe")).size > 0);
 			assert.equal(hashFile(path.join(appyaDir, "mod", "lyrics-worker.js")),
 				crypto.createHash("sha256").update(bundleDesktopEntry("lyrics-worker.js")).digest("hex"));

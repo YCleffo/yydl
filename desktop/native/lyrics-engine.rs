@@ -27,7 +27,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let limit = match command {
             b"VD" => 8 << 20,
             b"AS" => 48 << 20,
-            b"ru" | b"en" | b"hy" => 8 * 16_000 * 4,
+            // A NUL-terminated language tag precedes the PCM. A model
+            // can expose a three-letter code or multiple writing systems.
+            b"AU" => 8 * 16_000 * 4 + 32,
             _ => return Err("unsupported request".into()),
         };
         if length == 0 || length > limit { return Err("invalid size".into()); }
@@ -41,10 +43,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 model.set_threads(threads);
                 decoder = Some(model);
             }
-            code => {
+            _ => {
                 let model = decoder.as_ref().ok_or("missing decoder")?;
+                let split = data.iter().position(|&b| b == 0).filter(|&n| n > 0 && n < 32)
+                    .ok_or("missing language")?;
+                let code = &data[..split];
                 let mut file = Transcription::new(model, std::str::from_utf8(code)?, 1)?;
-                file.push(&samples(&data)?);
+                file.push(&samples(&data[split + 1..])?);
                 file.finish();
                 for word in file.flatten() {
                     let text = word.text.replace(['\t', '\n', '\r'], " ");

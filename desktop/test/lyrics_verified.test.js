@@ -3,7 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { setImmediate: flush } = require("node:timers/promises");
-const { createLocalAnalyzer, createTranscript, needsLive, resetFile } = require("../mod/lyrics-local");
+const { createLocalAnalyzer, createTranscript, needsLive, recordAudio, resetFile } = require("../mod/lyrics-local");
 const { observePlayer } = require("../mod/wallpaper-player");
 const { importLyricsText } = require("../mod/lyrics-format");
 
@@ -13,6 +13,68 @@ const rows = ["Первое учебное предложение.", "Следу
 const shifted = list => list.map(w => ({ ...w, start: w.start + .07, text: w.text.toLowerCase() }));
 const publish = (report, i, words = rows[i], check = shifted(words)) =>
     report(words, 6 * i, 8, [40, 70, 100][i], "ru", check);
+
+test("20 distinct seconds show verified phrases, skip unknown words, and leave later windows live", () => {
+    const draft = createTranscript({ ...track, duration: 196 });
+    draft.autoListen = true;
+    const record = (i, words, check) => {
+        draft.match(words, i * 6, 8, "ru", false, check);
+        recordAudio(draft, i * 6, 8, 196);
+        draft.checkedLive(i * 6, 8);
+    };
+    record(0, rows[0], shifted(rows[0]));
+    record(0, rows[0], shifted(rows[0]));
+    record(1, rows[1], shifted(rows[1]).filter((_, i) => i !== 1));
+    assert.equal(draft.preview, null);
+    record(2, rows[2], []);
+    assert.equal(draft.checked, 20);
+    const preview = draft.preview;
+    assert.ok(preview.generated && preview.partial);
+    assert.equal(draft.preview, preview);
+    assert.deepEqual(preview.lines.map(line => line.text), ["Первое учебное предложение.", "Следующее", "для проверки."]);
+    assert.ok(needsLive(draft, 20));
+    record(3, rows[2], shifted(rows[2]));
+    assert.equal(draft.preview.lines.at(-1).fromSec, 18.5);
+    assert.equal(draft.value, null);
+    draft.align({ match() {} });
+    assert.equal(draft.preview, null, "a later catalog result wins");
+    resetFile(draft);
+    draft.align(null);
+    assert.equal(draft.preview, null);
+});
+
+test("a complete corroborated stream can publish only after its last internal gap is checked", () => {
+    for (const verified of [true, false]) {
+        const target = createTranscript(track);
+        target.autoListen = true;
+        rows.forEach((row, i) => target.match(row, i * 6, 8, "ru", false, verified ? shifted(row) : []));
+        assert.equal(target.checkedLive(0, 8), false);
+        assert.equal(target.checkedLive(12, 8), false);
+        assert.equal(target.checkedLive(0, 8), false);
+        assert.equal(target.value, null, "replaying the opening does not fill the gap");
+        assert.equal(target.checkedLive(6, 8), verified);
+        if (verified) assert.deepEqual(target.value.lines.map(l => l.fromSec), [.5, 6.5, 12.5]);
+        else assert.equal(target.value, null);
+        resetFile(target);
+        assert.equal(target.value, null);
+    }
+});
+
+test("a clipped retry keeps independent checks only for the same words at the same time", () => {
+    for (const mode of ["clipped", "corrected", "different", "shifted"]) {
+        const target = createTranscript(track);
+        target.autoListen = true;
+        rows.forEach((row, i) => target.match(row, i * 6, 8, "ru", false,
+            i === 1 && mode === "corrected" ? [] : shifted(row)));
+        const retry = rows[1].map((word, i) => ({
+            ...word, text: mode === "different" && i === 1 ? "задание" : word.text,
+            start: word.start + (mode === "shifted" ? .31 : .06),
+            end: word.end + (mode === "shifted" ? .31 : .06),
+        }));
+        target.match(retry, 6, 4, "ru", false, mode === "corrected" ? shifted(retry) : []);
+        assert.equal(target.checkedLive(0, track.duration), ["clipped", "corrected"].includes(mode), mode);
+    }
+});
 
 test("no file transcription until every interval and the final acknowledgment, even on a tail-first seek", async () => {
     const target = createTranscript(track);
@@ -128,22 +190,23 @@ function playerFixture(t, overrides) {
         } };
 }
 
-test("an entire live playback with no reference or file never starts recognition or publishes words", async t => {
+test("a stream starts before search settles and never publishes uncorroborated words", async t => {
     const request = Promise.withResolvers();
     let calls = 0;
     const player = playerFixture(t, { lookupLyrics: () => request.promise,
         analyzeLyricsAudio: async () => { calls++; return false; } });
     await flush();
     await player.play(4);
-    assert.equal(calls, 0);
-    assert.deepEqual(player.frames, []);
+    assert.equal(calls, 1);
+    assert.ok(player.frames.length > 0 && player.frames.every(frame => frame.verify));
+    const count = player.frames.length;
     request.resolve(null);
     await flush();
     await player.play(16);
     assert.equal(calls, 1);
-    assert.deepEqual(player.frames, []);
+    assert.ok(player.frames.length > count);
     assert.equal(player.lookup.draft.unavailable, true);
-    assert.ok(!player.lookup.draft.listening);
+    assert.ok(player.lookup.draft.listening);
     assert.ok(!player.screen.some(Boolean) && !player.wallpaper.some(Boolean));
 });
 
@@ -157,7 +220,7 @@ test("a local LRC takes precedence over delayed search, bypasses recognition and
     assert.equal(await player.lookup.importFile(), true);
     answer.resolve({ provider: "LRCLIB", estimated: true, lines: [{ text: "Другой текст", fromSec: 0 }] });
     await player.play(4);
-    assert.equal(calls, 0);
+    assert.equal(calls, 1, "the initial local probe is not repeated after import");
     assert.deepEqual(player.frames, []);
     assert.equal(player.lookup.result, lyrics);
     assert.equal(player.screen.at(-1), lyrics);
@@ -181,7 +244,7 @@ test("pasting plain words starts only alignment, pasting LRC cancels it without 
     assert.equal(await player.lookup.importText(plain), true);
     await player.play(1);
     assert.equal(calls.length, 1);
-    assert.ok(!calls[0].verify);
+    assert.ok(calls[0].verify, "local verification already started before the paste");
     assert.equal(player.screen.at(-1).lines.map(l => l.text).join("\n"), plain);
     assert.equal(await player.lookup.importText("[ti:Другой трек]\n[00:01]Пример"), false);
     assert.equal(player.lookup.result.provider, "Мой текст");

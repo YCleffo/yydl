@@ -28,6 +28,43 @@ test("matching keeps the recording, artist and version together", () => {
         assert.equal(matches({ ...record, ...patch }, track), false);
 });
 
+test("a duet can reuse the lead's timed single only with matching title, album and duration", async () => {
+    const query = { title: "Проверка дуэта", artist: "Студия, Гость", duration: 242 };
+    const item = { id: 72, trackName: query.title, artistName: "Студия", albumName: query.title,
+        duration: 242, hasSyncedLyrics: true };
+    for (const change of [{}, { duration: 244 }, { albumName: "Сборник" }, { artistName: "Гость" },
+        { trackName: "Проверка дуэта (Live)" }, { hasSyncedLyrics: false }]) {
+        const candidate = { ...item, ...change };
+        const lookup = createLyricsLookup(async url => {
+            if (new URL(url).hostname !== "lrclib.net") return new Response("", { status: 404 });
+            return Response.json(String(url).includes("/search") ? [candidate] : {
+                ...candidate, syncedLyrics: "[00:16.81]Пример одной строки\n[00:21.50]И ещё одна",
+            });
+        });
+        const result = await lookup(query);
+        if (Object.keys(change).length) assert.equal(result, null);
+        else assert.deepEqual(result.lines.map(row => row.fromSec), [16.81, 21.5]);
+    }
+});
+
+test("a different length piano arrangement reuses the exact words and discards old timestamps", async () => {
+    const query = { title: "Demo (Piano version)", artist: "Studio", duration: 147 };
+    const candidate = { id: 12, artistName: "Studio", trackName: "Demo", duration: 195, hasSyncedLyrics: true };
+    const lookup = createLyricsLookup(async url => {
+        const u = new URL(url);
+        if (u.hostname !== "lrclib.net") return new Response("", { status: 404 });
+        if (u.pathname.endsWith("/search")) {
+            assert.equal(u.searchParams.get("track_name"), "Demo");
+            return Response.json([candidate]);
+        }
+        return Response.json({ ...candidate, syncedLyrics: "[00:22.50]Opening line\n[02:56.50]Closing line" });
+    });
+    const result = await lookup(query);
+    assert.ok(result.estimated && result.untimed);
+    assert.deepEqual(result.lines.map(row => row.text), ["Opening line", "Closing line"]);
+    assert.equal(await lookup({ ...query, title: "Demo" }), null);
+});
+
 test("countdown starts at the first sung line, preserving later rests and an actual zero onset", () => {
     const intro = "[00:00.00]♫\n[00:02.00]…\n[00:04.00][Intro]\n";
     const timed = "[00:18.52]Проверка вступления\n[00:20.00]♪\n[00:28.02]Второй пример";
@@ -282,6 +319,25 @@ test("LRCLIB checks metadata before loading one record, deduplicates requests an
     assert.equal(urls[1], "https://lrclib.net/api/get/21");
 });
 
+test("LRCLIB skips a social-profile placeholder and preserves the next candidate's original times", async () => {
+    const credits = "...\nİnstagram: studio_test\nInstagram: artist.test\nhttps://instagram.com/example";
+    const seen = [];
+    const lookup = createLyricsLookup(async url => {
+        const path = new URL(url).pathname;
+        seen.push(path);
+        if (path.endsWith("/search")) return Response.json([record, { ...record, id: 22 }]);
+        if (path.endsWith("/21")) return Response.json({ ...record, plainLyrics: credits,
+            syncedLyrics: "[00:01]İnstagram: studio_test\n[00:03]Telegram: @studio_test" });
+        if (path.endsWith("/22")) return Response.json({ ...record, id: 22,
+            syncedLyrics: "[00:01]Instagram: studio_test\n[00:09]A song about Instagram\n[00:20]Second line" });
+        throw Error("unexpected provider");
+    });
+    const result = await lookup(track);
+    assert.deepEqual(seen, ["/api/v2/search", "/api/get/21", "/api/get/22"]);
+    assert.deepEqual(result.lines, [{ text: "A song about Instagram", fromSec: 9 }, { text: "Second line", fromSec: 20 }]);
+    assert.equal(importLyricsText("Instagram: studio_test\nSecond line", track).lines[0].text, "Instagram: studio_test");
+});
+
 test("a hung LRCLIB search releases the other catalogs after half a second", async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const calls = [];
@@ -301,6 +357,32 @@ test("a hung LRCLIB search releases the other catalogs after half a second", asy
     assert.equal(calls[0].signal.aborted, true);
     t.mock.timers.tick(4500);
     assert.deepEqual(calls.map(call => call.host), ["lrclib.net", "www.lyricsify.com", "www.pesni.net"]);
+});
+
+test("automatic playback starts backups at 100 ms and fast skips never evict the current search or cache a cancellation", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const calls = [];
+    const lookup = createLyricsLookup((url, { signal }) => new Promise((_, reject) => {
+        calls.push({ host: new URL(url).hostname, signal });
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }));
+    const request = i => lookup({ ...track, title: "Тест номер " + i }, track);
+    const current = lookup(track, track);
+    const old = request(2), next = request(3);
+    t.mock.timers.tick(99);
+    assert.deepEqual(calls.map(c => c.host), Array(3).fill("lrclib.net"));
+    const latest = request(4);
+    assert.deepEqual(calls.map(c => c.signal.aborted), [false, true, false, false]);
+    assert.equal(await old, null);
+    const again = request(2);
+    assert.equal(calls.length, 5, "the skipped track can be requested again immediately");
+    assert.equal(await next, null);
+    t.mock.timers.tick(1);
+    assert.deepEqual(calls.slice(5).map(c => c.host), ["www.lyricsify.com", "www.pesni.net"]);
+    assert.ok(!calls[0].signal.aborted);
+    t.mock.timers.tick(5000);
+    assert.deepEqual(await Promise.all([current, latest, again]), [null, null, null]);
+    assert.ok(calls.every(c => c.signal.aborted));
 });
 
 test("an exact synchronized recording wins over a quick plain result unless the deadline expires", async t => {
@@ -361,6 +443,25 @@ test("missing Russian track uses verified text without leaking estimated times t
     for (const pos of [20, 120, 6]) assert.equal(lyricIndex(wallpaper.lines, pos), -1);
 });
 
+test("Perevod-pesen validates both credits and publishes only the original, also on the wallpaper", async () => {
+    const song = { artist: "Даена", title: "DMG", duration: 196 };
+    const page = '<article><h1>Перевод песни Даена – DMG</h1>' +
+        ["One &amp; two", "Next line"].map(text =>
+            '<div class="stroka"><div class="text">' + text + '</div><div class="translation">Перевод</div></div>').join("") +
+        '</article><div class="stroka"><div class="text">Other song</div></div>';
+    for (const html of [page, page.replace("Даена", "Другая"), page.replace("DMG", "DMG Live")]) {
+        const lookup = createLyricsLookup(async url => url === "https://www.perevod-pesen.ru/daena-dmg/"
+            ? new Response(html) : new Response(null, { status: 404 }));
+        const value = await lookup(song, song);
+        if (html !== page) { assert.equal(value, null); continue; }
+        assert.equal(value?.provider, "Perevod-pesen.ru");
+        assert.ok(value.exactCredits && value.untimed);
+        const wallpaper = normalizeUpdate({ ...song, id: "5", lyrics: value });
+        assert.equal(wallpaper.lyricsProvider, value.provider);
+        assert.deepEqual(wallpaper.lines, [{ text: "One & two" }, { text: "Next line" }]);
+    }
+});
+
 test("Russian fallback skips name collisions, wrong versions, markup and oversized pages", async () => {
     const page = '<div class="song-page" data-quote-artist-value="Студия" data-quote-title-value="Тест № 1">' +
         '<div class="song-block-text">A<br>B</div></div>';
@@ -381,14 +482,14 @@ test("Russian fallback skips name collisions, wrong versions, markup and oversiz
         });
         assert.equal((await lookup(track)).provider, "lyrics.ovh");
         assert.deepEqual(hosts, ["lrclib.net", "www.lyricsify.com", "www.pesni.net", "www.pesni.net",
-            "txtsong.ru", "txtsong.ru", "lyricsnet.ru", "api.lyrics.ovh"]);
+            "www.perevod-pesen.ru", "txtsong.ru", "txtsong.ru", "lyricsnet.ru", "api.lyrics.ovh"]);
     }
 });
 
 test("secondary service provides explicitly estimated timing, unavailable and instrumental results stay empty", async () => {
     const lookup = createLyricsLookup(async url => {
         if (String(url).startsWith("https://lrclib.net/")) throw new Error("offline");
-        if (["www.pesni.net", "lyricsnet.ru", "txtsong.ru", "www.lyricsify.com"].includes(new URL(url).hostname))
+        if (["www.pesni.net", "www.perevod-pesen.ru", "lyricsnet.ru", "txtsong.ru", "www.lyricsify.com"].includes(new URL(url).hostname))
             return new Response(null, { status: 404 });
         assert.equal(new URL(url).hostname, "api.lyrics.ovh");
         return Response.json({ lyrics: "A\n\nB\nC" });

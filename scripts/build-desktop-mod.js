@@ -31,6 +31,31 @@ function bundleDesktopEntry(name) {
     return result.outputFiles[0].contents;
 }
 
+async function bundleLyricsLanguages() {
+    const { only } = require("../desktop/mod/lyrics-languages");
+    const runtime = await esbuild.build({
+        absWorkingDir: root,
+        entryPoints: ["desktop/mod/lyrics-languages.js"],
+        bundle: true, platform: "browser", target: "chrome120", format: "iife",
+        globalName: "appYaLyricLanguages", charset: "utf8", minify: true, write: false,
+        // franc-all normally builds a dictionary for every language on
+        // import, even those excluded by the caller's "only" option.
+        plugins: [{ name: "vocal-languages", setup(build) {
+            build.onLoad({ filter: /[\\/]franc-all[\\/]data\.js$/ }, ({ path: source }) => {
+                const data = {};
+                for (const [script, languages] of Object.entries(require(source).data)) {
+                    data[script] = Object.fromEntries(Object.entries(languages).filter(([code]) => only.includes(code)));
+                }
+                return { contents: "export const data = " + JSON.stringify(data), loader: "js" };
+            });
+        } }],
+    });
+    const license = fs.readFileSync(path.join(root, "node_modules/trigram-utils/license"), "utf8");
+    return "/* franc-all, trigram-utils, n-gram and collapse-white-space\n" +
+        "Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>\n" + license + "*/\n" +
+        runtime.outputFiles[0].text + "\nglobalThis.appYaLyricLanguages = appYaLyricLanguages;\n";
+}
+
 async function buildDesktopModules() {
     const { buildDesktopUI } = await import("./build-ui.mjs");
     const ui = await buildDesktopUI();
@@ -39,7 +64,7 @@ async function buildDesktopModules() {
         "main.js": bundleDesktopEntry("main.js"),
         "preload.js": bundleDesktopEntry("preload.js"),
         "lyrics-worker.js": bundleDesktopEntry("lyrics-worker.js"),
-        "renderer.js": ";(() => {\n" + ui.factory + "\n" + assemble([
+        "renderer.js": ";(() => {\n" + await bundleLyricsLanguages() + "\n" + ui.factory + "\n" + assemble([
             ...playerScripts(yandex),
             "js/sites/yandex/keyboard.js",
             "ui/injected/yandex/equalizer.js",
@@ -48,8 +73,10 @@ async function buildDesktopModules() {
             "desktop/mod/taskbar-player.js",
             "desktop/mod/lyrics-text.js",
             "desktop/mod/lyrics-local.js",
+            "desktop/mod/lyrics-repeats.js",
             "desktop/mod/lyrics-timing.js",
             "desktop/mod/lyrics-panel.js",
+            "desktop/mod/lyrics-start.js",
             "desktop/mod/wallpaper-player.js",
         ]) + "\n})();\n",
         "styles.css": assemble([...yandex.styles, "desktop/mod/styles.css"]) + ui.css,
@@ -65,4 +92,4 @@ async function writeModules() {
 
 if (require.main === module) writeModules().catch(error => { console.error(error); process.exitCode = 1; });
 
-module.exports = { buildDesktopModules, bundleDesktopEntry };
+module.exports = { buildDesktopModules, bundleDesktopEntry, bundleLyricsLanguages };

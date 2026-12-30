@@ -48,7 +48,7 @@ if errorlevel 1 (
     goto :fail
 )
 
-call node --test --test-concurrency=1 test/vue_settings.test.js test/wallpaper.test.js test/queue_changes.test.js test/lyrics.test.js test/lyrics_timing.test.js test/lyrics_local.test.js test/lyrics_languages.test.js test/lyrics_stream.test.js
+call node --test --test-concurrency=1 test/vue_settings.test.js test/wallpaper.test.js test/queue_changes.test.js test/lyrics*.test.js
 if errorlevel 1 (
     echo [ERROR] Desktop wallpaper or lyric tests failed!
     goto :fail
@@ -103,7 +103,7 @@ if errorlevel 1 (
     echo [ERROR] Desktop module assembly failed!
     goto :fail
 )
-call node tools/prepare-tinyasr.js
+call node tools/prepare-tinyasr.js --runtime
 if errorlevel 1 goto :fail
 call node tools/build-lyrics-engine.js
 if errorlevel 1 goto :fail
@@ -111,19 +111,27 @@ call node tools/configure_clangd.js
 if errorlevel 1 echo [WARN] Clangd configuration could not be generated.
 if not exist ..\dist\desktop mkdir ..\dist\desktop
 
-rc /nologo /fo ..\build\desktop\resources.res installer\resources.rc
+REM The UI starts several helpers during launch. Keep installer resources out of those processes.
+cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /DAPPYA_WALLPAPER_HOST /Fo"..\build\desktop\\" /Fe"..\build\desktop\wallpaper-host.exe" installer\wallpaper.c installer\wallpaper-lyrics.c /link /Brepro /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS user32.lib gdi32.lib ole32.lib dwmapi.lib
+if errorlevel 1 goto :fail
+
+cl /nologo /O2 /MT /W3 /Fo"..\build\desktop\\" /Fe"..\build\desktop\pack-resources.exe" tools\pack-resources.c cabinet.lib
+if errorlevel 1 goto :fail
+call node tools/pack-resources.js
+if errorlevel 1 goto :fail
+rc /nologo /i installer /i ..\build\desktop /fo ..\build\desktop\resources.res ..\build\desktop\resources.rc
 if errorlevel 1 (
     echo [ERROR] Resource compilation failed with rc.exe!
     goto :fail
 )
 
-cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo"..\build\desktop\\" /c installer\main.c installer\patcher.c installer\mod_extractor.c installer\wallpaper.c installer\wallpaper-lyrics.c
+cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo"..\build\desktop\\" /c installer\main.c installer\window.c installer\patcher.c installer\mod_extractor.c installer\wallpaper.c installer\wallpaper-lyrics.c
 if errorlevel 1 (
     echo [ERROR] C compilation failed with cl.exe!
     goto :fail
 )
 
-link /nologo /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\desktop\AppYa.exe ..\build\desktop\main.obj ..\build\desktop\patcher.obj ..\build\desktop\mod_extractor.obj ..\build\desktop\wallpaper.obj ..\build\desktop\wallpaper-lyrics.obj ..\build\desktop\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
+link /nologo /Brepro /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\desktop\AppYa.exe ..\build\desktop\main.obj ..\build\desktop\window.obj ..\build\desktop\patcher.obj ..\build\desktop\mod_extractor.obj ..\build\desktop\wallpaper.obj ..\build\desktop\wallpaper-lyrics.obj ..\build\desktop\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
 if errorlevel 1 (
     echo [ERROR] Linking failed with link.exe!
     goto :fail

@@ -2,11 +2,18 @@
 
 const path = require("node:path");
 const { Worker } = require("node:worker_threads");
-const { models, assets, validLanguage } = require("./lyrics-models");
+const { models, assets, validLanguage, modelName, languageDetector } = require("./lyrics-models");
+const { createModelCache } = require("./lyrics-cache");
+
+function validFrame(frame) {
+    return validLanguage(frame.language) && frame.pcm instanceof ArrayBuffer &&
+        frame.pcm.byteLength >= 16000 && frame.pcm.byteLength <= 16000 * 4 * 8 && !(frame.pcm.byteLength % 4);
+}
 
 // One local worker. A live window can overlap the model warmup or one
 // background window. Keep a single waiter instead of losing 15 s of playback.
-function createRecognizer({ modDir = __dirname, executable = process.platform === "win32" ? path.join(modDir, "lyrics-engine.exe") : null } = {}) {
+function createRecognizer({ modDir = __dirname, languageOnly = false,
+    executable = process.platform === "win32" ? path.join(modDir, "lyrics-engine.exe") : null } = {}) {
     let worker, directory, idle, pending, ready, queued, backend;
     function close() {
         clearTimeout(idle);
@@ -31,9 +38,7 @@ function createRecognizer({ modDir = __dirname, executable = process.platform ==
     }
     async function run(folder, frame, warm) {
         if (!folder) return null;
-        if (frame && (!validLanguage(frame.language) ||
-            !(frame.pcm instanceof ArrayBuffer) || frame.pcm.byteLength < 16000 ||
-            frame.pcm.byteLength > 16000 * 4 * 8 || frame.pcm.byteLength % 4)) return null;
+        if (frame && !validFrame(frame)) return null;
         if (pending) {
             if (directory !== folder) return null;
             if (!frame) return ready;
@@ -55,7 +60,7 @@ function createRecognizer({ modDir = __dirname, executable = process.platform ==
             close();
             directory = folder;
             const active = new Worker(path.join(modDir, "lyrics-worker.js"), {
-                workerData: { folder, models, assets, executable, warm: validLanguage(warm) ? warm : null },
+                workerData: { folder, models, assets, executable, languageOnly, warm: validLanguage(warm) ? warm : null },
             });
             worker = active;
             const failed = () => { if (worker === active) close(); };
@@ -74,7 +79,9 @@ function createRecognizer({ modDir = __dirname, executable = process.platform ==
         const samples = new Float32Array(frame.pcm);
         if (!samples.every(Number.isFinite)) return null;
         const active = worker;
-        active.postMessage({ samples, language: frame.language, verify: frame.verify === true }, [samples.buffer]);
+        active.postMessage({ samples, language: frame.language, name: modelName(frame.language, frame.partner),
+            verify: frame.verify === true,
+            refine: frame.refine === true }, [samples.buffer]);
         const message = await wait(active);
         if (!message || worker !== active) return null;
         backend = message.backend;
@@ -83,4 +90,46 @@ function createRecognizer({ modDir = __dirname, executable = process.platform ==
     return { run, close, get backend() { return backend; } };
 }
 
-module.exports = { createRecognizer };
+// Provision data before starting a decoder or its watchdog. A missing
+// language pack never occupies the worker that is serving a cached one.
+function createInstalledRecognizer({ modDir = __dirname, onProgress, cache = createModelCache(modDir, { onProgress }),
+    decoder = createRecognizer({ modDir }), identifier = createRecognizer({ modDir, languageOnly: true }) } = {}) {
+    let generation = 0;
+    return {
+        get backend() { return decoder.backend; },
+        async run(frame, warm) {
+            if (frame ? !validFrame(frame) : !validLanguage(warm)) return null;
+            const stamp = generation;
+            // The voice detector is independent of the decoder. In particular a
+            // legacy offline ASAR may have the decoder but no language detector.
+            let detected;
+            if (frame?.detect === true) {
+                const source = await cache.prepare(languageDetector, true);
+                if (stamp !== generation) return null;
+                const guess = source && await identifier.run(source, { language: frame.language, pcm: frame.pcm.slice(0) });
+                if (stamp !== generation) return null;
+                // Do not let a missing detector, music or a tie fall through
+                // into a guessed language based on the artist's name.
+                if (!guess) return null;
+                if (!validLanguage(guess.language) || !(guess.seconds >= .65 && guess.score >= .5 && guess.margin >= .2))
+                    return { words: [], check: [], detected: null };
+                detected = guess.language;
+                frame = { ...frame, language: detected };
+            }
+            const name = frame ? modelName(frame.language, frame.partner) : models[warm];
+            const folder = await cache.prepare(name, !!frame);
+            if (stamp !== generation || !folder) return null;
+            const result = await decoder.run(folder, frame, frame ? null : warm);
+            if (stamp !== generation) return null;
+            return detected && result ? (Array.isArray(result) ? { words: result, detected } : { ...result, detected }) : result;
+        },
+        close() {
+            generation++;
+            cache.close();
+            identifier.close();
+            decoder.close();
+        },
+    };
+}
+
+module.exports = { createRecognizer, createInstalledRecognizer };

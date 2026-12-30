@@ -21,20 +21,53 @@ async function exercise() {
     for (const width of [780, 472, 390, 320, 240, 150, 120]) {
         const host = document.createElement("article");
         host.style.width = width + "px";
-        host.innerHTML = '<video></video><div aria-label="Video player"><button aria-label="Mute"></button></div>';
+        const media = document.createElement("div");
+        media.style.height = "100%";
+        media.innerHTML = '<video></video><div aria-label="Video player"><button aria-label="Mute"></button></div>';
+        host.appendChild(media);
         document.body.appendChild(host);
-        const video = host.firstChild;
+        const video = media.firstChild;
         Object.defineProperties(video, {
             currentTime: { value: 27, writable: true }, duration: { value: 78 },
             buffered: { value: { length: 1, start: () => 0, end: () => 54 } },
         });
         video.volume = .64;
-        adapter.mountVideoControls(video, host);
+        adapter.mountVideoControls(video, media);
         const bar = host.querySelector(".instagram-video-controls");
         const seek = bar.querySelector(".instagram-ctrl-slider");
         const play = bar.querySelector(".instagram-ctrl-play");
         const mute = bar.querySelector(".instagram-ctrl-volume");
         const native = host.querySelector("[aria-label=Mute]");
+        const badge = document.createElement("div");
+        badge.setAttribute("role", "button");
+        badge.innerHTML = '<svg aria-label="Звук выключен"></svg>';
+        host.appendChild(badge);
+        const save = document.createElement("button");
+        save.setAttribute("aria-label", "Сохранить");
+        save.style.position = "absolute";
+        save.style.opacity = "0";
+        host.appendChild(save);
+        await Promise.resolve();
+        const appeared = getComputedStyle(badge).display === "none";
+        badge.className = "redrawn";
+        badge.innerHTML = "<svg><title>Включить звук</title></svg>";
+        await Promise.resolve();
+        const redrawn = getComputedStyle(badge).display === "none" && getComputedStyle(save).display !== "none";
+        badge.removeAttribute("role");
+        badge.setAttribute("aria-label", width > 390 ? "Включить или выключить звук" : "Audio is muted.");
+        badge.innerHTML = "<svg></svg>";
+        await Promise.resolve();
+        const wrapperHidden = getComputedStyle(badge).display === "none" && getComputedStyle(media).display !== "none";
+        badge.setAttribute("aria-label", "Mute notifications");
+        await Promise.resolve();
+        const reused = getComputedStyle(badge).display !== "none";
+        badge.remove();
+        video.muted = true;
+        video.dispatchEvent(new Event("volumechange"));
+        const muted = mute.dataset.icon === "mute" && mute.getAttribute("aria-pressed") === "true";
+        video.muted = false;
+        video.dispatchEvent(new Event("volumechange"));
+        const audible = mute.dataset.icon === "sound" && mute.getAttribute("aria-pressed") === "false";
         const original = play.firstChild;
         for (let n = 0; n < 20; n++) video.dispatchEvent(new Event("timeupdate"));
         mute.click();
@@ -47,7 +80,8 @@ async function exercise() {
         const rect = bar.getBoundingClientRect();
         const boxes = Array.from(bar.querySelectorAll("button,input,span"), el => el.getBoundingClientRect()).filter(b => b.width);
         result.push({
-            width, hidden, focused, volume: video.volume, iconStable: play.firstChild === original,
+            width, hidden, focused, appeared, redrawn, wrapperHidden, reused, muted, audible,
+            volume: video.volume, iconStable: play.firstChild === original,
             fits: boxes.every(b => b.left >= rect.left && b.right <= rect.right && b.bottom <= rect.bottom &&
                 b.top >= rect.top && !boxes.some(a => a !== b && a.right > b.left && a.left < b.right &&
                     a.top < b.bottom && a.bottom > b.top)),
@@ -63,7 +97,8 @@ async function exercise() {
 function verify(samples) {
     for (const sample of samples) {
         assert.deepEqual(sample, { width: sample.width, hidden: true, focused: true, volume: .64,
-            iconStable: true, fits: true, custom: true });
+            appeared: true, redrawn: true, wrapperHidden: true, reused: true,
+            muted: true, audible: true, iconStable: true, fits: true, custom: true });
     }
 }
 
@@ -110,6 +145,9 @@ async function checkBrowsers() {
             await page.screenshot({ path: path.join(out, name + ".png") });
             await page.evaluate(source => {
                 globalThis.fixtureAdapter.clearVideoControls();
+                if (document.querySelector(".instagram-native-sound-hidden, .instagram-video-controls") ||
+                    getComputedStyle(document.querySelector("[aria-label=Mute]")).display === "none")
+                    throw new Error("Native controls were not restored");
                 document.body.innerHTML = '<article style="width:640px;height:360px"><video></video></article>';
                 const player = document.querySelector("video");
                 player.volume = .64;

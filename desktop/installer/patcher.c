@@ -1,4 +1,6 @@
 #include "patcher.h"
+#include "../../build/desktop/appya-version.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -837,8 +839,15 @@ bool CheckAsarIntegrityAndStatus(const wchar_t *asarPath, bool *isPatchedOut, bo
     return false;
 }
 
+static bool ExistingFile(const wchar_t *path) {
+    DWORD attr = GetFileAttributesW(path);
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 bool DetectYandexMusic(AppYaEnvironment *env) {
     if (!env) return false;
+    // Only the two caller-provided directory overrides survive a rescan.
+    memset(&env->appyaDir, 0, sizeof(*env) - offsetof(AppYaEnvironment, appyaDir));
 
     // 1. Determine AppYa working directory
     if (wcslen(env->customAppyaDir) > 0) {
@@ -911,13 +920,13 @@ bool DetectYandexMusic(AppYaEnvironment *env) {
         for (int i = 0; i < dirCount; i++) {
             wchar_t candidateAsar[MAX_PATH];
             swprintf(candidateAsar, MAX_PATH, L"%s\\resources\\app.asar", candidateDirs[i]);
-            if (GetFileAttributesW(candidateAsar) == INVALID_FILE_ATTRIBUTES) continue;
+            if (!ExistingFile(candidateAsar)) continue;
 
             const wchar_t *exeNames[] = { L"Яндекс Музыка.exe", L"YandexMusic.exe" };
             for (int e = 0; e < 2; e++) {
                 wchar_t candidateExe[MAX_PATH];
                 swprintf(candidateExe, MAX_PATH, L"%s\\%s", candidateDirs[i], exeNames[e]);
-                if (GetFileAttributesW(candidateExe) != INVALID_FILE_ATTRIBUTES) {
+                if (ExistingFile(candidateExe)) {
                     wcscpy(env->exePath, candidateExe);
                     wcscpy(env->yandexDir, candidateDirs[i]);
                     wcscpy(env->asarPath, candidateAsar);
@@ -927,15 +936,11 @@ bool DetectYandexMusic(AppYaEnvironment *env) {
             }
             if (found) break;
 
-            wcscpy(env->yandexDir, candidateDirs[i]);
-            wcscpy(env->asarPath, candidateAsar);
-            swprintf(env->exePath, MAX_PATH, L"%s\\Яндекс Музыка.exe", candidateDirs[i]);
-            found = true;
-            break;
+            // An uninstalled client can leave resources behind. Keep looking.
         }
     }
 
-    if (wcslen(env->asarPath) == 0 || GetFileAttributesW(env->asarPath) == INVALID_FILE_ATTRIBUTES) {
+    if (!ExistingFile(env->asarPath) || !ExistingFile(env->exePath)) {
         return false;
     }
 
@@ -1511,6 +1516,20 @@ bool RestoreAsarBackup(const AppYaEnvironment *env) {
     return true;
 }
 
+static void ReadStateVersion(const char *json, const char *key, wchar_t *out) {
+    const char *value = strstr(json, key);
+    if (!value) return;
+    value += strlen(key);
+    value += strspn(value, " \r\n\t");
+    if (*value++ != ':') return;
+    value += strspn(value, " \r\n\t");
+    if (*value++ != '"') return;
+    size_t length = strspn(value, "0123456789abcdefABCDEF.");
+    if (!length || length >= VERSION_STR_LEN || value[length] != '"') return;
+    for (size_t i = 0; i < length; ++i) out[i] = value[i];
+    out[length] = 0;
+}
+
 bool LoadState(AppYaEnvironment *env) {
     if (!env || wcslen(env->statePath) == 0) return false;
     if (GetFileAttributesW(env->statePath) == INVALID_FILE_ATTRIBUTES) return false;
@@ -1523,24 +1542,16 @@ bool LoadState(AppYaEnvironment *env) {
     fclose(f);
     buffer[readBytes] = '\0';
 
-    char stateAppVer[VERSION_STR_LEN] = {0};
-    char *appVerPtr = strstr(buffer, "\"appVersion\": \"");
-    if (appVerPtr) {
-        appVerPtr += 15;
-        char *end = strchr(appVerPtr, '\"');
-        if (end && (end - appVerPtr) < VERSION_STR_LEN) {
-            strncpy(stateAppVer, appVerPtr, end - appVerPtr);
-            stateAppVer[end - appVerPtr] = '\0';
-        }
-    }
-
     wchar_t stateAppVerW[VERSION_STR_LEN] = {0};
-    MultiByteToWideChar(CP_UTF8, 0, stateAppVer, -1, stateAppVerW, VERSION_STR_LEN);
+    ReadStateVersion(buffer, "\"appVersion\"", stateAppVerW);
+    ReadStateVersion(buffer, "\"modVersion\"", env->modVersion);
+    ReadStateVersion(buffer, "\"modBuild\"", env->modBuild);
 
     // If actual detected disk version is known and does NOT match state, an update occurred!
     // Actual disk state takes precedence over old state (Requirement 4).
     bool versionMismatch = (wcslen(env->appVersion) > 0 && wcslen(stateAppVerW) > 0 && wcscmp(env->appVersion, stateAppVerW) != 0);
     if (versionMismatch) {
+        env->clientUpdated = true;
         return true;
     }
 
@@ -1643,16 +1654,17 @@ bool SaveStateAtomic(const AppYaEnvironment *env) {
         "  \"backupPath\": \"%s\",\n"
         "  \"installedAtUtc\": \"%s\",\n"
         "  \"installedAtEpoch\": %lld,\n"
-        "  \"modVersion\": \"2.1.53\",\n"
+        "  \"modVersion\": \"" APPYA_VERSION "\",\n"
+        "  \"modBuild\": \"" APPYA_BUILD "\",\n"
         "  \"patchStrategy\": \"index.js-bootstrap-v1\"\n"
         "}\n",
         escExe, escRes, escVer,
         env->originalSha256, env->patchedSha256, escBackup,
         timeBuf, (long long)now);
 
-    fwrite(jsonBuf, 1, len, f);
-    fflush(f);
-    fclose(f);
-
-    return MoveFileExW(tempState, env->statePath, MOVEFILE_REPLACE_EXISTING) != FALSE;
+    bool ok = len > 0 && fwrite(jsonBuf, 1, len, f) == (size_t)len && fflush(f) == 0;
+    if (fclose(f) != 0) ok = false;
+    if (ok && MoveFileExW(tempState, env->statePath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    DeleteFileW(tempState);
+    return false;
 }

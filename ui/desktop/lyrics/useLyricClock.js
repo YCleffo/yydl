@@ -31,7 +31,7 @@ export function useLyricClock(visible) {
         const time = now();
         // Start the highlight transition just before the onset. Seeks and
         // paused frames stay exact. Never shift the time used for marking.
-        const lead = anchor.playing && lyrics.value.provider &&
+        const lead = anchor.playing && lyrics.value.provider && !lyrics.value.estimated &&
             lines[0].fromSec <= time ? highlightLead : 0;
         const position = time + (instant ? 0 : lead * anchor.speed);
         let lo = 0, hi = lines.length;
@@ -40,26 +40,33 @@ export function useLyricClock(visible) {
             if (lines[mid].fromSec <= position) lo = mid + 1;
             else hi = mid;
         }
+        let current = lo - 1;
+        while (lines[current]?.seekOnly) current--;
+        while (lines[lo]?.seekOnly) lo++;
         jump.value = instant;
-        active.value = lo - 1;
-        if (!lo) {
+        active.value = current;
+        if (current < 0 && !lines[0].seekOnly) {
             const left = Math.ceil(lines[0].fromSec - position);
             intro.value = formatTime(left);
-        }
+        } else intro.value = "";
         if (anchor.playing && lo < lines.length) {
             const until = (lines[lo].fromSec - position) / anchor.speed - (instant ? lead : 0);
-            timer = setTimeout(tick, Math.max(10, Math.min(!lo ? 250 : 60000, Math.ceil(until * 1000))));
+            timer = setTimeout(tick, Math.max(10, Math.min(current < 0 ? 250 : 60000, Math.ceil(until * 1000))));
         }
     }
 
     function update(track, value, element) {
         const last = anchor;
-        const changed = track.id !== last?.id || value !== lyrics.value;
+        const replaced = track.id !== last?.id || !lyrics.value?.lines || !value?.lines ||
+            lyrics.value.provider !== value.provider || lyrics.value.lines[0]?.text !== value.lines[0]?.text;
+        const changed = replaced || value !== lyrics.value;
         if (!changed && !track.seek && audio === element && last.position === track.position &&
             last.playing === track.playing && last.speed === track.speed) return;
         const before = last?.playing ? last.position + (performance.now() - start) * last.speed / 1000 : 0;
-        const instant = changed || track.seek || !track.playing || !last?.playing || last.speed !== track.speed ||
-            track.position < last.position || Math.abs(before - track.position) > .45;
+        // New vocal cues rebuild the timing object while the same song keeps
+        // playing. A correction is a normal scroll, not a user seek.
+        const instant = replaced || track.seek || !track.playing || !last?.playing || last.speed !== track.speed ||
+            track.position < last.position - .15 || Math.abs(before - track.position) > .75;
         anchor = track;
         lyrics.value = value;
         audio = element;

@@ -10,10 +10,11 @@ const props = defineProps({
 });
 const list = useTemplateRef("list");
 const hint = ref("");
-const marks = ref(new Map(props.timing.marks));
+const onsets = () => new Map(props.timing.marks.filter(mark => mark[2] !== "fragment"));
+const marks = ref(onsets());
 const offset = ref(props.timing.offset);
 watch(() => props.lyrics, () => {
-    marks.value = new Map(props.timing.marks);
+    marks.value = onsets();
     offset.value = props.timing.offset;
 });
 
@@ -34,7 +35,7 @@ function update(index) {
         return;
     }
     hint.value = "";
-    marks.value = new Map(props.timing.marks);
+    marks.value = onsets();
     offset.value = props.timing.offset;
     props.refresh();
 }
@@ -58,6 +59,6 @@ onMounted(() => list.value.children[Math.max(0, props.active)]?.scrollIntoView({
                     :data-time="stamp(marks.has(index) ? Math.max(0, marks.get(index) + offset) : null)"
                     :class="{ 'is-current': index === active }" @click="update(index)">{{ line.text }}</button>
         </div>
-        <button type="button" :disabled="!marks.size && !offset" @click="update()">Сбросить метки</button>
+        <button type="button" :disabled="!timing.marks.length && !offset" @click="update()">Сбросить метки</button>
     </div>
 </template>

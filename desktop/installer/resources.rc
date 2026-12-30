@@ -1,5 +1,31 @@
 #include <windows.h>
 #include "mod_extractor.h"
+#include "appya-version.h"
+
+1 VERSIONINFO
+ FILEVERSION APPYA_VERSION_NUM
+ PRODUCTVERSION APPYA_VERSION_NUM
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041904B0"
+        BEGIN
+            VALUE "CompanyName", "AppYa"
+            VALUE "FileDescription", "AppYa Desktop"
+            VALUE "FileVersion", APPYA_VERSION
+            VALUE "OriginalFilename", "AppYa.exe"
+            VALUE "ProductName", "AppYa Desktop"
+            VALUE "ProductVersion", APPYA_VERSION
+            VALUE "Comments", APPYA_BUILD
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x419, 1200
+    END
+END
 
 // Application Icon (First icon resource is default in Windows Explorer)
 IDI_APP_ICON      ICON   "installer/app.ico"
@@ -13,5 +39,7 @@ IDR_EQUALIZER_JS  RCDATA "../js/sites/yandex/equalizer.js"
 IDR_WALLPAPER_VIEW_JS RCDATA "mod/wallpaper-view.js"
 IDR_WALLPAPER_HTML RCDATA "mod/wallpaper.html"
 IDR_LYRICS_WORKER_JS RCDATA "../build/desktop/lyrics-worker.js"
-IDR_TINYASR_ASAR RCDATA "../build/desktop/tinyasr.asar"
+IDR_TINYASR_RUNTIME RCDATA "../build/desktop/tinyasr.wasm"
+IDR_TINYASR_LICENSES RCDATA "../build/desktop/TinyASR-LICENSES.txt"
 IDR_LYRICS_ENGINE RCDATA "../build/desktop/lyrics-engine.exe"
+IDR_WALLPAPER_HOST RCDATA "../build/desktop/wallpaper-host.exe"

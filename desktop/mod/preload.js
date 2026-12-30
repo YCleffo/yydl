@@ -6,6 +6,7 @@ const { contextBridge, ipcRenderer } = electron;
 
 const { isTrustedDesktopUrl } = require("./trusted-origin.js");
 const { createAudioAnalyzer } = require("./lyrics-audio.js");
+const { validLanguage, modelName, languageDetector } = require("./lyrics-models.js");
 
 function isTrustedOrigin() {
     try {
@@ -18,8 +19,16 @@ function isTrustedOrigin() {
 if (isTrustedOrigin()) {
     const recognizeLyrics = (frame, warm) => ipcRenderer.invoke("appya:lyrics:recognize", frame, warm);
     const analyze = createAudioAnalyzer((id, metadata) => ipcRenderer.invoke("appya:lyrics:audio", id, metadata), recognizeLyrics);
+    const packages = new Map();
+    ipcRenderer.on("appya:lyrics:model", (_event, { name, percent }) => {
+        if (percent == null) packages.delete(name);
+        else packages.set(name, percent);
+    });
     ipcRenderer.on("appya:settings:changed-event", (_event, settings) => {
-        if (!settings.externalLyrics || !settings.lyricsAnalysis) analyze.clear();
+        if (!settings.externalLyrics || !settings.lyricsAnalysis) {
+            analyze.clear();
+            packages.clear();
+        }
     });
     ipcRenderer.on("appya:lyrics:available", (_event, id) => analyze.clear(id));
     const bridge = {
@@ -42,6 +51,12 @@ if (isTrustedOrigin()) {
             };
         },
         recognizeLyrics,
+        lyricsModelProgress(language, partner, detect) {
+            if (!packages.size || !validLanguage(language)) return null;
+            const other = validLanguage(partner) ? modelName(partner, language) : null;
+            const progress = packages.get(modelName(language, partner)) ?? packages.get(other) ?? packages.get("silero_vad.onnx.gz");
+            return progress ?? (detect ? packages.get(languageDetector) : null);
+        },
         warmLyrics: language => recognizeLyrics(null, language),
         analyzeLyricsAudio: (request, report) => analyze(request, report),
         chooseLyricsAudio: (id, duration) => analyze.choose(id, duration, () => ipcRenderer.invoke("appya:lyrics:choose")),
@@ -51,7 +66,7 @@ if (isTrustedOrigin()) {
             ipcRenderer.on("appya:lyrics:available", listener);
             return () => ipcRenderer.removeListener("appya:lyrics:available", listener);
         },
-        lookupLyrics: metadata => ipcRenderer.invoke("appya:lyrics:lookup", metadata),
+        lookupLyrics: (metadata, playing) => ipcRenderer.invoke("appya:lyrics:lookup", metadata, playing),
         openLyricsSource: (metadata, source) => ipcRenderer.invoke("appya:lyrics:source", metadata, source),
         importLyrics: (metadata, text) => ipcRenderer.invoke("appya:lyrics:import", metadata, text),
         getWallpaperScreens: () => ipcRenderer.invoke("appya:wallpaper:screens"),

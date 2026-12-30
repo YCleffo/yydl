@@ -9,8 +9,9 @@ const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
 const { normalizeUpdate } = require("../mod/wallpaper");
 
-test("display settings and window coverage apply per monitor and resume the latest track", async (t) => {
+function desktopFixture(t, autoPause = true) {
 	const app = new EventEmitter();
+	const powerMonitor = new EventEmitter();
 	app.whenReady = async () => {};
 	const screen = new EventEmitter();
 	const primary = { id: 5, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 };
@@ -26,7 +27,11 @@ test("display settings and window coverage apply per monitor and resume the late
 			this.webContents = new EventEmitter();
 			this.webContents.setWindowOpenHandler = () => {};
 			this.messages = [];
-			this.webContents.send = (name, data) => this.messages.push([name, data]);
+			this.webContents.send = (name, data) => {
+				if (name === "appya:wallpaper:ping") {
+					if (!this.frozen) this.webContents.emit("ipc-message", {}, "appya:wallpaper:alive");
+				} else this.messages.push([name, data]);
+			};
 			windows.push(this);
 		}
 		async loadFile(_file, { query }) { this.query = query; }
@@ -40,14 +45,14 @@ test("display settings and window coverage apply per monitor and resume the late
 	const filename = require.resolve("../mod/wallpaper");
 	const original = require.cache[filename];
 	delete require.cache[filename];
-	let visibility;
+	const monitors = [];
 	const stills = [];
 	t.mock.method(childProcess, "spawn", (_exe, [arg]) => {
 		const child = new EventEmitter();
 		child.stdin = new PassThrough();
 		child.stdout = new PassThrough();
 		child.stderr = new PassThrough();
-		if (arg === "/wallpaper-visibility") visibility = child;
+		if (arg === "/wallpaper-visibility" || arg === "/wallpaper-events") monitors.push(child);
 		else if (arg === "/wallpaper-still") stills.push(child);
 		else queueMicrotask(() => child.emit("close", 0));
 		return child;
@@ -55,11 +60,32 @@ test("display settings and window coverage apply per monitor and resume the late
 	const { createWallpaper } = require("../mod/wallpaper");
 	require.cache[filename] = original;
 	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
-	const settings = { wallpaper: true, wallpaperAutoPause: true, wallpaperScreens: [] };
-	const wallpaper = createWallpaper({ app, screen, BrowserWindow }, { dataDir: ".", getSettings: () => settings }, () => {});
+	const settings = { wallpaper: true, wallpaperAutoPause: autoPause, wallpaperScreens: [] };
+	const changes = [];
+	const wallpaper = createWallpaper({ app, screen, BrowserWindow, powerMonitor }, {
+		getSettings: () => settings,
+		updateSettings() { assert.fail("a transient error must not change the user's settings"); },
+	}, (channel, data) => {
+		if (channel === "appya:wallpaper:screens-changed") changes.push(data);
+	});
 	t.after(() => app.emit("before-quit"));
 	const spectrum = [];
 	const sender = { isDestroyed: () => false, send: (_name, value) => spectrum.push(value) };
+	const send = (position = 0, resumeRequest) =>
+		wallpaper.update(sender, { id: "1", title: "First", playing: true, position, resumeRequest });
+	async function present() {
+		await new Promise(setImmediate);
+		for (const win of windows) {
+			if (!win.closed && !win.visible) win.webContents.emit("ipc-message", {}, "appya:wallpaper:ready");
+		}
+	}
+	return { app, screen, powerMonitor, windows, primary, second, settings, wallpaper, monitors, stills, spectrum,
+		sender, send, changes, present, setDisplays(list) { displays = list; },
+		request: () => Math.max(0, ...wallpaper.getScreens().map(s => s.resumeRequest)) };
+}
+
+test("display settings and window coverage apply per monitor and resume the latest track", async (t) => {
+	const { screen, windows, primary, second, settings, wallpaper, monitors, stills, spectrum, sender, setDisplays } = desktopFixture(t);
 	await Promise.resolve();
 	assert.deepEqual(wallpaper.getScreens().map(({ id, view, animation, fps }) => [id, view, animation, fps]), [
 		[5, "player", "wave", 60], [-2, "clock", "drift", 30],
@@ -67,6 +93,7 @@ test("display settings and window coverage apply per monitor and resume the late
 	wallpaper.update(sender, { id: "1", title: "First", playing: true });
 	await new Promise(setImmediate);
 	const [player, clock] = windows;
+	let visibility = monitors.at(-1);
 	assert.equal(player.query.view, "player");
 	assert.equal(clock.query.view, "clock");
 	assert.ok(windows.every(win => !win.visible), "HTML alone cannot be shown");
@@ -137,9 +164,9 @@ test("display settings and window coverage apply per monitor and resume the late
 	assert.equal(player.messages.at(-2)[1].animation, "static");
 	assert.equal(spectrum.at(-1), false);
 	assert.equal(visibility.stdin.destroyed, true);
-	displays = [primary];
+	setDisplays([primary]);
 	screen.emit("display-removed");
-	displays = [primary, second];
+	setDisplays([primary, second]);
 	screen.emit("display-added");
 	assert.equal(windows.length, 2);
 	await wallpaper.identify();
@@ -158,6 +185,7 @@ test("display settings and window coverage apply per monitor and resume the late
 	// loadFile and attachment have completed. A static frame is still needed.
 	wallpaper.setSettings(settings);
 	wallpaper.update(sender, { id: "3", title: "Covered from launch", playing: true });
+	visibility = monitors.at(-1);
 	visibility.stdout.write(Buffer.from([1, 1]));
 	await new Promise(setImmediate);
 	for (const win of windows.slice(-2)) {
@@ -168,6 +196,163 @@ test("display settings and window coverage apply per monitor and resume the late
 		assert.equal(win.messages.at(-1)[1].paused, true);
 	}
 	assert.ok(wallpaper.getScreens().every(options => options.paused));
+});
+
+test("monitor power, unlock and resume coalesce even when both displays retain the same IDs and size", async t => {
+	const { send, present, request, monitors, windows, powerMonitor, wallpaper, sender } = desktopFixture(t);
+	send(10);
+	await present();
+	const [watch] = monitors;
+	// The control byte between two coverage responses must not consume the second one.
+	watch.stdout.write(Buffer.from([0, 3, 0]));
+	assert.ok(wallpaper.getScreens().every(s => s.paused));
+	watch.stdout.write(Buffer.from([2]));
+	powerMonitor.emit("resume");
+	powerMonitor.emit("unlock-screen");
+	t.mock.timers.tick(349);
+	assert.equal(windows.length, 2);
+	t.mock.timers.tick(1);
+	await present();
+	assert.equal(windows.length, 4);
+	assert.ok(windows.slice(0, 2).every(w => w.closed));
+	assert.ok(request() > 0);
+	wallpaper.update(sender, { id: "2", title: "After wake", position: 87, playing: true, resumeRequest: request() });
+	assert.equal(request(), 0);
+	for (const win of windows.slice(2)) {
+		assert.ok(win.visible);
+		assert.equal(win.messages.at(-1)[1].title, "After wake");
+		assert.equal(win.messages.at(-1)[1].position, 87);
+		assert.equal(win.messages.at(-2)[1].paused, false);
+	}
+});
+
+test("unplugging every screen and losing the reconnect event recovers the last song and native origin", async t => {
+	const { send, present, request, windows, primary, screen, monitors, setDisplays, wallpaper } = desktopFixture(t, false);
+	send(10);
+	await present();
+	assert.equal(monitors[0].stdin.readableLength, 0, "auto pause off never enumerates covering windows");
+	monitors[0].stdout.write(Buffer.from([3]));
+	setDisplays([]);
+	screen.emit("display-removed");
+	assert.deepEqual(wallpaper.getScreens(), []);
+	assert.ok(windows.every(w => w.closed));
+	setDisplays([primary]);
+	t.mock.timers.tick(1500);
+	t.mock.timers.tick(350);
+	await present();
+	assert.equal(windows.length, 3);
+	assert.ok(request() > 0);
+	send(72, request());
+	assert.equal(windows[2].messages.at(-1)[1].position, 72);
+	setDisplays([{ ...primary, nativeOrigin: { x: 3840, y: 0 } }]);
+	screen.emit("display-metrics-changed");
+	await present();
+	assert.ok(windows[2].closed);
+	assert.equal(windows.length, 4);
+	assert.ok(windows.at(-1).visible);
+});
+
+test("disconnecting just the secondary display reattaches the surviving player and reconnects the clock", async t => {
+	const { send, present, request, windows, primary, second, screen, setDisplays, wallpaper } = desktopFixture(t, false);
+	send(10);
+	await present();
+	setDisplays([primary]);
+	screen.emit("display-removed", {}, second);
+	t.mock.timers.tick(350);
+	await present();
+	assert.ok(windows[0].closed && windows[1].closed);
+	assert.equal(windows[2].query.view, "player");
+	assert.ok(request());
+	send(87, request());
+	assert.equal(windows[2].messages.at(-1)[1].position, 87);
+	setDisplays([primary, second]);
+	screen.emit("display-added", {}, second);
+	t.mock.timers.tick(350);
+	await present();
+	assert.ok(windows[2].closed);
+	assert.deepEqual(windows.slice(3).map(w => w.query.view), ["player", "clock"]);
+	assert.deepEqual(wallpaper.getScreens().map(s => s.id), [5, -2]);
+});
+
+test("lost player snapshots retry once and cannot permanently block ordinary playback updates", async t => {
+	const { send, present, request, monitors, windows, changes, wallpaper, sender } = desktopFixture(t);
+	send(10);
+	await present();
+	const [watch] = monitors;
+	watch.stdout.write(Buffer.from([1, 0]));
+	t.mock.timers.tick(200);
+	watch.stdout.write(Buffer.from([0, 0]));
+	const first = request();
+	const before = changes.length;
+	assert.ok(first > 0);
+	t.mock.timers.tick(1200);
+	assert.equal(changes.length, before + 1);
+	assert.equal(request(), first);
+	wallpaper.update(sender, { id: "1", position: 57, playing: true });
+	t.mock.timers.tick(2000);
+	assert.equal(request(), 0);
+	assert.equal(windows[0].messages.at(-1)[1].position, 57);
+	wallpaper.update(sender, { id: "1", position: 58, playing: true });
+	assert.equal(windows[0].messages.at(-1)[1].position, 58);
+});
+
+test("a stalled coverage process releases the player, restarts and ignores late replies", async t => {
+	const { send, present, request, monitors, wallpaper } = desktopFixture(t);
+	send(10);
+	await present();
+	const [old] = monitors;
+	old.stdout.write(Buffer.from([1, 1]));
+	t.mock.timers.tick(200);
+	t.mock.timers.tick(4000);
+	assert.ok(old.stdin.destroyed);
+	assert.ok(wallpaper.getScreens().every(s => !s.paused));
+	send(72, request());
+	t.mock.timers.tick(1000);
+	assert.equal(monitors.length, 2);
+	old.stdout.write(Buffer.from([3, 1, 1]));
+	assert.ok(wallpaper.getScreens().every(s => !s.paused));
+	monitors[1].stdout.write(Buffer.from([1, 0]));
+	assert.deepEqual(wallpaper.getScreens().map(s => s.paused), [true, false]);
+});
+
+test("only a stalled surface is replaced, a crashed last window retries, explicit disable cancels recovery", async t => {
+	const { app, send, present, request, windows, settings, wallpaper, powerMonitor } = desktopFixture(t, false);
+	send(10);
+	await present();
+	const [player, clock] = windows;
+	player.frozen = true;
+	t.mock.timers.tick(5000);
+	send(15);
+	t.mock.timers.tick(5000);
+	assert.ok(player.closed && !clock.closed);
+	t.mock.timers.tick(500);
+	await present();
+	assert.equal(windows.length, 3);
+	assert.ok(request());
+	send(20, request());
+	assert.equal(windows[2].messages.at(-1)[1].position, 20);
+	assert.equal(clock.messages.at(-1)[1].position, 20);
+	windows[2].webContents.emit("render-process-gone");
+	clock.destroy();
+	t.mock.timers.tick(1000);
+	await present();
+	assert.equal(windows.length, 5);
+	assert.ok(windows.slice(-2).every(w => w.visible));
+	send(30, request());
+	windows[4].destroy();
+	powerMonitor.emit("resume");
+	wallpaper.setSettings({ ...settings, wallpaper: false });
+	t.mock.timers.tick(60000);
+	assert.equal(windows.length, 5);
+	assert.ok(windows.every(w => w.closed));
+	wallpaper.setSettings(settings);
+	send(40);
+	await present();
+	powerMonitor.emit("unlock-screen");
+	app.emit("before-quit");
+	t.mock.timers.tick(60000);
+	assert.equal(windows.length, 7);
+	assert.ok(windows.every(w => w.closed));
 });
 
 test("observation follows the player, ignores stale artist data and stops when disabled", async (t) => {
@@ -319,6 +504,50 @@ test("the five lyric slots keep the current line second, with no wrap at either 
 		assert.deepEqual(rows.map(row => row.text), expected);
 		assert.equal(rows.findIndex(row => row.active), index < 0 ? -1 : 1);
 	}
+});
+
+test("native lyrics reach the wallpaper at the current position without opening search, even in a hidden player", async t => {
+	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 1000 });
+	const meta = { id: 91, title: "Учебная запись", artists: [{ name: "Студия" }],
+		isLyricsAvailable: true, isSyncLyricsAvailable: true };
+	const pending = Promise.withResolvers();
+	const calls = [], updates = [];
+	let change;
+	const sync = {
+		async getData(id) {
+			calls.push(["native", id]);
+			this.isLoading = true;
+			await pending.promise;
+			this.currentTrackId = String(id);
+			this.lines = [{ text: "Вступительная фраза", fromSec: 2 }, { text: "Фраза на экране", fromSec: 86.7 },
+				{ text: "Следующая фраза", fromSec: 89 }];
+			this.isResolved = true;
+			this.isLoading = false;
+		},
+	};
+	const root = {
+		isRootModel: true, fullscreenPlayer: { syncLyrics: sync },
+		trackLyrics: { getLyrics() { calls.push("plain"); } },
+		sonataState: { isPlaying: true, position: 87, duration: 189, entityMeta: meta },
+	};
+	const bar = { __reactFiber$test: { memoizedProps: { value: root } } };
+	observePlayer({
+		getSettings: async () => ({ wallpaper: true, lyricsAnalysis: true, externalLyrics: true }),
+		onSettingsChanged(fn) { change = fn; },
+		lookupLyrics: async () => { calls.push("external"); },
+		recognizeLyrics: async () => { calls.push("asr"); },
+		sendWallpaper(value) { updates.push(normalizeUpdate(value)); },
+	}, { hidden: true, querySelector: () => bar, addEventListener() {}, removeEventListener() {} });
+	await new Promise(setImmediate);
+	assert.deepEqual(calls, [["native", 91]]);
+	pending.resolve();
+	await new Promise(setImmediate);
+	const update = updates.at(-1);
+	const lines = lyricRows(update);
+	assert.equal(lyricWindow(lines, lyricIndex(lines, update.position))[1].text, "Фраза на экране");
+	t.mock.timers.tick(5000);
+	assert.deepEqual(calls, [["native", 91]]);
+	change({ wallpaper: false, externalLyrics: false });
 });
 
 test("provisional plain lyrics stay still until the native intro arrives, using the player's own clock", async t => {
@@ -529,6 +758,33 @@ test("plain lyrics never guess the current line from the playback fraction", () 
 	assert.deepEqual(rows.map(row => row.text), ["a", "b", "c", "d", "e"]);
 	for (const position of [0, 104, 353]) assert.equal(lyricIndex(rows, position), -1);
 	assert.equal(lyricIndex([], 1), -1);
+});
+
+test("native plain lyrics wait only for their own timecodes and retry a transient failure once", async t => {
+	t.mock.timers.enable({ apis: ["Date"] });
+	const meta = { id: 91, isLyricsAvailable: true, isSyncLyricsAvailable: true };
+	const pending = Promise.withResolvers(), requests = [];
+	const sync = { getData(id) { requests.push(["sync", id]); return pending.promise; } };
+	const plain = { getLyrics(id) { requests.push(["plain", id]); this.isRejected = true; } };
+	const root = { sonataState: { entityMeta: meta }, fullscreenPlayer: { syncLyrics: sync }, trackLyrics: plain };
+	const requested = {};
+	getLyrics(root, requested);
+	getLyrics(root, requested);
+	assert.deepEqual(requests, [["sync", 91]], "no second load before the model reports isLoading");
+	sync.isLoading = true;
+	meta.id = 92;
+	meta.isSyncLyricsAvailable = false;
+	const next = {};
+	getLyrics(root, next);
+	pending.resolve();
+	await new Promise(setImmediate);
+	assert.deepEqual(requests, [["sync", 91], ["plain", 92]]);
+	for (let i = 0; i < 3; i++) {
+		t.mock.timers.tick(5000);
+		getLyrics(root, next);
+		await new Promise(setImmediate);
+	}
+	assert.deepEqual(requests, [["sync", 91], ["plain", 92], ["plain", 92]]);
 });
 
 test("failed sync request retries once, without hiding plain text or reloading a resolved track", t => {

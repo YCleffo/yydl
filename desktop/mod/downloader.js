@@ -292,7 +292,7 @@ class DownloadManager {
         const base = path.resolve(this.storage.getSettings().downloadFolder || this.defaultMusicDir);
         if (base.startsWith("\\\\")) return null;
         const core = globalThis.appYaCore;
-        const matches = await Promise.all(["mp3", "flac", "m4a", "aac"].map(async ext => {
+        const matches = await Promise.all(["mp3", "flac", "m4a", "aac", "wav", "ogg", "opus"].map(async ext => {
             const name = core.sanitizePath(core.buildMediaPath({ author: artist, title, kind: "audio", ext }),
                 { preserveExtension: true });
             if (path.basename(name) !== name || name.includes(":")) return null;

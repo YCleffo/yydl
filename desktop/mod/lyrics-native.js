@@ -29,15 +29,16 @@ async function createNative(executable, checked) {
             rows.push([+a, +b, text]);
         }
     }
-    async function request(command, bytes) {
+    async function request(command, bytes, prefix) {
         if (child.stdin.destroyed) throw Error("Decoder unavailable");
         const header = Buffer.alloc(6);
         header.write(command, 0, 2, "ascii");
-        header.writeUInt32LE(bytes.byteLength, 2);
+        header.writeUInt32LE(bytes.byteLength + (prefix?.length || 0), 2);
         // Leave time for a portable retry inside the worker's 15 s budget.
         const timeout = setTimeout(close, 6000);
         try {
             child.stdin.write(header);
+            if (prefix) child.stdin.write(prefix);
             child.stdin.write(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
             return await reply();
         } finally { clearTimeout(timeout); }
@@ -51,6 +52,7 @@ async function createNative(executable, checked) {
     let active;
     return {
         backend: "native",
+        get active() { return active; },
         close,
         async load(name) {
             if (active === name) return;
@@ -58,7 +60,7 @@ async function createNative(executable, checked) {
             active = name;
         },
         async recognize(samples, language) {
-            const rows = await request(language, samples);
+            const rows = await request("AU", samples, Buffer.from(language + "\0"));
             return rows.map(([start, end, text]) => ({ start, end, text }));
         },
     };

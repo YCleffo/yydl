@@ -3,7 +3,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
 const esbuild = require("esbuild");
-const { pages, documentFor } = require("./extension-pages.js");
+const { pages, documentFor, unpackedPage } = require("./extension-pages.js");
 const { zipSync } = require("fflate");
 
 const root = path.resolve(__dirname, "..");
@@ -181,7 +181,24 @@ async function createPackages() {
             archiveName: `yydl-${manifest.version}-${browser}.zip`
         });
     }
-    return { packages, inputBytes: [...inputs].reduce((sum, file) => sum + fs.statSync(path.join(root, file)).size, 0) };
+    return { packages, yandexCss: yandexUI.css,
+        inputBytes: [...inputs].reduce((sum, file) => sum + fs.statSync(path.join(root, file)).size, 0) };
+}
+
+function writeUnpacked(files, yandexCss, directory = root) {
+    // Some developers loaded the checkout itself in Chrome. Keep that
+    // extension ID and its settings, using the very same Vue components.
+    const write = (file, data) => {
+        const output = path.join(directory, file);
+        fs.mkdirSync(path.dirname(output), { recursive: true });
+        fs.writeFileSync(output, data);
+    };
+    for (const name of Object.keys(pages())) {
+        const file = "html/" + name + ".html";
+        if (!files.has(file)) throw Error("Missing unpacked extension page " + file);
+        write(file, unpackedPage(files.get(file)));
+    }
+    write("build/ui/yandex.css", yandexCss);
 }
 
 async function buildRelease() {
@@ -205,6 +222,7 @@ async function buildRelease() {
             fs.mkdirSync(path.dirname(output), { recursive: true });
             fs.writeFileSync(output, bytes);
         }
+        if (pkg.browser === "chrome") writeUnpacked(pkg.files, result.yandexCss);
         fs.writeFileSync(path.join(archives, pkg.archiveName), pkg.archive);
         report.packages.push({
             browser: pkg.browser, archive: "archives/" + pkg.archiveName, files: pkg.files.size,
@@ -220,4 +238,4 @@ if (require.main === module) buildRelease().then((report) => console.log(JSON.st
     console.error(error);
     process.exitCode = 1;
 });
-module.exports = { createPackages, buildRelease, validatePackage };
+module.exports = { createPackages, buildRelease, validatePackage, writeUnpacked };

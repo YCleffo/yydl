@@ -193,6 +193,7 @@ function configure() {
 
     const sourceFiles = [
         "installer/main.c",
+        "installer/window.c",
         "installer/patcher.c",
         "installer/mod_extractor.c",
         "installer/wallpaper.c",

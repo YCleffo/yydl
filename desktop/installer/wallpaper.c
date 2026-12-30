@@ -1,8 +1,12 @@
 #include <windows.h>
 #include <dwmapi.h>
+#include <powrprof.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+
+#pragma comment(lib, "PowrProf.lib")
+#pragma comment(lib, "Uuid.lib")
 
 // The offscreen renderer sends BGRA pixels over its private stdin pipe.
 typedef struct {
@@ -211,12 +215,41 @@ static BOOL CALLBACK CheckCoverage(HWND window, LPARAM data) {
     return FALSE;
 }
 
-// Only the coverage bit leaves this process. No window titles or pixels are read.
+// Powering the panel off and back on can leave the display list unchanged.
+// Keep the power notifications separate from the 0/1 coverage replies. The
+// first callback describes the current state, not a wake event.
+typedef struct {
+    HANDLE output;
+    volatile LONG off;
+} DisplayState;
+
+static ULONG CALLBACK DisplayPowerChanged(PVOID context, ULONG type, PVOID setting) {
+    const POWERBROADCAST_SETTING *change = setting;
+    if (type != PBT_POWERSETTINGCHANGE || !change || change->DataLength != sizeof(DWORD) ||
+        !IsEqualGUID(&change->PowerSetting, &GUID_SESSION_DISPLAY_STATUS)) return ERROR_SUCCESS;
+    DisplayState *state = context;
+    DWORD value, written;
+    CopyMemory(&value, change->Data, sizeof(value));
+    if (value > PowerMonitorDim) return ERROR_SUCCESS;
+    LONG off = value == PowerMonitorOff;
+    if (InterlockedExchange(&state->off, off) != off) {
+        const BYTE message = off ? 3 : 2;
+        WriteFile(state->output, &message, 1, &written, NULL);
+    }
+    return ERROR_SUCCESS;
+}
+
+// Only coverage bits and display transitions leave this process.
 int WatchWallpaperVisibility(void) {
     HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     if (GetFileType(input) != FILE_TYPE_PIPE || GetFileType(output) != FILE_TYPE_PIPE) return 1;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    DisplayState state = { .output = output };
+    DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS callback = { DisplayPowerChanged, &state };
+    HPOWERNOTIFY registration = NULL;
+    DWORD status = PowerSettingRegisterNotification(&GUID_SESSION_DISPLAY_STATUS,
+        DEVICE_NOTIFY_CALLBACK, &callback, &registration);
     POINT point;
     while (ReadBytes(input, &point, sizeof(point))) {
         MONITORINFO monitor = { .cbSize = sizeof(monitor) };
@@ -226,6 +259,7 @@ int WatchWallpaperVisibility(void) {
         DWORD written;
         if (!WriteFile(output, &covered, 1, &written, NULL) || written != 1) break;
     }
+    if (status == ERROR_SUCCESS) PowerSettingUnregisterNotification(registration);
     return 0;
 }
 
@@ -303,3 +337,21 @@ done:
     ReleaseSurface(&wall);
     return result;
 }
+
+int RunWallpaperLyrics(void);
+
+int WallpaperCommand(const wchar_t *action) {
+    if (!wcscmp(action, L"/wallpaper")) return RunWallpaper(FALSE);
+    if (!wcscmp(action, L"/wallpaper-still")) return RunWallpaper(TRUE);
+    if (!wcscmp(action, L"/wallpaper-visibility") || !wcscmp(action, L"/wallpaper-events"))
+        return WatchWallpaperVisibility();
+    if (!wcscmp(action, L"/wallpaper-window")) return AttachWallpaper();
+    if (!wcscmp(action, L"/wallpaper-lyrics")) return RunWallpaperLyrics();
+    return 1;
+}
+
+#ifdef APPYA_WALLPAPER_HOST
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR action, int show) {
+    return WallpaperCommand(action);
+}
+#endif

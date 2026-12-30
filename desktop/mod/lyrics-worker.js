@@ -1,7 +1,7 @@
 "use strict";
 
 // Decompression, verification and recognition stay off the player and audio threads.
-// Electron exposes the packaged model as a read-only ASAR directory.
+// The worker reads the local cache or an existing offline ASAR.
 const { parentPort, workerData } = require("node:worker_threads");
 const { availableParallelism, freemem } = require("node:os");
 const { existsSync, readFileSync, statSync } = require("node:fs");
@@ -11,6 +11,7 @@ const { gunzipSync } = require("node:zlib");
 
 const { createNative } = require("./lyrics-native");
 const { createWasm } = require("./lyrics-wasm");
+const { createDetector } = require("./lyrics-detector");
 const { folder, models, assets, executable, warm } = workerData;
 let loading, detector;
 function checked(name) {
@@ -19,7 +20,8 @@ function checked(name) {
     if (name === "silero_vad.onnx.gz" && detector) return detector;
     if (loading?.has(name)) return loading.get(name);
     const [size, hash] = assets[name];
-    const file = path.join(folder, name);
+    const runtime = path.join(__dirname, "tinyasr.wasm");
+    const file = name === "tinyasr.wasm" && existsSync(runtime) ? runtime : path.join(folder, name);
     if (statSync(file).size !== size) throw Error("Unexpected TinyASR file size");
     const bytes = readFileSync(file);
     if (createHash("sha256").update(bytes).digest("hex") !== hash) throw Error("Unexpected TinyASR file");
@@ -54,6 +56,22 @@ async function prepareVerifier(name) {
     }
 }
 
+// The live window and the next track can need different models. Reuse
+// the two existing decoders across interleaved requests. After a genuine
+// switch the previous language expires unless it is used again soon.
+async function activate(name) {
+    if (engine.active && engine.active !== name) {
+        const next = await prepareVerifier(name);
+        if (next) {
+            verifier = engine;
+            engine = next;
+            retire = setTimeout(releaseVerifier, 3000);
+            return;
+        }
+    }
+    await engine.load(name);
+}
+
 // A second, bass-reduced view can expose the voice in a dense mix. Only
 // filter the private 16 kHz analysis buffer. Leave the playback graph alone.
 function highPass(input, coefficient = .7) {
@@ -67,16 +85,21 @@ function highPass(input, coefficient = .7) {
     return output;
 }
 
-async function processFrame({ samples, language, verify }) {
+async function processFrame({ samples, language, partner, name, verify, refine }) {
+    // A still-running client may start this worker during an update.
+    name ??= language === "en" && models[partner] === models.pt ? models.pt : models[language];
     // Only a missing catalog entry needs a second decoding. Use different
     // bass attenuation on the same audio, retaining the original time base.
     // Never count two identical retries of a failed pass as corroboration.
     if (verify) {
         // Both decoders load the same read-only weights. Check and unpack
         // them once, freeing the temporary buffer before inference.
-        const name = models[language];
+        if (engine.active && engine.active !== name) await activate(name);
+        // While the second engine serves a different song, verify both
+        // views in sequence instead of evicting its model on every window.
+        const busy = verifier?.active && verifier.active !== name;
         loading = new Map();
-        const [primary, extra] = await Promise.allSettled([engine.load(name), prepareVerifier(name)]);
+        const [primary, extra] = await Promise.allSettled([engine.load(name), busy ? null : prepareVerifier(name)]);
         loading = null;
         if (primary.status === "rejected") throw primary.reason;
         const filtered = highPass(samples, .94);
@@ -89,7 +112,8 @@ async function processFrame({ samples, language, verify }) {
         const words = first.value;
         return { words, check: words.length ? second.value ?? await engine.recognize(filtered, language) : [] };
     }
-    await engine.load(models[language]);
+    await activate(name);
+    if (refine) return engine.recognize(highPass(samples, .9), language);
     const words = await engine.recognize(samples, language);
     if (words.length) return words;
     return engine.recognize(highPass(samples), language);
@@ -129,4 +153,11 @@ async function start() {
     parentPort.postMessage(engine.backend);
 }
 
-start();
+if (workerData.languageOnly) {
+    const identify = createDetector(checked);
+    parentPort.on("message", ({ samples }) => {
+        const result = identify(samples);
+        parentPort.postMessage({ backend: "tinylid", result });
+    });
+    parentPort.postMessage("tinylid");
+} else start();

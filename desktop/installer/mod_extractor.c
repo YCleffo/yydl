@@ -1,8 +1,11 @@
 #include <windows.h>
+#include <compressapi.h>
 #include <stdio.h>
 #include <stdbool.h>
 #include "mod_extractor.h"
 #include "patcher.h"
+
+#pragma comment(lib, "cabinet.lib")
 
 typedef struct {
     int resourceId;
@@ -18,78 +21,82 @@ static const ResourceMapping MOD_RESOURCES[] = {
     {IDR_WALLPAPER_VIEW_JS, L"wallpaper-view.js"},
     {IDR_WALLPAPER_HTML, L"wallpaper.html"},
     {IDR_LYRICS_WORKER_JS, L"lyrics-worker.js"},
-    {IDR_TINYASR_ASAR, L"tinyasr.asar"},
+    {IDR_TINYASR_RUNTIME, L"tinyasr.wasm"},
+    {IDR_TINYASR_LICENSES, L"TinyASR-LICENSES.txt"},
     {IDR_LYRICS_ENGINE, L"lyrics-engine.exe"},
+    {IDR_WALLPAPER_HOST, L"wallpaper-host.exe"},
 };
 
-static bool ReadResource(HMODULE hMod, int resId, const void **ptr, DWORD *size) {
-    HRSRC hRes = FindResourceW(hMod, MAKEINTRESOURCEW(resId), RT_RCDATA);
-    if (!hRes) return false;
-
-    HGLOBAL hData = LoadResource(hMod, hRes);
-    if (!hData) return false;
-
-    *size = SizeofResource(hMod, hRes);
-    *ptr = LockResource(hData);
-    return *ptr && *size;
-}
-
-// Compare only the shipped files. User preferences and the session live separately.
-bool ModFilesMatch(const wchar_t *targetDir) {
-    HMODULE module = GetModuleHandleW(NULL);
-    for (size_t i = 0; i < ARRAYSIZE(MOD_RESOURCES); i++) {
-        wchar_t path[MAX_PATH];
-        const void *ptr;
-        DWORD size;
-        if (!ReadResource(module, MOD_RESOURCES[i].resourceId, &ptr, &size) ||
-            swprintf_s(path, MAX_PATH, L"%s\\%s", targetDir, MOD_RESOURCES[i].filename) <= 0) return false;
-        HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-        if (file == INVALID_HANDLE_VALUE) return false;
-        LARGE_INTEGER length;
-        bool matches = GetFileSizeEx(file, &length) && length.QuadPart == size;
-        BYTE buffer[8192];
-        for (DWORD offset = 0; matches && offset < size;) {
-            DWORD count = min(size - offset, (DWORD)sizeof(buffer)), actual = 0;
-            matches = ReadFile(file, buffer, count, &actual, NULL) && actual == count &&
-                memcmp(buffer, (const BYTE *)ptr + offset, count) == 0;
-            offset += count;
-        }
-        CloseHandle(file);
-        if (!matches) return false;
+static bool FileMatches(const wchar_t *path, const BYTE *data, DWORD size) {
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER length;
+    bool matches = GetFileSizeEx(file, &length) && length.QuadPart == size;
+    BYTE buffer[16384];
+    for (DWORD offset = 0; matches && offset < size;) {
+        DWORD count = min(size - offset, (DWORD)sizeof(buffer)), actual = 0;
+        matches = ReadFile(file, buffer, count, &actual, NULL) && actual == count &&
+            memcmp(buffer, data + offset, count) == 0;
+        offset += count;
     }
-    return true;
+    CloseHandle(file);
+    return matches;
 }
 
-static bool ExtractSingleResource(HMODULE hMod, int resId, const wchar_t *destPath) {
-    const void *ptr;
-    DWORD size;
-    if (!ReadResource(hMod, resId, &ptr, &size)) return false;
+static bool ReplaceResource(const wchar_t *folder, const wchar_t *path, const BYTE *data, DWORD size) {
+    wchar_t temp[MAX_PATH];
+    if (!GetTempFileNameW(folder, L"aya", 0, temp)) return false;
+    HANDLE file = CreateFileW(temp, GENERIC_WRITE, 0, NULL, TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    bool ok = false;
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        ok = WriteFile(file, data, size, &written, NULL) && written == size;
+        if (!CloseHandle(file)) ok = false;
+    }
+    if (ok && MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    DeleteFileW(temp);
+    return false;
+}
 
-    HANDLE hFile = CreateFileW(destPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hFile == INVALID_HANDLE_VALUE) return false;
+// Keep optional language files and matching binaries untouched on repair.
+static bool ProcessResource(const wchar_t *folder, ResourceMapping item, bool install) {
+    wchar_t path[MAX_PATH];
+    if (swprintf_s(path, MAX_PATH, L"%s\\%s", folder, item.filename) <= 0) return false;
+    HMODULE module = GetModuleHandleW(NULL);
+    HRSRC res = FindResourceW(module, MAKEINTRESOURCEW(item.resourceId), RT_RCDATA);
+    if (!res) return false;
+    HGLOBAL packed = LoadResource(module, res);
+    DWORD length = SizeofResource(module, res);
+    void *bytes = packed ? LockResource(packed) : NULL;
+    DECOMPRESSOR_HANDLE codec = NULL;
+    if (!bytes || !length || !CreateDecompressor(COMPRESS_ALGORITHM_LZMS, NULL, &codec)) return false;
+    SIZE_T size = 0, actual = 0;
+    bool ok = false;
+    if (!Decompress(codec, bytes, length, NULL, 0, &size) &&
+        GetLastError() == ERROR_INSUFFICIENT_BUFFER && size && size <= 16 * 1024 * 1024) {
+        BYTE *data = malloc(size);
+        if (data && Decompress(codec, bytes, length, data, size, &actual) && actual == size) {
+            ok = FileMatches(path, data, (DWORD)size);
+            if (!ok && install) ok = ReplaceResource(folder, path, data, (DWORD)size);
+        }
+        free(data);
+    }
+    CloseDecompressor(codec);
+    return ok;
+}
 
-    DWORD written = 0;
-    BOOL ok = WriteFile(hFile, ptr, size, &written, NULL);
-    CloseHandle(hFile);
-
-    return ok && (written == size);
+bool ModFilesMatch(const wchar_t *targetDir) {
+    if (!targetDir) return false;
+    for (size_t i = 0; i < ARRAYSIZE(MOD_RESOURCES); i++)
+        if (!ProcessResource(targetDir, MOD_RESOURCES[i], false)) return false;
+    return true;
 }
 
 bool ExtractModFiles(const wchar_t *targetDir) {
     if (!targetDir) return false;
-
     EnsureDirectoryRecursive(targetDir);
-
-    HMODULE hMod = GetModuleHandleW(NULL);
-    size_t count = sizeof(MOD_RESOURCES) / sizeof(MOD_RESOURCES[0]);
-
-    for (size_t i = 0; i < count; i++) {
-        wchar_t destFile[MAX_PATH];
-        swprintf_s(destFile, MAX_PATH, L"%s\\%s", targetDir, MOD_RESOURCES[i].filename);
-        if (!ExtractSingleResource(hMod, MOD_RESOURCES[i].resourceId, destFile)) {
-            return false;
-        }
-    }
+    for (size_t i = 0; i < ARRAYSIZE(MOD_RESOURCES); i++)
+        if (!ProcessResource(targetDir, MOD_RESOURCES[i], true)) return false;
 
     // Remove files from earlier versions only after all new resources are in place.
     const wchar_t *obsolete[] = {

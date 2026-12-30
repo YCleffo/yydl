@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     numberingTracks: true,
     externalLyrics: true,
     lyricsAnalysis: true,
+    lyricsBeforePlay: true,
     wallpaper: false,
     wallpaperAutoPause: true,
     wallpaperScreens: Object.freeze([]),
@@ -106,6 +107,7 @@ class StorageManager {
                     if (typeof sanitized.numberingTracks !== "boolean") sanitized.numberingTracks = DEFAULT_SETTINGS.numberingTracks;
                     sanitized.externalLyrics = sanitized.externalLyrics !== false;
                     sanitized.lyricsAnalysis = sanitized.lyricsAnalysis !== false;
+                    sanitized.lyricsBeforePlay = sanitized.lyricsBeforePlay !== false;
                     sanitized.wallpaper = sanitized.wallpaper === true;
                     sanitized.wallpaperAutoPause = sanitized.wallpaperAutoPause !== false;
                     sanitized.wallpaperScreens = readWallpaperScreens(sanitized.wallpaperScreens);
@@ -137,7 +139,7 @@ class StorageManager {
                 }
             } else if (key === "wallpaperScreens") {
                 current[key] = readWallpaperScreens(val);
-            } else if (key === "wallpaper" || key === "wallpaperAutoPause" || key === "externalLyrics" || key === "lyricsAnalysis") {
+            } else if (["wallpaper", "wallpaperAutoPause", "externalLyrics", "lyricsAnalysis", "lyricsBeforePlay"].includes(key)) {
                 current[key] = val === true;
             } else if (key === "numberingTracks") {
                 current[key] = Boolean(val);

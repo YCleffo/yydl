@@ -6,6 +6,44 @@ const sampleRate = 16000;
 const maxBytes = 48 * 1024 * 1024;
 const maxDuration = 600;
 const { validLanguage } = require("./lyrics-models");
+const { groupPhrases } = require("./lyrics-repeats");
+
+// Look for isolated passages, not beats. This only supplies shorter *input*
+// windows for a retry. Silence boundaries alone are never lyric timings.
+function findPhrases(audio) {
+    const left = audio.getChannelData(0);
+    const right = audio.numberOfChannels === 2 ? audio.getChannelData(1) : null;
+    const step = sampleRate / 50;
+    const power = new Float32Array(Math.floor(left.length / step));
+    let previous = 0, y = 0;
+    for (let i = 0; i < power.length; i++) {
+        let sum = 0;
+        for (let j = i * step; j < (i + 1) * step; j++) {
+            const sample = right ? .5 * (left[j] + right[j]) : left[j];
+            y = .92 * (y + sample - previous);
+            previous = sample;
+            sum += y * y;
+        }
+        power[i] = sum / step;
+    }
+    const levels = power.slice().sort();
+    const floor = levels[Math.floor(levels.length * .15)];
+    const speech = levels[Math.floor(levels.length * .92)];
+    if (!(speech > Math.max(.00001, floor * 12))) return [];
+    const threshold = Math.max(.000003, floor * 4, speech * .008);
+    const regions = [];
+    let start, end;
+    for (let i = 0; i <= power.length; i++) {
+        if (power[i] >= threshold) {
+            start ??= i;
+            end = i + 1;
+        } else if (start != null && (i === power.length || i - end >= 18)) {
+            if (end - start >= 27 && end - start <= 350) regions.push([start / 50, end / 50]);
+            start = undefined;
+        }
+    }
+    return groupPhrases(regions, left, right);
+}
 
 // A complete, local object URL can already be available in the player.
 // Only read its in-memory bytes. Never follow an HTTP source or redirect.
@@ -22,7 +60,7 @@ async function readObjectUrl(url) {
     return bytes.byteLength === length ? bytes : null;
 }
 
-async function analyzeBuffer(audio, language, recognize, report, start = 0, span = Infinity, verify = false) {
+async function analyzeBuffer(audio, language, recognize, report, start = 0, span = Infinity, verify = false, refine = false, detect = false) {
     if (audio.sampleRate !== sampleRate || ![1, 2].includes(audio.numberOfChannels)) return false;
     const left = audio.getChannelData(0);
     const right = audio.numberOfChannels === 2 ? audio.getChannelData(1) : null;
@@ -38,14 +76,30 @@ async function analyzeBuffer(audio, language, recognize, report, start = 0, span
             if (right) pcm[i] = (pcm[i] + right[offset + i]) * .5;
             peak = Math.max(peak, Math.abs(pcm[i]));
         }
-        const result = peak < .003 ? [] : await recognize({ pcm: pcm.buffer, language, verify });
+        const result = peak < .003 ? [] : await recognize({ pcm: pcm.buffer, language, verify,
+            ...(refine && { refine }), ...(detect && { detect: true }) });
         const words = Array.isArray(result) ? result : result?.words;
         if (!Array.isArray(words) || (verify && words.length && !Array.isArray(result.check))) return false;
         if (!report(words, offset / sampleRate, (end - offset) / sampleRate,
-            Math.floor(end * 100 / left.length), language, result.check)) return false;
+            Math.floor(end * 100 / left.length), language, result.check, undefined, result.detected)) return false;
         if (end === limit) break;
     }
     return true;
+}
+
+// Only a short isolated gap may need this pass. Resample the private mono
+// analysis copy and convert word times back to the original media clock.
+async function slowReading(recognize, frame) {
+    const rate = .92, source = new Float32Array(frame.pcm);
+    const copy = new Float32Array(Math.round(source.length / rate));
+    for (let i = 0; i < copy.length; i++) {
+        const t = i * rate, j = Math.floor(t), f = t - j;
+        copy[i] = source[j] * (1 - f) + (source[j + 1] || 0) * f;
+    }
+    const result = await recognize({ ...frame, pcm: copy.buffer });
+    const scale = words => words?.map(w => ({ ...w, start: w.start * rate, end: w.end * rate }));
+    if (!result || Array.isArray(result)) return scale(result);
+    return { ...result, words: scale(result.words), check: scale(result.check) };
 }
 
 function createAudioAnalyzer(read, recognize) {
@@ -93,13 +147,21 @@ function createAudioAnalyzer(read, recognize) {
                 if (!bytes?.byteLength || bytes.byteLength > maxBytes || job.cancelled || !report()) return false;
                 audio = await decode(bytes);
             }
-            if (!matches(audio, duration) || job.cancelled || !report([], start, 0, 0)) return false;
+            if (!matches(audio, duration) || job.cancelled) return false;
+            // A late text can replace the timing job while the file decodes.
+            // The audio still belongs to the same ID and duration.
             remember(id, audio);
+            if (!report([], start, 0, 0)) return false;
+            if (request.phrases && !report([], start, 0, 0, language, null, findPhrases(audio))) return false;
             // Two overlapping windows. Include a very short remainder instead
             // of scheduling a separate pass for it at the end of a recording.
-            const span = audio.duration - start <= 16 ? 16 : 14;
-            return await analyzeBuffer(audio, language, recognize,
-                (...args) => !job.cancelled && report(...args), start, span, request.verify === true);
+            const span = Number.isFinite(request.span) && request.span >= .5 && request.span <= 8
+                ? request.span : audio.duration - start <= 16 ? 16 : 14;
+            const decodeFrame = request.slow === true && span <= 7.3
+                ? frame => slowReading(recognize, frame) : recognize;
+            return await analyzeBuffer(audio, language, decodeFrame,
+                (...args) => !job.cancelled && report(...args), start, span, request.verify === true, request.refine === true,
+                request.detect === true);
         } finally { active = null; }
     }
     analyze.clear = clear;
@@ -121,4 +183,4 @@ function createAudioAnalyzer(read, recognize) {
     return analyze;
 }
 
-module.exports = { createAudioAnalyzer, analyzeBuffer, maxBytes };
+module.exports = { createAudioAnalyzer, analyzeBuffer, findPhrases, maxBytes };

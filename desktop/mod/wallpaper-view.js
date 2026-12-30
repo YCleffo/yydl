@@ -790,14 +790,17 @@ function lyricIndex(lines, position) {
         if (lines[mid].fromSec <= position) lo = mid + 1;
         else hi = mid;
     }
+    while (lines[lo - 1]?.seekOnly) lo--;
     return lo - 1;
 }
 
 function nextLyricTime(lines, index) {
+    while (lines[index + 1]?.seekOnly) index++;
     return lines[index + 1]?.fromSec ?? Infinity;
 }
 
 function introTime(lines, position) {
+    if (lines[0]?.seekOnly) return "";
     const left = Math.ceil(lines[0]?.fromSec - position);
     return left > 0 ? formatTime(left) : "";
 }
@@ -813,7 +816,7 @@ function lyricWindow(lines, index, countdown = "") {
 const samePhrase = (a, b) => a?.text === b?.text && a?.reading === b?.reading;
 function sameLyrics(a, b) {
     return a === b || (a?.length === b?.length &&
-        a?.every((line, i) => line.fromSec === b[i].fromSec && samePhrase(line, b[i])));
+        a?.every((line, i) => line.fromSec === b[i].fromSec && line.seekOnly === b[i].seekOnly && samePhrase(line, b[i])));
 }
 
 // One fixed viewport, one transform per step. Only the text inside a slot can shrink.
@@ -1159,7 +1162,7 @@ function createView(doc, motion = createMotion(doc)) {
         if (time.textContent !== value) time.textContent = value;
         // Start the incoming line during the highlight transition. Keep the
         // countdown, slider, paused frame and explicit seeks on media time.
-        const lead = !jump && track.playing && track.lyricsProvider && !track.untimed &&
+        const lead = !jump && track.playing && track.lyricsProvider && !track.estimated && !track.untimed &&
             lines[0]?.fromSec <= position && !motion.skipTransition ? .18 * track.speed : 0;
         const next = strip.show(position + lead, track, jump);
         if (track.duration && position >= track.duration) {
@@ -1209,8 +1212,7 @@ function createView(doc, motion = createMotion(doc)) {
             if (changed && track) animateTrackHeading(title, artist, direction, motion);
             const credit = byId("lyrics-credit");
             credit.hidden = !data.lyricsProvider || motion.lyrics === false;
-            const timing = data.untimed ? " · без меток времени" : data.approximate ? " · время примерное"
-                : data.estimated ? " · время AppYa" : "";
+            const timing = data.untimed ? " · без меток времени" : data.estimated ? " · метки AppYa" : "";
             credit.textContent = credit.hidden ? "" : data.lyricsProvider + timing;
             if (changed || showLyrics !== motion.lyrics || showCountdown !== motion.countdown ||
                 track.hasLyrics !== data.hasLyrics || track.text !== data.text || track.untimed !== data.untimed ||
@@ -1314,6 +1316,13 @@ if (typeof document === "undefined" && typeof module !== "undefined") {
         const light = createLiquid(document.getElementById("liquid"), motion);
         const draw = query.get("view") === "clock" ? createClock(document, motion) : createView(document, motion);
         const navigate = query.get("view") !== "clock" && createLyricNavigation(document, ipcRenderer, motion);
+        // A renderer can still receive IPC after its compositor has stopped.
+        // Acknowledge a real animation frame, without capturing any pixels.
+        ipcRenderer.on("appya:wallpaper:ping", () => {
+            requestAnimationFrame(() => {
+                if (!motion.paused) ipcRenderer.send("appya:wallpaper:alive");
+            });
+        });
         let presented = false;
         bindWallpaper(document, ipcRenderer, motion, light, data => {
             draw(data);

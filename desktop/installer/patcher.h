@@ -57,6 +57,9 @@ typedef struct {
     wchar_t statePath[MAX_PATH];
 
     wchar_t appVersion[VERSION_STR_LEN];
+    wchar_t modVersion[VERSION_STR_LEN];
+    wchar_t modBuild[VERSION_STR_LEN];
+    bool clientUpdated;
     char originalSha256[SHA256_HEX_LEN];
     char currentSha256[SHA256_HEX_LEN];
     char patchedSha256[SHA256_HEX_LEN];

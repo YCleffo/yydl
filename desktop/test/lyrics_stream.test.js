@@ -271,6 +271,77 @@ test("a queued recording keeps scanning past silence and stops when every line i
     assert.equal(timing.value.untimed, false);
 });
 
+test("a partial file gets a shifted language pass, a bounded targeted retry, then a live chance in the remaining gap", async () => {
+    const song = { ...track, title: "Study", duration: 20, playing: false, position: 0 };
+    const text = ["Hoje eu quero uma casa perto da rua e não tenho muito tempo",
+        "She needs this book for her new project", "Outra vez na estrada"];
+    const source = { estimated: true, exactCredits: true, lines: text.map((s, i) => ({ text: s, fromSec: 7 * i })) };
+    for (const manual of [false, true]) {
+        const t = createTiming(song, source);
+        const draft = createTranscript(song, manual ? "pt" : undefined);
+        draft.align(t);
+        const jobs = [];
+        const prepare = createLocalAnalyzer({
+            async analyzeLyricsAudio(request, report) {
+                jobs.push([request.start, request.language, request.refine, request.span]);
+                if (request.phrases) report([], 0, 0, 0, request.language, null, [[1, 4], [8, 10], [15, 17]]);
+                if (request.refine !== undefined) {
+                    if (request.language === "en" && !request.span) report(words(text[1]), 7, 5, 60, "en");
+                    return true;
+                }
+                if (!request.start) {
+                    report(words(text[0]), 0, 8, 40, "pt");
+                    report([], 6, 8, 70, "pt");
+                } else report([], 12, 8, 100, "pt");
+                return true;
+            },
+        });
+        await prepare(song, draft, () => true);
+        assert.equal(draft.scanned, true);
+        assert.equal(draft.checked, song.duration, "retries cannot inflate the duration");
+        assert.deepEqual(jobs.slice(0, 2).map(row => row.slice(0, 2)), [[0, "pt"], [12, "pt"]]);
+        assert.deepEqual(jobs.slice(2, 4).map(row => row.slice(0, 3)),
+            [0, 9].map(start => [start, manual ? "pt" : "en", manual]));
+        assert.ok(jobs.slice(4).every(([start, , , span]) => start > 4 && span > .5 && span < 8));
+        assert.equal(jobs.length, 6);
+        assert.deepEqual(t.marks.map(m => m[0]), manual ? [0] : [0, 1]);
+        assert.equal(needsLive(draft, 2), manual);
+        assert.equal(needsLive(draft, 16), true);
+        await prepare(song, draft, () => true);
+        assert.equal(jobs.length, 6);
+        t.mark(2, 15);
+        assert.equal(needsLive(draft, 16), false);
+    }
+});
+
+test("switching the text during review invalidates its in-flight language and window plan", async () => {
+    const song = { ...track, title: "Пример", duration: 8 };
+    const draft = createTranscript(song, "ru");
+    const original = createTiming(song, result(correct, "original", true));
+    draft.align(original);
+    const pending = Promise.withResolvers();
+    let review, attempts = 0;
+    const prepare = createLocalAnalyzer({ async analyzeLyricsAudio(req, report) {
+        attempts++;
+        if (req.refine) {
+            review = report;
+            return pending.promise;
+        }
+        report(attempts === 1 ? [] : words("Совсем другой пример"), 0, 8, 100, "ru");
+        return true;
+    } });
+    const old = prepare(song, draft, () => true);
+    await flush();
+    const next = createTiming(song, result("Совсем другой пример", "next", true));
+    draft.align(next);
+    const latest = prepare(song, draft, () => true);
+    assert.equal(review(words(correct), 0, 8, 100, "ru"), false);
+    pending.resolve(true);
+    await Promise.all([old, latest]);
+    assert.equal(attempts, 3);
+    assert.ok(next.complete && !original.marks.length);
+});
+
 test("rejection skips the same words with different timing, punctuation, and IDs and never sends the reference", async () => {
     const record = { trackName: track.title, artistName: track.artist, duration: track.duration, hasSyncedLyrics: true };
     const seen = [];
@@ -454,6 +525,7 @@ test("a mislabeled synced mashup stays out of both views and live words verify t
     assert.equal(lookup.unverified, true);
     assert.equal(views.at(-1), null);
     const draft = lookup.draft;
+    draft.observeVoice("ru", words(correct), null, 0);
     draft.match(words(correct + " ускоренная проверка нового номера помогает избежать ошибки"), 0, 7, "ru");
     t.mock.timers.tick(250);
     assert.equal(views.at(-1), null);
@@ -477,6 +549,7 @@ test("a slow first catalog request for a mashup cannot flash a single provisiona
     const response = Promise.withResolvers();
     const player = fixture(t, [response.promise]);
     await flush();
+    player.lookup.draft.observeVoice("ru", words(correct), null, 0);
     player.lookup.draft.match(words("Случайная короткая догадка"), 0, 4, "ru");
     t.mock.timers.tick(250);
     assert.equal(player.views.at(-1), null);
@@ -492,6 +565,7 @@ test("a tentative intro guess cannot flash while the catalog is being checked", 
     const player = fixture(t, [result(correct, "opening", true)]);
     await flush();
     const { lookup, views, wallpapers } = player;
+    lookup.draft.observeVoice("ru", words(correct), null, 0);
     lookup.draft.match(words("Случайная короткая догадка"), 0, 4, "ru");
     t.mock.timers.tick(250);
     assert.equal(views.at(-1), null);
@@ -631,6 +705,55 @@ test("speech recognition starts directly, then a manual language change reuses t
     sample();
 });
 
+test("the first English phrase can timestamp a trusted reference without waiting for two decoder windows", () => {
+    const song = { ...track, title: "The first exercise" };
+    const text = "We see the train";
+    const timing = createTiming(song, { ...result(text, "exact", true), exactCredits: true });
+    const draft = createTranscript(song);
+    draft.align(timing);
+    assert.equal(draft.language, "en");
+    draft.match(words(text), 0, 4, "en");
+    assert.equal(timing.marks[0][1], 1);
+    assert.equal(draft.confirmed, false);
+    assert.equal(draft.value, null, "timing against known lyrics never publishes a generated text");
+});
+
+test("the live listener tries both verse languages in overlapping windows and respects a manual override", async () => {
+    const song = { ...track, title: "Mixed exercise" };
+    const texts = ["Hoje eu quero uma casa perto da rua e não tenho muito tempo", "She needs this book for her new project"];
+    const reference = { provider: "LRCLIB", estimated: true, exactCredits: true,
+        lines: texts.map((text, i) => ({ text, fromSec: i * 3 })) };
+    for (const selection of [undefined, "pt"]) {
+        const ctx = { sampleRate: 48000, currentTime: 0, state: "running",
+            createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.05) }) };
+        const audio = { __appYaSourceNode: { context: ctx, connect() {}, disconnect() {} } };
+        const draft = createTranscript(song, selection);
+        const timing = createTiming(song, reference);
+        draft.align(timing);
+        const frames = [];
+        const sample = createSampler({ recognizeLyrics: async ({ language, partner }) => {
+            frames.push([language, partner]);
+            return language === "en" ? words(texts[1]) : [];
+        } });
+        for (let i = 0; i <= 20; i++) {
+            ctx.currentTime = i * .25;
+            sample({ ...song, playing: true, position: ctx.currentTime }, audio, draft);
+            await flush();
+        }
+        assert.ok(frames.length >= 4);
+        if (selection) {
+            assert.ok(frames.every(([code]) => code === "pt"));
+            assert.equal(timing.marks.length, 0);
+        } else {
+            assert.deepEqual(frames[0], ["pt", "en"]);
+            assert.deepEqual(frames.at(-1), ["en", "pt"]);
+            assert.equal(timing.marks[0][0], 1);
+            assert.equal(draft.heard, false, "the alternate decoding is timing evidence only");
+        }
+        sample();
+    }
+});
+
 test("a long intro checks for new voice every 750 ms without double counting it", async () => {
     const ctx = { sampleRate: 48000, currentTime: 0, state: "running",
         createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.03) }) };
@@ -680,7 +803,8 @@ test("an ordinary media element shares one passive stream between recognition an
         if (old) globalThis.AudioContext = old;
         else delete globalThis.AudioContext;
     });
-    let captures = 0, closed = 0, stopped = 0, context, frames = 0, settings;
+    let captures = 0, closed = 0, stopped = 0, context, settings;
+    const frames = [];
     globalThis.AudioContext = class {
         constructor() { context = this; }
         state = "running";
@@ -707,7 +831,7 @@ test("an ordinary media element shares one passive stream between recognition an
         getSettings: async () => ({ wallpaper: true }),
         onSettingsChanged(fn) { settings = fn; },
         lookupLyrics: async () => ({ ...result(correct, "hit", true), exactCredits: true }),
-        recognizeLyrics: async () => { frames++; return words(correct); },
+        recognizeLyrics: async frame => { frames.push(frame.pcm.byteLength / 64000); return words(correct); },
         sendWallpaper: msg => updates.push(msg),
     }, { querySelector: () => bar, addEventListener() {}, removeEventListener() {} });
     await flush();
@@ -717,7 +841,7 @@ test("an ordinary media element shares one passive stream between recognition an
         await flush();
     }
     assert.equal(captures, 1);
-    assert.equal(frames, 1);
+    assert.deepEqual(frames, [1.5, 2], "the early probe preserves the full first window on the same tap");
     assert.ok(updates.some(msg => msg.levels?.length === 3));
     assert.equal(updates.find(msg => msg.lyrics)?.lyrics.lines[0].text, correct);
     root.sonataState.isPlaying = false;

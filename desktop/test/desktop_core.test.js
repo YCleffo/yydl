@@ -1152,11 +1152,11 @@ test("session survives AppYa sign-out and document injection retries only failed
 		calls.push("script");
 		if (calls.length === 3) throw new Error("simulated transient failure");
 	};
-	attachDocument(contents, { styles: __filename, equalizer: __filename, renderer: __filename });
+	const inject = attachDocument(contents, { styles: __filename, equalizer: __filename, renderer: __filename });
 	const load = async () => {
 		contents.emit("dom-ready");
 		contents.emit("did-finish-load");
-		await new Promise(setImmediate);
+		await inject();
 	};
 	await load();
 	assert.deepEqual(calls, ["css", "script", "script", "script"]);
@@ -1166,4 +1166,9 @@ test("session survives AppYa sign-out and document injection retries only failed
 	contents.emit("did-start-navigation", {}, "", false, true);
 	await load();
 	assert.deepEqual(calls.slice(4), ["css", "script", "script"]);
+	contents.emit("did-start-navigation", {}, "", false, true);
+	const pending = inject();
+	contents.emit("did-start-navigation", {}, "", false, true);
+	await pending;
+	assert.equal(calls.length, 7, "a late async read cannot inject into a new document");
 });

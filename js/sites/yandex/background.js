@@ -1,5 +1,8 @@
 (() => {
-	const YANDEX_PAGE_SCRIPTS =
+	// The checkout manifest loads this worker as source. Its MAIN-world
+	// entry still needs the compiled UI factory used by the release.
+	const checkout = globalThis.chrome?.runtime?.getManifest?.()?.background?.service_worker === "js/service_worker.js";
+	const YANDEX_PAGE_SCRIPTS = checkout ? ["dist/chrome/assets/page-yandex.js"] :
 		globalThis.appYaSourceCatalog?.find((source) => source.id === "yandex")
 			?.pageScripts || [];
 	const core = globalThis.appYaCore;
@@ -171,6 +174,10 @@
 				tabId: sender?.tab?.id,
 			});
 			if (!chrome.scripting) return true;
+			if (checkout) chrome.scripting.insertCSS({
+				target: { tabId: sender.tab.id },
+				files: ["build/ui/yandex.css"],
+			}).catch(console.error);
 			chrome.storage.local
 				.get("app_setting")
 				.then((store) => {

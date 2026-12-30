@@ -36,12 +36,13 @@ function createWasm(checked) {
     }
 
     function recognize(input, length, language) {
-        const code = copy(Buffer.from(language + "\0"));
+        const tag = Buffer.from(language + "\0");
+        const code = copy(tag);
         const error = api.tinyasr_alloc(512);
         const file = api.tinyasr_file_new(model, code, 1, error, 512);
-        api.tinyasr_dealloc(code, 3);
+        api.tinyasr_dealloc(code, tag.length);
         api.tinyasr_dealloc(error, 512);
-        if (!file) return [];
+        if (!file) throw Error("TinyASR could not start the selected decoder");
         try {
             api.tinyasr_file_push(file, input, length);
             api.tinyasr_file_finish(file);

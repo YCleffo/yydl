@@ -49,12 +49,17 @@ const status = computed(() => !account ? "Проверяем вход…" : acco
         <section class="appYa-section">
             <h2><AppIcon name="lyrics" :size="21" /> Тексты песен</h2>
             <AppSwitch id="appya-lyrics-check" label="Искать недостающие тексты" :model-value="settings.externalLyrics !== false"
-                       hint="Искать по названию и исполнителю в LRCLIB, Lyricsify, TxTsong.ru, Песни.net, MySongs, Lyricsnet и lyrics.ovh."
+                       hint="Если Яндекс не дал текст, искать слова и метки по названию и исполнителю в интернет-каталогах."
                        @update:model-value="$emit('save', { externalLyrics: $event })" />
             <AppSwitch id="appya-asr-model" label="Синхронизация и анализ записи" :disabled="settings.externalLyrics === false"
                        :model-value="settings.lyricsAnalysis !== false"
-                       hint="TinyASR уточняет время строк. Если поиск ничего не нашёл, текст появится только после проверки всей записи и совпадения двух расшифровок. Звук остаётся на компьютере."
+                       hint="AppYa показывает текст Яндекса сразу. Для строк без времени анализирует вокал и готовит очередь в фоне. Звук остаётся на компьютере."
                        @update:model-value="$emit('save', { lyricsAnalysis: $event })" />
+            <AppSwitch id="appya-lyrics-before-play" label="Готовить текст до старта"
+                       :disabled="settings.externalLyrics === false || settings.lyricsAnalysis === false"
+                       :model-value="settings.lyricsBeforePlay !== false"
+                       hint="Пока идёт поиск текста, плеер молчит. Если есть полная запись, AppYa заранее сверит метки с вокалом. Затем громкость плавно нарастёт."
+                       @update:model-value="$emit('save', { lyricsBeforePlay: $event })" />
         </section>
         <section class="appYa-section">
             <h2><AppIcon name="download" :size="21" /> Загрузки</h2>

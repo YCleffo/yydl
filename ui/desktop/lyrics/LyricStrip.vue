@@ -19,15 +19,44 @@ const emit = defineEmits(["expand"]);
 const strip = useTemplateRef("strip");
 const manual = ref(false);
 const error = ref("");
-let observer, request = 0;
+let observer, motion, request = 0;
+
+function centeredTop(view, row) {
+    return row ? Math.max(0, row.offsetTop + (row.offsetHeight - view.clientHeight) / 2) : 0;
+}
+
+function stopMotion() {
+    if (!motion) return;
+    cancelAnimationFrame(motion.frame);
+    motion = null;
+}
 
 function center(immediate) {
     const view = strip.value;
     if (manual.value || !view?.clientHeight || (props.mini && !props.expanded)) return;
-    const row = view.querySelector(props.active < 0 ? ".appYa-lyric-dots" : "[aria-current=true]");
+    const row = view.querySelector(props.active < 0 && !props.mini ? "[data-row='0']" : "[aria-current=true]");
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const top = row ? row.offsetTop + row.offsetHeight / 2 - view.clientHeight * .48 : 0;
-    view.scrollTo({ top: Math.max(0, top), behavior: immediate || reduce ? "instant" : "smooth" });
+    const top = Math.min(centeredTop(view, row), Math.max(0, view.scrollHeight - view.clientHeight));
+    if (!immediate && motion?.top === top) return;
+    stopMotion();
+    const from = view.scrollTop;
+    if (immediate || reduce || Math.abs(top - from) < 1) {
+        view.scrollTop = top;
+        return;
+    }
+    // A new timing object can arrive every few frames. Keep the animation
+    // alive for the same destination, or retarget from the current pixel.
+    const duration = props.mini ? 300 : 390;
+    const start = performance.now();
+    const run = motion = { top };
+    function step(now) {
+        if (motion !== run) return;
+        const t = Math.min(1, Math.max(0, (now - start) / duration));
+        view.scrollTop = from + (top - from) * (t * t * (3 - 2 * t));
+        if (t < 1) run.frame = requestAnimationFrame(step);
+        else motion = null;
+    }
+    run.frame = requestAnimationFrame(step);
 }
 
 function resume() {
@@ -45,9 +74,7 @@ function explore() {
         });
         return;
     }
-    // A native smooth scroll can still be in flight on the first wheel event.
-    const view = strip.value;
-    view.scrollTo({ top: view.scrollTop, behavior: "instant" });
+    stopMotion();
     manual.value = true;
 }
 
@@ -70,7 +97,7 @@ function navigate(event) {
         if (!row) return;
         row.focus({ preventScroll: true });
         const view = strip.value;
-        view.scrollTop = row.offsetTop + row.offsetHeight / 2 - view.clientHeight * .48;
+        view.scrollTop = centeredTop(view, row);
     });
 }
 
@@ -93,13 +120,13 @@ async function go(index) {
 }
 
 watch(() => [props.active, props.trackId, props.expanded, props.lyrics, props.reading],
-    ([index, id, open], [previous, oldId, wasOpen]) => {
+    ([, id, open], [, oldId, wasOpen]) => {
         if (id !== oldId || open !== wasOpen) {
             request++;
             manual.value = false;
             error.value = "";
         }
-        center(props.jump || open !== wasOpen || id !== oldId || Math.abs(previous - index) > 1);
+        center(props.jump || open !== wasOpen || id !== oldId);
     }, { flush: "post" });
 
 onMounted(() => {
@@ -109,6 +136,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
     request++;
+    stopMotion();
     observer?.disconnect();
 });
 defineExpose({ manual, resume, error });
@@ -119,14 +147,13 @@ defineExpose({ manual, resume, error });
          role="region" aria-label="Строки песни" @wheel.stop.passive="explore" @touchmove.stop.passive="explore"
          @pointerdown.self="explore" @keydown="navigate">
         <template v-if="lyrics?.lines.length">
-            <div v-if="!mini && (lyrics.untimed || lyrics.lines[0].fromSec > 0)" class="appYa-lyric-dots"
-                 :aria-current="!lyrics.untimed && active < 0 ? 'true' : null"
-                 :aria-label="lyrics.untimed ? 'Ожидание метки' : 'Вступление'">
+            <div v-if="!mini && !lyrics.untimed && lyrics.lines[0].fromSec > 0" class="appYa-lyric-dots"
+                 :aria-current="active < 0 ? 'true' : null" aria-label="Вступление">
                 <i v-for="i in 4" :key="i"></i>
             </div>
             <div v-if="mini && active < 0 && !lyrics.untimed" class="appYa-mini-intro" aria-current="true">{{ intro }}</div>
             <button v-for="(line, index) in lyrics.lines" :key="index"
-                    :class="[mini ? 'appYa-mini-line' : 'appYa-lyric-line', { 'appYa-lyrics-preview': mini && lyrics.untimed && !index }]"
+                    :class="[mini ? 'appYa-mini-line' : 'appYa-lyric-line', { 'appYa-lyrics-preview': lyrics.untimed && !index }]"
                     :data-row="index" :title="title(line)" :aria-current="index === active ? 'true' : null"
                     :tabindex="index === Math.max(0, active) ? 0 : -1" :disabled="!seek || !Number.isFinite(line.fromSec)"
                     dir="auto" type="button" @click.stop="go(index)">

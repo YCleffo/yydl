@@ -50,7 +50,7 @@ module.exports = [
         },
     },
     {
-        files: ["js/**/*.js", "ui/injected/**/*.js", "desktop/mod/{renderer,taskbar-player,wallpaper-player,wallpaper-view,lyrics-panel,lyrics-timing,lyrics-local}.js"],
+        files: ["js/**/*.js", "ui/injected/**/*.js", "desktop/mod/{renderer,taskbar-player,wallpaper-player,wallpaper-view,lyrics-panel,lyrics-timing,lyrics-local,lyrics-repeats}.js"],
         languageOptions: {
             sourceType: "script",
             globals: {

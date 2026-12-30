@@ -29,12 +29,7 @@ const message = ref("");
 const progress = shallowRef({});
 const choosing = ref(false);
 const fileError = ref("");
-const progressProps = computed(() => ({
-    ...progress.value,
-    choose: progress.value.canChoose && host.chooseAudio ? chooseAudio : undefined,
-    choosing: choosing.value,
-    error: fileError.value,
-}));
+const progressProps = computed(() => ({ ...progress.value, error: fileError.value }));
 const refresh = shallowRef(null);
 const language = ref("");
 const reading = ref(true);
@@ -51,8 +46,7 @@ const lyricsDialog = useTemplateRef("lyricsDialog");
 const editing = ref(false);
 const playing = shallowRef(null);
 const expanded = computed(() => ["full", "edit", "search"].includes(mode.value));
-const action = computed(() => search.value ? "Поиск текста" : "Текст песни");
-let timeout, restoreFull, latestTrack, origin;
+let timeout, restoreFull, latestTrack, origin, dismissed;
 const full = useFullscreen(document, host, () => select("hidden"), openDialog);
 const { controls, content, visible, requested } = full;
 const clock = useLyricClock(() => mode.value !== "hidden" || visible.value || dialog.value);
@@ -63,11 +57,19 @@ const screenProps = computed(() => ({
     status: message.value, seek: host.seek, reading: reading.value, language: language.value,
 }));
 const source = computed(() => catalog.value || retry.value || search.value);
+const sourceProps = computed(() => ({
+    lookup: source.value,
+    retry: !!(source.value?.run && !catalog.value && !source.value.instrumental),
+    reject: !!catalog.value,
+    pending: searching.value,
+    choose: progress.value.canChoose && host.chooseAudio ? chooseAudio : undefined,
+    choosing: choosing.value,
+}));
 const editorProps = computed(() => ({
     lyrics: lyrics.value, timing: timing.value, active: active.value, refresh: refresh.value, now: clock.now,
 }));
 const hasTools = computed(() => language.value || lyrics.value?.hasReadings || catalog.value || timing.value ||
-    progress.value.caption || source.value);
+    progress.value.caption || progress.value.detail || source.value || sourceProps.value.choose);
 
 function openDialog() {
     if (!latestTrack) return;
@@ -88,7 +90,11 @@ function closeDialog() {
 
 function chooseLanguage(next) {
     const lookup = search.value || retry.value || catalog.value;
-    lookup?.chooseLanguage?.(next);
+    if (lookup?.chooseLanguage) lookup.chooseLanguage(next);
+    else if (timing.value?.chooseLanguage) {
+        timing.value.chooseLanguage(next);
+        refresh.value?.();
+    }
     if (search.value && !requested.value) select("search");
 }
 
@@ -142,22 +148,29 @@ function select(next) {
     clock.tick(true);
 }
 
+function hide() {
+    dismissed = trackId.value;
+    restoreFull = false;
+    select("hidden");
+}
+
 function show() {
-    const lookup = search.value;
-    if (!lookup) return select(expanded.value ? "hidden" : "full");
-    if (mode.value === "search" && (lookup.pending || language.value || catalog.value)) return select("hidden");
-    if (!lookup.instrumental && !lookup.draft?.offline && !lookup.result) lookup.run();
-    message.value = searchStatus(lookup);
-    select("search");
+    if (expanded.value) return hide();
+    dismissed = null;
+    select(search.value ? "search" : "full");
 }
 
 function searchStatus(lookup) {
     if (lookup.instrumental) return "Инструментальная композиция";
-    if (lookup.pending) return "Ищу текст…";
+    if (lookup.pending) return "Ищу текст в интернете…";
+    if (lookup.draft?.preparing) return "Готовлю текст и метки. Начну с 0:00";
     if (lookup.unverified) return lookup.draft?.listening || lookup.draft?.offline?.started
         ? "Проверяю текст по вокалу…" : "Текст не проверен";
-    if (lookup.draft?.scanned) return "Не удалось надёжно распознать слова";
+    if (lookup.draft?.scanned || lookup.draft?.checked >= lookup.track?.duration - .25)
+        return "Текст не найден, слова распознать не удалось";
     if (lookup.draft?.offline) return "Проверяю всю запись…";
+    if (lookup.draft?.listening) return lookup.draft.checked >= 19.99
+        ? "Пока не удалось разобрать слова" : "Покажу первые фразы после 20 секунд звука";
     return "Текст не найден";
 }
 
@@ -172,7 +185,10 @@ function draw(track, value, alignment, update, audio, lookup, artwork, onWave, t
     if (content.value && ((fullButton.value && !fullButton.value.isConnected) ||
         (screen.value && !screen.value.$el.isConnected))) fullKey.value++;
     const changed = trackId.value !== track.id;
-    if (changed) fileError.value = "";
+    if (changed) {
+        fileError.value = "";
+        dismissed = null;
+    }
     const fresh = value !== lyrics.value;
     if (changed || !alignment) editing.value = false;
     trackId.value = track.id;
@@ -181,10 +197,16 @@ function draw(track, value, alignment, update, audio, lookup, artwork, onWave, t
     catalog.value = lookup?.result && lookup.reject ? lookup : null;
     retry.value = value?.generated && !catalog.value ? lookup : null;
     unverified.value = !!lookup?.unverified;
-    language.value = (!value || value.generated || value.estimated) && !lookup?.pending &&
-        lookup?.chooseLanguage && lookup.draft?.selection || "";
+    const selected = lookup?.chooseLanguage ? lookup.draft?.selection :
+        target === alignment && alignment?.chooseLanguage && (alignment.selection || alignment.language);
+    language.value = (!value || value.generated || value.estimated) && !lookup?.pending && selected || "";
     searching.value = Boolean(lookup?.pending);
-    const next = analysisProgress(track, target, alignment, value);
+    const model = target && host.modelProgress?.(target.language, target.reviewLanguage || alignment?.alternate, target.detect);
+    const next = analysisProgress(track, target, alignment, value, model);
+    if (selected === "auto" && target?.detected) {
+        const label = globalThis.appYaLyricLanguages.options.find(option => option.value === target.detected)?.label;
+        if (label) next.detail = [label, next.detail].filter(Boolean).join(" · ");
+    }
     if (next.percent !== progress.value.percent || next.caption !== progress.value.caption ||
         next.detail !== progress.value.detail || next.canChoose !== progress.value.canChoose) progress.value = next;
     clock.update(track, value, audio);
@@ -197,7 +219,7 @@ function draw(track, value, alignment, update, audio, lookup, artwork, onWave, t
         if (search.value !== lookup) {
             restoreFull = mode.value === "full" || restoreFull;
             search.value = lookup;
-            select(!changed && expanded.value ? "search" : "hidden");
+            select(expanded.value ? "search" : "hidden");
         } else if (mode.value === "search" && !catalog.value && !language.value && !lookup.pending && !lookup.importFile && !timeout)
             select("search");
         return;
@@ -207,7 +229,8 @@ function draw(track, value, alignment, update, audio, lookup, artwork, onWave, t
         const found = !!search.value;
         search.value = null;
         restoreFull = false;
-        if (showFull) select("full");
+        if (dismissed === track.id) select("hidden");
+        else if (showFull) select("full");
         else if (changed || found) select(mode.value === "full" ? "full" : "compact");
     }
     message.value = value?.provider || (nativeSync.value ? "Яндекс Музыка" : "Загружаю текст…");
@@ -222,29 +245,24 @@ defineExpose({ draw, finish: full.finish, isOpen: () => dialog.value || requeste
 </script>
 
 <template>
-    <button ref="trigger" class="appYa-lyrics-trigger" type="button" :title="action" :aria-label="action"
-            aria-controls="appYa-lyrics-panel" :aria-expanded="expanded || visible" :data-action="search ? 'search' : 'lyrics'"
+    <button ref="trigger" class="appYa-lyrics-trigger" type="button" :title="expanded ? 'Скрыть текст' : 'Текст песни'"
+            aria-label="Текст песни" aria-controls="appYa-lyrics-panel" :aria-expanded="expanded || visible"
+            :aria-pressed="expanded || visible" data-action="lyrics"
             @click.stop.prevent="show">
-        <AppIcon :name="search ? 'search' : 'lyrics'" :size="24" />
+        <AppIcon name="lyrics" :size="24" />
     </button>
     <section id="appYa-lyrics-panel" class="appYa-lyrics" :data-mode="mode" :hidden="mode === 'hidden' || !!content || wave || dialog"
-             aria-label="Текст песни AppYa" @keydown.esc="select('hidden')">
+             aria-label="Текст песни AppYa" @keydown.esc.stop="hide">
         <div>
-            <button v-if="!search" type="button" @click="select(mode === 'compact' ? 'full' : 'hidden')">
-                {{ expanded ? "Свернуть" : "Текст" }}
-            </button>
+            <button v-if="mode === 'compact'" type="button" @click="show">Текст</button>
             <span v-if="mode === 'full' && mini?.manual" class="appYa-mini-follow">
                 <button type="button" @click="mini.resume">К текущей строке</button>
             </span>
             <span v-else role="status">{{ message }}</span>
-            <button v-if="retry" type="button" class="appYa-lyrics-retry" :disabled="searching" @click="retry.run()">
-                {{ searching ? "Ищу…" : "Искать текст" }}
-            </button>
             <button v-if="timing" type="button" class="appYa-lyrics-edit"
                     @click="select(mode === 'edit' ? 'full' : 'edit')">{{ mode === "edit" ? "Готово" : "Уточнить" }}</button>
             <button type="button" class="appYa-lyrics-expand" aria-label="Развернуть текст песни"
                     title="Развернуть текст песни" @click="full.toggle"><AppIcon name="expand" :size="17" /></button>
-            <button type="button" title="Скрыть текст" aria-label="Скрыть текст" @click="select('hidden')">×</button>
         </div>
         <LyricStrip v-if="lyrics" ref="mini" mini :lyrics="lyrics" :track-id="trackId" :active="active" :intro="intro"
                     :jump="jump" :reading="reading" :expanded="mode === 'full'" :seek="host.seek" @expand="select('full')" />
@@ -252,25 +270,23 @@ defineExpose({ draw, finish: full.finish, isOpen: () => dialog.value || requeste
         <VocalLanguage v-if="language && expanded" :selected="language" @change="chooseLanguage" />
         <button v-if="lyrics?.hasReadings && mode === 'full'" type="button" class="appYa-toggle-reading"
                 :aria-pressed="reading" @click="reading = !reading">Произношение</button>
-        <div v-if="(source || progress.caption || progress.detail || progressProps.choose) && expanded && mode !== 'edit'" class="appYa-analysis">
+        <div v-if="hasTools && expanded && mode !== 'edit'" class="appYa-analysis">
             <LyricsActions v-if="catalog" :catalog="catalog" :unverified="unverified" />
-            <LyricsSources :lookup="source" />
+            <LyricsSources v-bind="sourceProps" />
             <AnalysisProgress v-bind="progressProps" />
         </div>
         <LyricsEditor v-if="timing && mode === 'edit'" v-bind="editorProps" :key="trackId" />
     </section>
     <Teleport v-if="content && !nativeSync" :key="'button-' + fullKey" :to="controls || content">
         <button ref="fullButton" class="appYa-fullscreen-lyrics-button" :class="{ 'appYa-lyrics-pinned': !controls }"
-                type="button" :aria-pressed="visible" title="Текст песни"
+                type="button" :aria-pressed="visible" :title="visible ? 'Скрыть текст' : 'Текст песни'"
                 aria-label="Текст песни" @click.stop="full.toggle"><AppIcon name="lyrics" :size="26" /></button>
     </Teleport>
     <Teleport v-if="visible" :key="'screen-' + fullKey" :to="content">
         <LyricsScreen ref="screen" v-bind="screenProps"
-                      @language="chooseLanguage" @toggle-reading="reading = !reading" @close="full.toggle">
-            <LyricsSources :lookup="source" />
+                      @language="chooseLanguage" @toggle-reading="reading = !reading">
+            <LyricsSources v-bind="sourceProps" />
             <LyricsActions v-if="catalog" :catalog="catalog" :unverified="unverified" />
-            <button v-else-if="retry || (search && !search.instrumental)" type="button" class="appYa-lyrics-retry"
-                    :disabled="searching" @click="(retry || search).run()">{{ searching ? "Ищу…" : "Искать текст" }}</button>
             <button v-if="timing" type="button" class="appYa-full-edit" @click="openDialog(); editing = true">Уточнить</button>
             <AnalysisProgress v-bind="progressProps" />
         </LyricsScreen>
@@ -278,7 +294,8 @@ defineExpose({ draw, finish: full.finish, isOpen: () => dialog.value || requeste
     <Teleport v-if="cover" :key="coverKey" :to="cover">
         <button ref="coverButton" class="appya-vibe-cover-lyrics" data-appya-vibe-action="lyrics" type="button"
                 title="Текст и распознавание" aria-label="Текст и распознавание" aria-haspopup="dialog"
-                aria-controls="appYa-lyrics-dialog" :aria-expanded="dialog" @click.stop.prevent="openDialog">
+                aria-controls="appYa-lyrics-dialog" :aria-expanded="dialog" :aria-pressed="dialog"
+                @click.stop.prevent="dialog ? lyricsDialog?.dismiss() : openDialog()">
             <AppIcon name="recognition" :size="21" />
         </button>
     </Teleport>
@@ -291,9 +308,7 @@ defineExpose({ draw, finish: full.finish, isOpen: () => dialog.value || requeste
             <VocalLanguage v-if="language" :selected="language" @change="chooseLanguage" />
             <button v-if="lyrics?.hasReadings" type="button" class="appYa-toggle-reading"
                     :aria-pressed="reading" @click="reading = !reading">Произношение</button>
-            <LyricsSources :lookup="source" />
-            <button v-if="!catalog && (retry || (search && !search.instrumental))" type="button" class="appYa-lyrics-retry"
-                    :disabled="searching" @click="(retry || search).run()">{{ searching ? "Ищу…" : "Искать текст" }}</button>
+            <LyricsSources v-bind="sourceProps" />
             <LyricsActions v-if="catalog" :catalog="catalog" :unverified="unverified" />
             <button v-if="timing" type="button" class="appYa-lyrics-edit" :aria-pressed="editing"
                     @click="editing = !editing">{{ editing ? "Готово" : "Уточнить" }}</button>
