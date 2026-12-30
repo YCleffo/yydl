@@ -189,6 +189,17 @@ test("turning off preparation and changing volume during the fade take effect im
     assert.equal(media.starts.length, 1);
 });
 
+test("a manual restart fades the current recording in again from zero", t => {
+    const { gate, media, owner } = setup(t);
+    gate.start(owner, media);
+    assert.equal(owner.startHandled, true);
+    assert.equal(media.volume, 0);
+    t.mock.timers.tick(850);
+    assert.equal(media.volume, .54);
+    gate.start({}, media);
+    assert.equal(media.volume, .54);
+});
+
 test("use the equalizer output ramp without rewriting player volume", t => {
     const { update, media, target } = setup(t);
     const calls = [];

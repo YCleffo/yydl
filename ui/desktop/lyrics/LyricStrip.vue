@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { formatTime } from "./formatTime.js";
 import LyricLine from "./LyricLine.vue";
 
@@ -16,6 +16,7 @@ const props = defineProps({
     status: String,
 });
 const emit = defineEmits(["expand"]);
+const busy = computed(() => !!props.status && !/^(?:Текст не найден|Инструментальная композиция|Текст не проверен)/.test(props.status));
 const strip = useTemplateRef("strip");
 const manual = ref(false);
 const error = ref("");
@@ -160,7 +161,10 @@ defineExpose({ manual, resume, error });
                 <LyricLine :line="line" :reading="reading" />
             </button>
         </template>
-        <p v-else class="appYa-song-status" role="status">{{ status }}</p>
+        <div v-else class="appYa-song-empty" role="status">
+            <span v-if="busy" class="appYa-lyrics-loader" aria-hidden="true"><i v-for="n in 4" :key="n"></i></span>
+            <p class="appYa-song-status">{{ status }}</p>
+        </div>
     </div>
     <slot :manual="manual" :resume="resume" :error="error" />
 </template>

@@ -15,6 +15,20 @@
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "shlwapi.lib")
 
+// A process closed by the installer can release its file handles a moment
+// later. Retry transient sharing and access errors instead of failing the
+// first update attempt after the player exits.
+static bool MoveFileWithRetry(const wchar_t *source, const wchar_t *target, DWORD flags) {
+    for (int attempt = 0; attempt < 40; attempt++) {
+        if (MoveFileExW(source, target, flags)) return true;
+        DWORD error = GetLastError();
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED &&
+            error != ERROR_LOCK_VIOLATION) return false;
+        Sleep(100);
+    }
+    return false;
+}
+
 static const char BOOTSTRAP_CODE[] =
     "try{const _fs=require(\"fs\"),_p=require(\"path\").join(process.env.LOCALAPPDATA||\"\",\"AppYa\",\"bootstrap.log\");_fs.appendFileSync(_p,\"bootstrap-enter\\n\");_fs.appendFileSync(_p,\"before-require\\n\");try{require(require(\"path\").join(process.env.LOCALAPPDATA||\"\",\"AppYa\",\"mod\",\"main.js\"));_fs.appendFileSync(_p,\"require-success\\n\");}catch(e){_fs.appendFileSync(_p,\"require-failed: \"+e.message+\"\\n\");}_fs.appendFileSync(_p,\"original-index-continue\\n\");}catch(_){}\n";
 
@@ -1323,7 +1337,7 @@ bool PatchAsarAtomic(AppYaEnvironment *env) {
 
     CalculateFileSha256(tempPath, env->patchedSha256);
 
-    if (!MoveFileExW(tempPath, env->asarPath, MOVEFILE_REPLACE_EXISTING)) {
+    if (!MoveFileWithRetry(tempPath, env->asarPath, MOVEFILE_REPLACE_EXISTING)) {
         DeleteFileW(tempPath);
         return false;
     }
@@ -1503,7 +1517,7 @@ bool RestoreAsarBackup(const AppYaEnvironment *env) {
 
     if (!restoreOk) return false;
 
-    if (!MoveFileExW(restoreTemp, env->asarPath, MOVEFILE_REPLACE_EXISTING)) {
+        if (!MoveFileWithRetry(restoreTemp, env->asarPath, MOVEFILE_REPLACE_EXISTING)) {
         DeleteFileW(restoreTemp);
         return false;
     }
@@ -1664,7 +1678,7 @@ bool SaveStateAtomic(const AppYaEnvironment *env) {
 
     bool ok = len > 0 && fwrite(jsonBuf, 1, len, f) == (size_t)len && fflush(f) == 0;
     if (fclose(f) != 0) ok = false;
-    if (ok && MoveFileExW(tempState, env->statePath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    if (ok && MoveFileWithRetry(tempState, env->statePath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
     DeleteFileW(tempState);
     return false;
 }

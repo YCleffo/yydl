@@ -258,6 +258,8 @@ class DownloadManager {
         this.metadataTimeoutMs = options.metadataTimeoutMs || 35000;
         this.singleTracks = new Map();
         this.collections = new Map();
+        this.prefetchedAudio = new Map();
+        this.prefetchingAudio = new Map();
         this.localAudio = new Map((storage.readAudioIndex?.() || []).filter(pair =>
             Array.isArray(pair) && rules.trackId(pair[0]) && typeof pair[1]?.path === "string" &&
             path.isAbsolute(pair[1].path) && /\.(?:mp3|flac|m4a|aac)$/i.test(pair[1].path)));
@@ -307,13 +309,97 @@ class DownloadManager {
     }
 
     async readLyricsAudio(id, metadata) {
-        if (this.readingAudio || !rules.trackId(id)) return null;
-        this.readingAudio = true;
+        if (!rules.trackId(id)) return null;
         try {
+            const cached = this.prefetchedAudio.get(id);
+            if (cached && cached.expires > Date.now()) {
+                cached.expires = Date.now() + 5 * 60 * 1000;
+                return cached.bytes.slice().buffer;
+            }
             const entry = this.localAudio.get(id) || await this.findLibraryTrack(metadata);
             return await this.readAudioFile(entry);
         } catch { return null; }
-        finally { this.readingAudio = false; }
+    }
+
+    rememberPrefetchedAudio(id, bytes) {
+        this.prefetchedAudio.delete(id);
+        this.prefetchedAudio.set(id, { bytes, expires: Date.now() + 5 * 60 * 1000 });
+        let total = 0;
+        for (const entry of this.prefetchedAudio.values()) total += entry.bytes.byteLength;
+        while (this.prefetchedAudio.size > 4 || (total > 128 * 1024 * 1024 && this.prefetchedAudio.size > 1)) {
+            const [oldId, old] = this.prefetchedAudio.entries().next().value;
+            this.prefetchedAudio.delete(oldId);
+            total -= old.bytes.byteLength;
+        }
+        try { this.onAudioReady?.(id); } catch { }
+    }
+
+    // Obtain the full recording for background lyrics analysis without
+    // saving it to the user's library. Streams and missing local files use
+    // a compact quality so the whole track can be analyzed at CPU speed.
+    async prefetchLyricsAudio(id, metadata) {
+        id = rules.trackId(id);
+        if (!id || !this.api || typeof this.api.getFileInfo !== "function") return false;
+        if (this.localAudio.has(id)) return true;
+        const cached = this.prefetchedAudio.get(id);
+        if (cached && cached.expires > Date.now()) {
+            cached.expires = Date.now() + 5 * 60 * 1000;
+            return true;
+        }
+        if (this.prefetchingAudio.has(id)) return this.prefetchingAudio.get(id);
+        const task = this._prefetchLyricsAudio(id, metadata).finally(() => {
+            if (this.prefetchingAudio.get(id) === task) this.prefetchingAudio.delete(id);
+        });
+        this.prefetchingAudio.set(id, task);
+        return task;
+    }
+
+    async _prefetchLyricsAudio(id) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(Object.assign(new Error("Audio prefetch timed out"),
+            { code: "NETWORK_ERROR" })), 30000);
+        try {
+            const { downloadInfo } = await abortable(() => rules.resolveTrack(id,
+                () => this.api.getFileInfo(id, "lq", controller.signal),
+                () => this.api.getTrackInfo(id, controller.signal)), controller.signal);
+            const response = await abortable(() => fetch(downloadInfo.url, { signal: controller.signal }), controller.signal);
+            if (!response.ok || !response.body ||
+                /^(?:text\/|application\/(?:json|xml))/i.test(response.headers.get("content-type") || "")) {
+                await response.body?.cancel?.().catch?.(() => { });
+                return false;
+            }
+            const length = Number(response.headers.get("content-length"));
+            if (length > maxLyricsBytes) {
+                await response.body.cancel?.().catch?.(() => { });
+                return false;
+            }
+            const reader = response.body.getReader();
+            const chunks = [];
+            let total = 0;
+            try {
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (!value?.byteLength) continue;
+                    total += value.byteLength;
+                    if (total > maxLyricsBytes) {
+                        await reader.cancel().catch(() => { });
+                        return false;
+                    }
+                    chunks.push(value);
+                }
+            } finally { await reader.cancel().catch(() => { }); }
+            if (!total) return false;
+            const bytes = new Uint8Array(total);
+            let offset = 0;
+            for (const chunk of chunks) {
+                bytes.set(chunk, offset);
+                offset += chunk.byteLength;
+            }
+            this.rememberPrefetchedAudio(id, bytes);
+            return true;
+        } catch { return false; }
+        finally { clearTimeout(timer); }
     }
 
     async readAudioFile(entry) {

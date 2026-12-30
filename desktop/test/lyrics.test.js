@@ -294,6 +294,34 @@ test("Lyricsnet checks both catalog and page, handles duets and excludes ads and
     }
 });
 
+test("Genius is searched as a browser fallback with its page text verified", async () => {
+    const sent = [];
+    const page = '<title>The Adresov – Тайнами Lyrics | Genius Lyrics</title>' +
+        '<div data-lyrics-container="true">Учебная фраза<br/>Следующая проверка' +
+        '<div data-exclude-from-selection="true">Реклама</div></div>';
+    const lookup = createLyricsLookup(async (url, options) => {
+        const u = new URL(url);
+        sent.push(u.href);
+        assert.match(options.headers["User-Agent"], /Mozilla\/5\.0/);
+        if (u.hostname === "lrclib.net") return Response.json([]);
+        if (u.hostname === "genius.com" && u.pathname.startsWith("/api/search")) return Response.json({
+            response: { sections: [{ hits: [{ result: {
+                title: "Тайнами", full_title: "Тайнами by The Adresov", artist_names: "The Adresov",
+                url: "https://genius.com/The-adresov-taynami-lyrics",
+            } }] }] },
+        });
+        if (u.hostname === "genius.com" && u.pathname === "/The-adresov-taynami-lyrics") return new Response(page);
+        return new Response(null, { status: 404 });
+    });
+    const result = await lookup(original);
+    assert.equal(result.provider, "Genius");
+    assert.ok(result.estimated && result.untimed);
+    assert.deepEqual(result.lines.map(row => row.text), ["Учебная фраза", "Следующая проверка"]);
+    assert.ok(sent.includes("https://genius.com/The-adresov-taynami-lyrics"));
+    assert.equal(await createLyricsLookup(async url => new URL(url).hostname !== "lrclib.net" &&
+        String(url).includes("genius") ? new Response(page.replace("Тайнами", "Другая")) : new Response(null, { status: 404 }))(original), null);
+});
+
 test("LRCLIB checks metadata before loading one record, deduplicates requests and never sends account data", async () => {
     const urls = [];
     const search = createLyricsLookup(async (url, options) => {

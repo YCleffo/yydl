@@ -145,7 +145,12 @@
                 }, 0);
             }
         }
-        return { update, release };
+        function start(owner, media) {
+            if (!owner || !media || !isCurrent(owner, media)) return;
+            owner.startHandled = true;
+            try { fadeIn(media, () => isCurrent(owner, media) && !media.ended); } catch { /* keep the player's own output */ }
+        }
+        return { update, release, start };
     }
 
     const api = { createStartGate };

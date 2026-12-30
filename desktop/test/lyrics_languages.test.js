@@ -47,6 +47,17 @@ test("auto can replace a misleading first guess and a manual choice can return t
     assert.equal(timing.language, language);
 });
 
+test("offline auto falls back to the metadata language when the voice detector fails", () => {
+    const draft = createTranscript({ title: "Тайнами", artist: "The Adresov", duration: 168 });
+    assert.equal(draft.language, "ru");
+    assert.equal(draft.detect, true);
+    draft.detectFailed();
+    assert.equal(draft.detect, true);
+    draft.detectFailed();
+    assert.equal(draft.detect, false);
+    assert.equal(draft.language, "ru");
+});
+
 test("all 73 TinyASR languages and their writing systems use real, unambiguous decoder tags", () => {
     const codes = options.map(item => item.value);
     assert.equal(new Set(codes.map(code => code.split(/[-_]/)[0])).size, 73);
@@ -247,12 +258,12 @@ test("late native lyrics supersede an automatic transcription and keep the origi
     assert.equal(jobs[1].request.verify, true);
     assert.equal(jobs[1].report(words(sentence), 0, 8, 57, "hy", words(sentence)), true);
     await flush();
-    assert.equal(display, null);
+    assert.ok(display?.partial, "verified words appear immediately");
     const last = words("Սա մեր երկրորդ օրինակն է։");
     assert.equal(jobs[1].report(last, 6, 8, 100, "hy", last), true);
     await flush();
-    assert.equal(display, null, "100% without decoder success is not a finished file");
-    assert.ok(wallpaper.every(frame => !frame.lyrics));
+    assert.ok(display?.partial, "100% without decoder success stays a partial preview");
+    assert.ok(wallpaper.every(frame => !frame.lyrics || frame.lyrics.partial));
     jobs[1].resolve(true);
     await flush();
     t.mock.timers.tick(250);

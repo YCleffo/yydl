@@ -135,8 +135,15 @@ static bool Launcher(const AppYaEnvironment *env, bool install) {
         if (CalculateFileSha256(src, x) && CalculateFileSha256(dest, y) && strcmp(x, y) == 0) return true;
     }
     if (!install || !GetTempFileNameW(env->appyaDir, L"aya", 0, staged)) return false;
-    if (CopyFileW(src, staged, FALSE) &&
-        MoveFileExW(staged, dest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    if (CopyFileW(src, staged, FALSE)) {
+        for (int attempt = 0; attempt < 40; attempt++) {
+            if (MoveFileExW(staged, dest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+            DWORD error = GetLastError();
+            if (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED &&
+                error != ERROR_LOCK_VIOLATION) break;
+            Sleep(100);
+        }
+    }
     DeleteFileW(staged);
     return false;
 }
@@ -219,9 +226,15 @@ static bool Install(InstallerJob *job) {
 static bool Launch(InstallerJob *job) {
     AppYaEnvironment *env = &job->env;
     if (!DetectYandexMusic(env)) return Failed(job, L"Яндекс Музыка не найдена. Проверьте установку приложения.");
-    if (!env->isPatched && env->isSupported && !ClientRunning(env, false)) {
-        Step(job, L"Восстанавливаю AppYa после обновления плеера");
-        if (!Install(job)) return false;
+    if (!env->isPatched && env->isSupported) {
+        // The previous player process can still be finishing its shutdown
+        // right after the user closes it. Give it a moment before deciding
+        // that automatic recovery must be skipped.
+        for (int attempt = 0; attempt < 30 && ClientRunning(env, false); attempt++) Sleep(100);
+        if (!ClientRunning(env, false)) {
+            Step(job, L"Восстанавливаю AppYa после обновления плеера");
+            if (!Install(job)) return false;
+        }
     }
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi = {0};
@@ -295,6 +308,7 @@ void RunInstallerJob(InstallerJob *job) {
         }
         Step(job, L"Закрываю Яндекс Музыку");
         ClientRunning(&job->env, true);
+        for (int attempt = 0; attempt < 20 && ClientRunning(&job->env, false); attempt++) Sleep(100);
         if (ClientRunning(&job->env, false)) {
             Failed(job, L"Яндекс Музыка всё ещё открыта. Выйдите из приложения через значок в трее и повторите попытку.");
             return;

@@ -3,8 +3,10 @@
 const { clean, key, reference, acceptable, parseLrc, credits, sameArtist, matches, slug, transliteration,
     decodeText, russianTitle, estimatedLines, readLyricsText, lyricsSearchUrl, validQuery, creditsMatch } = require("./lyrics-format");
 
-// Text-only services. No cookies, audio, player IDs or account credentials cross this boundary.
-const userAgent = "AppYa/yydl (https://github.com/YCleffo/yydl)";
+// Public catalogs expect a normal desktop browser identity. Cookies for the
+// requested origin may be supplied by the host, never for another domain.
+const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const mySongsAlphabet = { ...transliteration, й: "j", ц: "c" };
 
@@ -204,10 +206,12 @@ async function originalLines(fetcher, track) {
     return rows.length >= 2 ? estimatedLines(rows.join("\n"), track.duration) : [];
 }
 
-async function requestText(fetcher, url, accept) {
+async function requestText(fetcher, url, accept, browser = false) {
+    const headers = { Accept: accept, "User-Agent": userAgent };
+    if (browser) headers["Accept-Language"] = "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7";
     const response = await fetcher(url, {
-        headers: { Accept: accept, "User-Agent": userAgent },
-        credentials: "omit", redirect: "error", signal: AbortSignal.timeout(3000),
+        headers, credentials: "omit", redirect: browser ? "follow" : "error",
+        signal: AbortSignal.timeout(browser ? 5000 : 3000),
     });
     if (!response.ok || !response.body) {
         await response.body?.cancel();
@@ -297,6 +301,164 @@ async function findLrc(fetcher, track, preferSync) {
     return fallback;
 }
 
+function geniusBlocks(html) {
+    const blocks = [];
+    const open = /<div\b[^>]*\bdata-lyrics-container\s*=\s*["']true["'][^>]*>/gi;
+    let match;
+    while ((match = open.exec(html))) {
+        let depth = 1, index = match.index + match[0].length;
+        const start = index;
+        while (depth > 0 && index < html.length) {
+            const nextOpen = html.indexOf("<div", index);
+            const nextClose = html.indexOf("</div", index);
+            if (nextClose < 0) break;
+            if (nextOpen >= 0 && nextOpen < nextClose) {
+                depth++;
+                index = nextOpen + 4;
+            } else {
+                depth--;
+                if (depth === 0) {
+                    blocks.push(html.slice(start, nextClose));
+                    break;
+                }
+                index = nextClose + 5;
+            }
+        }
+    }
+    return blocks;
+}
+
+function geniusPage(html, track) {
+    if (!html) return [];
+    const title = clean(decodeText(html.match(/<title\b[^>]*>([\s\S]{1,700}?)<\/title>/i)?.[1] || ""))
+        .replace(/\s*\|\s*Genius Lyrics.*$/i, "").replace(/\s+Lyrics$/i, "");
+    if (title && !creditsMatch(title, track) &&
+        key(title) !== key(track.artist + " " + track.title) &&
+        key(title) !== key(track.title)) return [];
+    const lines = [];
+    for (const block of geniusBlocks(html)) {
+        const text = decodeText(block
+            .replace(/<script\b[\s\S]*?<\/script>/gi, "")
+            .replace(/<div\b[^>]*data-exclude-from-selection[^>]*>[\s\S]*?<\/div>/gi, "")
+            .replace(/<br\s*\/?>/gi, "\n")
+            .replace(/<\/?(?:p|i|em|b|strong|span|a)\b[^>]*>/gi, "")
+            .replace(/<[^>]+>/g, ""));
+        for (const row of text.split(/\r?\n/)) {
+            const line = clean(row);
+            if (!line || /^(?:you might also like|embed|share|copy|lyrics)$/i.test(line)) continue;
+            lines.push(line);
+        }
+    }
+    const result = estimatedLines(lines.join("\n"), track.duration);
+    return result.length >= 2 ? result : [];
+}
+
+async function findGenius(fetcher, track) {
+    const { title, artist } = track;
+    const search = "https://genius.com/api/search/multi?per_page=5&q=" +
+        encodeURIComponent((artist + " " + title).trim());
+    const data = await json(fetcher, search).catch(() => null);
+    const candidates = [];
+    if (!data) {
+        // If the public search endpoint is unavailable, read the same results
+        // from the regular browser-facing search page.
+        const page = await requestText(fetcher, "https://genius.com/search?q=" +
+            encodeURIComponent((artist + " " + title).trim()), "text/html", true).catch(() => null);
+        for (const match of String(page || "").matchAll(
+            /<a\b[^>]*\bhref=["'](https:\/\/genius\.com\/[^"'?#]+-lyrics)["'][^>]*>([\s\S]{1,800}?)<\/a>/gi)) {
+            const label = clean(decodeText(match[2].replace(/<[^>]+>/g, " ")));
+            if (!creditsMatch(label, track) && key(label) !== key(title) && !label.includes(title)) continue;
+            try {
+                const url = new URL(match[1]);
+                if (url.protocol === "https:" && url.hostname === "genius.com" && url.pathname.startsWith("/"))
+                    candidates.push({ url: url.href, exact: sameArtist(label, artist) });
+            } catch { /* ignore malformed links */ }
+        }
+    }
+    for (const section of data?.response?.sections || []) {
+        for (const hit of section?.hits || []) {
+            const item = hit?.result;
+            if (!item || typeof item.url !== "string") continue;
+            const name = clean(item.title || "");
+            const full = clean(item.full_title || "");
+            if (key(name) !== key(title) && key(full) !== key(artist + " " + title) &&
+                !creditsMatch(full, track)) continue;
+            if (!sameArtist(item.artist_names || item.primary_artist?.name || "", artist, true) &&
+                !creditsMatch(full, track)) continue;
+            try {
+                const url = new URL(item.url);
+                if (url.protocol !== "https:" || url.hostname !== "genius.com" || !url.pathname.startsWith("/")) continue;
+                candidates.push({ url: url.href, exact: sameArtist(item.artist_names || item.primary_artist?.name || "", artist) });
+            } catch { /* ignore malformed result links */ }
+        }
+    }
+    candidates.sort((a, b) => Number(b.exact) - Number(a.exact));
+    for (const candidate of candidates.slice(0, 3)) {
+        const page = await requestText(fetcher, candidate.url, "text/html", true).catch(() => null);
+        const lines = geniusPage(page, track);
+        if (acceptable(track, lines)) return { lines, provider: "Genius", estimated: true, exactCredits: true };
+    }
+    return null;
+}
+
+function embeddedLyrics(html) {
+    let best = "";
+    for (const match of String(html || "").matchAll(
+        /"(?:lyrics|text|textRepresentation|snippet)"\s*:\s*"((?:\\.|[^"\\])*)"/g)) {
+        try {
+            const value = JSON.parse('"' + match[1] + '"');
+            if (value.length > best.length && value.includes("\n")) best = value;
+        } catch { /* ignore non-string data */ }
+    }
+    return best;
+}
+
+function shazamPage(html, track) {
+    if (!html) return [];
+    const raw = embeddedLyrics(html);
+    if (raw) {
+        const lines = estimatedLines(clean(raw), track.duration);
+        if (lines.length >= 2 && acceptable(track, lines)) return lines;
+    }
+    const text = decodeText(String(html)
+        .replace(/<script\b[\s\S]*?<\/script>/gi, "")
+        .replace(/<style\b[\s\S]*?<\/style>/gi, "")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n")
+        .replace(/<[^>]+>/g, ""));
+    const index = text.search(/\b(?:Lyrics|Текст песни|Слова)\b/);
+    if (index < 0) return [];
+    const lines = estimatedLines(clean(text.slice(index).replace(/^[^\n]*\n?/, "")), track.duration);
+    return lines.length >= 2 && acceptable(track, lines) ? lines : [];
+}
+
+async function findShazam(fetcher, track) {
+    const { title, artist, duration } = track;
+    const results = await json(fetcher, "https://itunes.apple.com/search?term=" +
+        encodeURIComponent(artist + " " + title) + "&entity=song&limit=10&country=RU").catch(() => null);
+    const songs = Array.isArray(results?.results) ? results.results : [];
+    const found = songs.filter(item => {
+        const name = clean(item?.trackName || "");
+        const credit = clean(item?.artistName || "");
+        const length = Number(item?.trackTimeMillis) / 1000;
+        return key(name) === key(title) && sameArtist(credit, artist, true) &&
+            Number.isFinite(length) && Math.abs(length - duration) <= 1.5;
+    }).sort((a, b) => sameArtist(a.artistName, artist) ? -1 : sameArtist(b.artistName, artist) ? 1 : 0);
+    for (const item of found.slice(0, 3)) {
+        const id = Number(item.trackId);
+        if (!Number.isSafeInteger(id) || id <= 0) continue;
+        for (const url of [
+            `https://www.shazam.com/ru-ru/song/${id}`,
+            `https://www.shazam.com/song/${id}`,
+        ]) {
+            const page = await requestText(fetcher, url, "text/html", true).catch(() => null);
+            const lines = shazamPage(page, track);
+            if (acceptable(track, lines)) return { lines, provider: "Shazam", estimated: true, exactCredits: true };
+        }
+    }
+    return null;
+}
+
 // LRCLIB gets a head start, then Lyricsify and the plain catalogs race.
 // A slow index may hold a plain result for 180 ms at most. Only a matching
 // timed candidate can extend that wait to the overall deadline.
@@ -325,8 +487,8 @@ function findLyrics(fetcher, track, instrumental, job) {
         return fetcher(url, { ...options, signal });
     };
     return new Promise(resolve => {
-        let next = 0, active = 0, timer, grace, backup;
-        let secondary = false, expired = false;
+        let next = 0, active = 0, timer, grace, backup, extendedTimer;
+        let secondary = false, expired = false, extended = false;
         const sync = new Map();
         const deadline = setTimeout(() => finish(backup), 4500);
         job.cancel = () => finish(null);
@@ -335,6 +497,7 @@ function findLyrics(fetcher, track, instrumental, job) {
             clearTimeout(timer);
             clearTimeout(grace);
             clearTimeout(deadline);
+            clearTimeout(extendedTimer);
             stop.abort();
             resolve(value?.instrumental || (!value && noVocals) ? instrumental : value || null);
         }
@@ -346,11 +509,34 @@ function findLyrics(fetcher, track, instrumental, job) {
                 useBackup();
             }, 180);
         }
+        function startExtended() {
+            if (extended || stop.signal.aborted || backup) return;
+            extended = true;
+            clearTimeout(timer);
+            clearTimeout(grace);
+            clearTimeout(deadline);
+            clearTimeout(extendedTimer);
+            const limit = setTimeout(() => finish(backup || null), 7000);
+            active++;
+            Promise.allSettled([
+                findGenius(request, track).catch(() => null),
+                findShazam(request, track).catch(() => null),
+            ]).then(results => {
+                active--;
+                clearTimeout(limit);
+                if (stop.signal.aborted) return;
+                const found = results.map(item => item.status === "fulfilled" ? item.value : null)
+                    .filter(value => value?.lines && acceptable(track, value.lines))
+                    .sort((a, b) => b.lines.length - a.lines.length)[0];
+                finish(found || backup || null);
+            });
+        }
+        extendedTimer = setTimeout(startExtended, 1600);
         function startPlain() {
             clearTimeout(timer);
             if (stop.signal.aborted || backup) return;
             if (next === providers.length) {
-                if (!active) finish(null);
+                if (!active) startExtended();
                 return;
             }
             if (next + 1 < providers.length) timer = setTimeout(startPlain, job.automatic ? 120 : 300);
@@ -386,11 +572,17 @@ function findLyrics(fetcher, track, instrumental, job) {
     });
 }
 
-function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = false } = {}) {
+function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = false, cookies = null } = {}) {
     const cache = new Map();
     const pending = new Map();
     const cacheKey = ({ artist, title, duration, arrangement }) =>
         JSON.stringify([key(artist), key(title), Math.round(duration), !!arrangement]);
+    const originFetch = cookies ? async (url, options = {}) => {
+        let cookie = "";
+        try { cookie = await cookies(new URL(url).origin); } catch { }
+        if (!cookie) return fetcher(url, options);
+        return fetcher(url, { ...options, headers: { ...(options.headers || {}), Cookie: cookie } });
+    } : fetcher;
     return async (input, playing) => {
         const artist = clean(input?.artist), title = clean(input?.title), duration = input?.duration;
         if (!validQuery({ artist, title, duration })) return null;
@@ -418,7 +610,7 @@ function createLyricsLookup(fetcher = globalThis.fetch, { reportInstrumental = f
             pending.delete(oldest);
             stale.cancel();
         }
-        const result = findLyrics(fetcher, { artist, title, duration, rejected, arrangement },
+        const result = findLyrics(originFetch, { artist, title, duration, rejected, arrangement },
             reportInstrumental ? { instrumental: true } : null, job);
         job.task = result.catch(() => null).then(value => {
             if (pending.get(id) !== job) return null;

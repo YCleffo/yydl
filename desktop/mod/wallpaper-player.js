@@ -347,9 +347,23 @@
         const drafts = new Map();
         const imports = new Map();
         const upcoming = new Map();
+        const audioPrefetch = new Map();
         let nextQueueCheck = 0, nextDiscovery = 0;
         let voice = false;
         const player = {};
+        function prefetchAudio(metadata) {
+            if (!voice || !bridge.prefetchLyricsAudio || !metadata?.id) return;
+            const id = String(metadata.id);
+            const now = Date.now();
+            const last = audioPrefetch.get(id);
+            if (last != null && now - last < 300000) return;
+            audioPrefetch.set(id, now);
+            if (audioPrefetch.size > 32) audioPrefetch.delete(audioPrefetch.keys().next().value);
+            Promise.resolve(bridge.prefetchLyricsAudio({ id, title: metadata.title,
+                artist: metadata.artist, duration: metadata.duration }))
+                .then(ok => { if (ok === false) audioPrefetch.set(id, Date.now() - 270000); })
+                .catch(() => { audioPrefetch.set(id, Date.now() - 270000); });
+        }
         async function seekTrack(id, position, line) {
             const owner = current;
             const active = () => current === owner && owner?.id === id &&
@@ -368,6 +382,13 @@
             (current.plainTiming || current.lookup?.timing)?.preview(line);
             if (timer) update(true);
             return true;
+        }
+        async function restartFromStart(id, element) {
+            const owner = current;
+            if (!await seekTrack(id, 0, 0)) return;
+            if (current !== owner) return;
+            if (element) gate.start(owner, element);
+            if (timer) update(true);
         }
         bridge.onWallpaperSeek?.(({ id, index }) => {
             if (!timer || !demand.lyrics || current?.id !== id || !Number.isInteger(index)) return;
@@ -643,11 +664,20 @@
         function makeLookup(track, key, meta) {
             const lookup = {
                 track, key, revision: 0, checkVersion: track.remix || timing.needsConfirmation(track.title),
-                profile: meta?.artists?.[0],
+                profile: meta?.artists?.[0], auto: true, manual: false, restarted: false,
             };
             lookup.run = () => {
                 if (current?.lookup !== lookup) return;
+                // An explicit request is allowed to analyze the full recording
+                // at CPU speed and restart the song once the timings are ready.
+                lookup.auto = false;
+                lookup.manual = true;
+                lookup.restarted = false;
+                lookup.restartOnReady = !lookup.result;
+                if (lookup.draft && !lookup.result && !lookup.draft.alignment && !lookup.draft.value &&
+                    lookup.draft.scanned) local.resetFile(lookup.draft);
                 searchLyrics(lookup, true);
+                prepare(lookup);
                 if (timer) update();
             };
             lookup.reject = () => {
@@ -730,6 +760,7 @@
                 const blob = localRecording(element, metadata) || (offset === 1 ?
                     localRecording(player.state?.currentMediaPlayer?.value?.nextAudioElement?.value, metadata, true) : null);
                 if (next.isSyncLyricsAvailable && !(prepareFirst && blob)) continue;
+                prefetchAudio(metadata);
                 entries.set(lyricsKey(metadata), { metadata, next, nativeOnly, blob });
             }
             const first = entries.keys().next().value;
@@ -931,6 +962,8 @@
                 current.blob = !staleAudio ? localRecording(activeAudio || audio, track, !activeAudio) : null;
                 Object.assign(track, versionOf(root?.sonataState?.entityMeta));
                 current.track = track;
+                if (voice && !staleAudio && bridge.prefetchLyricsAudio)
+                    prefetchAudio({ id: track.id, title: track.title, artist: track.artist, duration: track.duration });
                 const raw = resolveLyrics(track, root);
                 if (current.raw !== raw) {
                     current.raw = raw;
@@ -941,10 +974,23 @@
                     ? (resolved.estimated ? current.plainTiming : voice && prepareFirst && current.audited === current.lyrics
                         ? current.nativeTiming : null) : current.lookup?.timing || current.lookup?.correction;
                 const target = current.lyrics ? alignment : current.lookup?.draft;
-                gate.update(current, staleAudio ? null : activeAudio || audio, target, voice && prepareFirst, seek);
-                if (current.waitingText || target?.preparing) {
+                const hasText = !!current.lyrics || !!current.lookup?.result || !!current.lookup?.draft?.value ||
+                    !!current.lookup?.draft?.alignment;
+                // A song without any text keeps playing normally until the user
+                // asks to find lyrics. Timing for already found text can still
+                // be prepared before the first line is heard.
+                gate.update(current, staleAudio ? null : activeAudio || audio, hasText ? target : null,
+                    voice && prepareFirst, seek);
+                if (current.waitingText || (hasText && target?.preparing)) {
                     track.position = 0;
                     track.playing = false;
+                }
+                if (current.lookup?.manual && current.lookup.restartOnReady && !current.lookup.restarted &&
+                    !staleAudio && track.playing && track.position > 1 && (current.lookup.result ||
+                        current.lookup.draft?.value || current.lookup.draft?.scanned ||
+                        current.lookup.draft?.alignment?.marks?.length)) {
+                    current.lookup.restarted = true;
+                    restartFromStart(track.id, activeAudio || audio).catch(() => { });
                 }
                 const listening = voice && !staleAudio && local.needsLive(target, track.position);
                 const source = playback.resolve(element, track.playing && (listening || (demand.wallpaper && reactive)));

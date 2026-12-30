@@ -112,7 +112,7 @@ for (const missing of [true, false]) {
             assert.equal(result.generated, true);
             assert.equal(normalizeUpdate({ ...track, lyrics: result }).lyricsProvider, result.provider);
             assert.deepEqual(result.lines.map(line => line.fromSec), [1, 7, 13]);
-            assert.ok(updates.every(item => !item.lyrics || item.lyrics === result));
+            assert.ok(updates.every(item => !item.lyrics || item.lyrics === result || item.lyrics.partial));
         }
         assert.equal(frames, 3, "the queued pass verifies the tail even after all known lines matched");
         assert.deepEqual(reads, ["2"]);
@@ -383,6 +383,36 @@ test("the exact saved file remains available after restart without exposing its 
     assert.equal(await make().readLyricsAudio("22"), null);
     fs.writeFileSync(restarted.storage.audioIndexPath, "broken");
     assert.equal(await make().readLyricsAudio("22"), null);
+});
+
+test("streamed audio is prefetched ahead and reused by lyrics analysis without saving it", async t => {
+    const original = globalThis.fetch;
+    t.after(() => { globalThis.fetch = original; });
+    let calls = 0, ready;
+    globalThis.fetch = async (url, options) => {
+        calls++;
+        assert.equal(url, "https://example.test/audio");
+        assert.ok(options.signal);
+        return new Response(new Uint8Array([1, 2, 3, 4]),
+            { headers: { "content-type": "audio/mpeg", "content-length": "4" } });
+    };
+    const api = {
+        async getFileInfo(id, quality) {
+            assert.equal(id, "77");
+            assert.equal(quality, "lq");
+            return { url: "https://example.test/audio" };
+        },
+        async getTrackInfo() { return null; },
+    };
+    const manager = new DownloadManager(api, { getSettings: () => ({}) }, { onAudioReady: id => { ready = id; } });
+    assert.equal(await manager.readLyricsAudio("77"), null);
+    assert.equal(await manager.prefetchLyricsAudio("77"), true);
+    assert.equal(ready, "77");
+    assert.equal(calls, 1);
+    assert.equal(Buffer.from(await manager.readLyricsAudio("77")).toString("hex"), "01020304");
+    assert.equal(await manager.prefetchLyricsAudio("77"), true);
+    assert.equal(calls, 1);
+    assert.equal(manager.prefetchedAudio.has("77"), true);
 });
 
 test("older local recordings require a unique exact name in the configured folder", async t => {

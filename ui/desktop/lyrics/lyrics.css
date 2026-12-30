@@ -293,6 +293,23 @@ span[class*="SyncLyricsLine_root__"][data-appya-reading]::after { content: attr(
 .appYa-full-lyrics .appYa-lyric-line:not([aria-current=true]):hover { color: #ffffffb8; }
 .appYa-full-lyrics .appYa-lyric-line:disabled { cursor: auto; }
 .appYa-song-status { color: #ffffffbf; font-size: clamp(18px, 1.6dvw, 28px); margin: 0; }
+.appYa-song-empty { display: grid; place-items: center; gap: 18px; text-align: center; }
+.appYa-lyrics-loader { position: relative; display: block; width: 46px; height: 46px; color: #fff;
+    animation: appYaLyricsLoaderSpin 1.6s linear infinite; }
+.appYa-lyrics-loader i { position: absolute; top: 50%; left: 50%; width: 10px; height: 10px; margin: -5px;
+    border-radius: 50%; background: currentColor;
+    transform: rotate(calc(var(--dot) * 90deg)) translate(15px);
+    animation: appYaLyricsLoaderDots 1.6s ease-in-out infinite; }
+.appYa-lyrics-loader i:nth-child(1) { --dot: 0; }
+.appYa-lyrics-loader i:nth-child(2) { --dot: 1; }
+.appYa-lyrics-loader i:nth-child(3) { --dot: 2; }
+.appYa-lyrics-loader i:nth-child(4) { --dot: 3; }
+@keyframes appYaLyricsLoaderSpin { to { transform: rotate(90deg); } }
+@keyframes appYaLyricsLoaderDots {
+    0%, 18% { transform: rotate(calc(var(--dot) * 90deg)) translate(15px) scale(1); }
+    45%, 55% { transform: rotate(calc(var(--dot) * 90deg)) translate(0) scale(1.2); }
+    82%, 100% { transform: rotate(calc(var(--dot) * 90deg)) translate(15px) scale(1); }
+}
 .appYa-lyric-dots {
     display: flex; position: absolute; top: 50%; transform: translateY(-100%); padding-block: 2dvw;
     justify-content: center; gap: .22em;

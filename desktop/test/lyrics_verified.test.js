@@ -24,8 +24,10 @@ test("20 distinct seconds show verified phrases, skip unknown words, and leave l
     };
     record(0, rows[0], shifted(rows[0]));
     record(0, rows[0], shifted(rows[0]));
+    assert.equal(draft.preview, null, "the opening window needs an independent confirmation");
     record(1, rows[1], shifted(rows[1]).filter((_, i) => i !== 1));
-    assert.equal(draft.preview, null);
+    assert.ok(draft.preview?.partial, "verified phrases appear without waiting for 20 seconds");
+    assert.equal(draft.checked, 14);
     record(2, rows[2], []);
     assert.equal(draft.checked, 20);
     const preview = draft.preview;

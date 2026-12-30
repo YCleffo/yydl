@@ -9,7 +9,8 @@ const pasting = ref(false);
 const error = ref("");
 const sources = computed(() => [
     { value: "", label: busy.value ? "Открываю…" : "Источники", disabled: true },
-    ...(props.retry && !props.pending ? [{ value: "retry", label: "Искать в интернете снова" }] : []),
+    ...(props.retry && !props.pending ? [{ value: "retry",
+        label: props.lookup?.draft?.value ? "Искать в интернете снова" : "Найти текст" }] : []),
     ...(props.reject ? [{ value: "reject", label: "Не тот текст · найти другой" }] : []),
     ...(props.lookup?.importText ? [{ value: "paste", label: "Вставить текст или LRC…" }] : []),
     ...(props.lookup?.importFile ? [{ value: "file", label: "Открыть LRC или TXT…" }] : []),

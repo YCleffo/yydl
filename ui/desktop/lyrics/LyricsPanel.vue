@@ -168,10 +168,9 @@ function searchStatus(lookup) {
         ? "Проверяю текст по вокалу…" : "Текст не проверен";
     if (lookup.draft?.scanned || lookup.draft?.checked >= lookup.track?.duration - .25)
         return "Текст не найден, слова распознать не удалось";
-    if (lookup.draft?.offline) return "Проверяю всю запись…";
-    if (lookup.draft?.listening) return lookup.draft.checked >= 19.99
-        ? "Пока не удалось разобрать слова" : "Покажу первые фразы после 20 секунд звука";
-    return "Текст не найден";
+    if (lookup.draft?.offline) return "Анализирую запись…";
+    if (lookup.draft?.listening) return "Распознаю вокал…";
+    return "Ищу текст…";
 }
 
 function draw(track, value, alignment, update, audio, lookup, artwork, onWave, target) {

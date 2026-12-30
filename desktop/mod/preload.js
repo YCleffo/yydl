@@ -59,6 +59,7 @@ if (isTrustedOrigin()) {
         },
         warmLyrics: language => recognizeLyrics(null, language),
         analyzeLyricsAudio: (request, report) => analyze(request, report),
+        prefetchLyricsAudio: metadata => ipcRenderer.invoke("appya:lyrics:prefetch", metadata),
         chooseLyricsAudio: (id, duration) => analyze.choose(id, duration, () => ipcRenderer.invoke("appya:lyrics:choose")),
         onLyricsAudioReady: callback => {
             if (typeof callback !== "function") return () => {};

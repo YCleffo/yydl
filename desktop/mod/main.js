@@ -233,6 +233,15 @@ function initAppYa() {
         if (!settings.externalLyrics || !settings.lyricsAnalysis || !key) return null;
         return downloadManager.readLyricsAudio(key, metadata);
     });
+    ipcMain.handle("appya:lyrics:prefetch", async (event, metadata) => {
+        assertTrustedSender(event);
+        const settings = storage.getSettings();
+        const key = trackId(metadata?.id);
+        if (!settings.externalLyrics || !settings.lyricsAnalysis || !key) return false;
+        const title = typeof metadata?.title === "string" ? metadata.title.slice(0, 240) : "";
+        const artist = typeof metadata?.artist === "string" ? metadata.artist.slice(0, 240) : "";
+        return downloadManager.prefetchLyricsAudio(key, { title, artist, duration: Number(metadata?.duration) });
+    });
     let picking = false;
     async function chooseLyricsInput(event, metadata) {
         assertTrustedSender(event);
@@ -277,7 +286,18 @@ function initAppYa() {
         return settings.externalLyrics && settings.lyricsAnalysis
             ? recognizer.run(frame, warm) : null;
     });
-    const lookupLyrics = createLyricsLookup(globalThis.fetch, { reportInstrumental: true });
+    const lookupLyrics = createLyricsLookup(globalThis.fetch, {
+        reportInstrumental: true,
+        cookies: async origin => {
+            const jar = session?.defaultSession?.cookies;
+            if (!jar) return "";
+            try {
+                const list = await jar.get({ url: origin });
+                return list.filter(item => item?.name && item.value)
+                    .map(item => item.name + "=" + item.value).join("; ");
+            } catch { return ""; }
+        },
+    });
     ipcMain.handle("appya:lyrics:lookup", async (event, metadata, playing) => {
         assertTrustedSender(event);
         if (!storage.getSettings().externalLyrics) return null;

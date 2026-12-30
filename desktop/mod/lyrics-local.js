@@ -191,15 +191,20 @@
         let hint = automatic ? preferredLanguage(track, profile) : selection;
         const tokens = [], verifiedLive = [];
         let value = null, preview, firstOrigin, confirmed = false;
-        let detected, voiceHits = 0, misses = 0, lastVoice;
+        let detected, voiceHits = 0, misses = 0, lastVoice, detectMisses = 0;
         return {
             get selection() { return automatic ? "auto" : selection; },
             get language() { return (automatic && this.alignment?.guide) || detected || hint; },
             get detect() {
                 return automatic && !this.alignment?.guide && !this.alignment?.trustedText &&
-                    !supports(track.vocalLanguage) && (voiceHits < 2 || misses >= 2);
+                    !supports(track.vocalLanguage) && detectMisses < 2 && (voiceHits < 2 || misses >= 2);
             },
             get detected() { return voiceHits >= 2 && misses < 2 ? detected : null; },
+            detectFailed() {
+                if (!automatic || detected || this.alignment?.guide || this.alignment?.trustedText ||
+                    supports(track.vocalLanguage)) return;
+                detectMisses++;
+            },
             observeVoice(code, words, check, origin) {
                 if (!automatic || this.alignment?.guide || this.alignment?.trustedText || supports(track.vocalLanguage)) return;
                 if (supports(code) && detected !== code) {
@@ -209,6 +214,7 @@
                     detected = code;
                     lastVoice = undefined;
                     voiceHits = 0;
+                    detectMisses = 0;
                 }
                 if (!detected) return;
                 const supported = Array.isArray(check) ? corroborate(words.map(w => ({ ...w })), check) : words.length;
@@ -239,7 +245,7 @@
             get value() { return value; },
             get preview() {
                 if (!this.autoListen || this.alignment || this.referencePending || this.preparing || value ||
-                    !(this.checked >= 19.99) || (automatic && !confirmed)) return null;
+                    (automatic && !confirmed)) return null;
                 if (preview === undefined) preview = progressiveTranscript(tokens);
                 return preview;
             },
@@ -250,7 +256,7 @@
                 preview = undefined;
                 confirmed = false;
                 detected = lastVoice = undefined;
-                voiceHits = misses = 0;
+                voiceHits = misses = detectMisses = 0;
             },
             checkedLive(start, length) {
                 if (this.alignment || value || !this.autoListen) return false;
@@ -594,6 +600,10 @@
                     recordAudio(target, origin, length, track.duration);
                     target.speech = words.length > 0;
                     if (verify || request.detect) target.observeVoice?.(detected, words, check, origin);
+                    // The voice detector can miss a dense or quiet mix. After
+                    // two empty offline probes use the metadata hint instead
+                    // of discarding the whole recording.
+                    if (verify && !detected && !words.length) target.detectFailed?.();
                     if (words.length) target.match(words, origin, length, target.language, progress < 100, check);
                     changed?.(target);
                     return !finished(target);

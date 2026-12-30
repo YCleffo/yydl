@@ -43,6 +43,17 @@ static bool FileMatches(const wchar_t *path, const BYTE *data, DWORD size) {
     return matches;
 }
 
+static bool ReplaceWithRetry(const wchar_t *source, const wchar_t *target, DWORD flags) {
+    for (int attempt = 0; attempt < 40; attempt++) {
+        if (MoveFileExW(source, target, flags)) return true;
+        DWORD error = GetLastError();
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED &&
+            error != ERROR_LOCK_VIOLATION) return false;
+        Sleep(100);
+    }
+    return false;
+}
+
 static bool ReplaceResource(const wchar_t *folder, const wchar_t *path, const BYTE *data, DWORD size) {
     wchar_t temp[MAX_PATH];
     if (!GetTempFileNameW(folder, L"aya", 0, temp)) return false;
@@ -53,7 +64,7 @@ static bool ReplaceResource(const wchar_t *folder, const wchar_t *path, const BY
         ok = WriteFile(file, data, size, &written, NULL) && written == size;
         if (!CloseHandle(file)) ok = false;
     }
-    if (ok && MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    if (ok && ReplaceWithRetry(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
     DeleteFileW(temp);
     return false;
 }
