@@ -51,6 +51,11 @@
 .appYa-lyrics .appYa-mini-line[aria-current], .appYa-mini-intro { color: #fff; font-weight: 650; }
 .appYa-lyrics .appYa-mini-line:hover, .appYa-lyrics .appYa-mini-line:focus-visible { color: #fff; }
 .appYa-lyrics .appYa-mini-line:disabled { cursor: auto; }
+.appYa-lyrics .appYa-mini-line, .appYa-full-lyrics .appYa-lyric-line {
+    margin: 0;
+    white-space: normal;
+    text-wrap: balance;
+}
 .appYa-lyrics .appYa-mini-follow { white-space: nowrap; }
 .appYa-lyrics .appYa-mini-follow button {
     color: white;
@@ -277,10 +282,10 @@ span[class*="SyncLyricsLine_root__"][data-appya-reading]::after { content: attr(
     display: block;
     width: 100%;
     box-sizing: border-box;
-    padding: clamp(12px, 1.18vw, 28px) 3%;
+    padding: clamp(9px, min(.85dvw, 1.6dvh), 24px) 3%;
     text-align: center;
     font-weight: 730;
-    font-size: clamp(23px, 2.45dvw, 56px);
+    font-size: clamp(23px, min(2.45dvw, 5.2dvh), 56px);
     letter-spacing: -.026em;
     line-height: 1.24;
     overflow-wrap: anywhere;

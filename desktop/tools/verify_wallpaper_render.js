@@ -520,6 +520,53 @@ async function verifyArmenian(win, run, capture, player) {
     console.log("OK: Armenian selection, paired originals and readings, compact, fullscreen, wallpaper, native line reuse and cleanup");
 }
 
+async function verifyFollowing(win, run, capture) {
+    win.setContentSize(1787, 1027);
+    await run(`
+        full.showFullscreenPlayerModal();
+        window.followShow = appYaCreateLyricsPanel(document, {fullscreen: () => full, seek: async () => true});
+        window.followRows = Array.from({length:12}, (_, i) => ({
+            text: i === 5 ? "Проверяем перенос длинного предложения в узкой колонке плеера." : "Пример строки " + i,
+            fromSec: i * 3
+        }));
+        window.followAudio = {readyState:4, currentTime:15};
+        window.followDraw = position => {
+            followAudio.currentTime = position;
+            followShow({id:"follow", position, speed:1, playing:true, duration:40},
+                {provider:"Авторасшифровка", generated:true, partial:true, lines:[...followRows]},
+                null, null, followAudio);
+        };
+        followDraw(15);
+    `);
+    const inspect = () => run(`(() => {
+        const list = one(".appYa-song-scroll");
+        const active = list.querySelector("[aria-current]");
+        const box = active.getBoundingClientRect(), view = list.getBoundingClientRect();
+        const rows = [...list.querySelectorAll("[data-row]")].map(row => row.getBoundingClientRect());
+        return [active.textContent, Math.abs(box.top + box.height/2 - view.top - view.height/2) < 1.5,
+            rows.every((row,i) => !i || row.top >= rows[i-1].bottom - .1), !!list.dataset.manual];
+    })()`);
+    await delay(500);
+    const wrapped = await run("followRows[5].text");
+    assert.deepEqual(await inspect(), [wrapped, true, true, false]);
+    await run(`window.followCurrent = one(".appYa-lyric-line[aria-current]");
+        one(".appYa-song-scroll").dispatchEvent(new PointerEvent("pointerdown"));
+        followRows.splice(3, 0, {text:"Поздняя метка", fromSec:7}); followDraw(15.1)`);
+    assert.deepEqual(await inspect(), [wrapped, true, true, false], "a late cue above must not displace the active phrase");
+    assert.equal(await run('followCurrent === one(".appYa-lyric-line[aria-current]")'), true);
+    await delay(150);
+    await capture("lyrics-follow");
+    await run(`const scrolling = one(".appYa-song-scroll");
+        scrolling.dispatchEvent(new WheelEvent("wheel", {deltaY:-400}));
+        scrolling.scrollTop = 0; followDraw(18)`);
+    assert.deepEqual(await inspect(), ["Пример строки 6", false, true, true]);
+    await run('clickTest(".appYa-full-lyrics footer button")');
+    await delay(500);
+    assert.deepEqual(await inspect(), ["Пример строки 6", true, true, false]);
+    await run('followShow(null, null); clickTest(".fixture-collapse")');
+    console.log("OK: wrapped rows, late inserts and return to the current cue after scrolling");
+}
+
 async function verifyHeldOpening(win, run, capture) {
     win.setContentSize(1300, 810);
     await run(`
@@ -680,7 +727,7 @@ async function verifyLyricsPriority(win, run, capture) {
     assert.equal(await run("lastPass.verify"), true);
     await run('reportWindow(phrase(0), 0, 8, 8, lastPass.language, phrase(0), undefined, "ru")');
     await delay(100);
-    assert.equal(await run('one(".appYa-song-status").textContent'), "Проверяю всю запись…");
+    assert.equal(await run('one(".appYa-song-status").textContent'), "Анализирую запись…");
     assert.equal(await run('!lastTrack.lyrics && !one(".appYa-mini-line") && !one(".appYa-lyric-line")'), true);
     await capture("checking-file");
     await run(`
@@ -744,6 +791,9 @@ async function verifyWaveDialog(win, run, capture) {
         appYaDesktop.lookupLyrics = async () => ({provider:"TxTsong.ru", estimated:true, exactCredits:true, untimed:true,
             lines: Array.from({length:8}, (_,i) => ({text:"Проверка номер " + i + ".", fromSec: i < 7 ? i : 30}))});
         appYaDesktop.analyzeLyricsAudio = (request, report) => new Promise(resolve => {
+            // Only hold the Wave fixture. The subsequent catalog audit shares
+            // this queue and must release it for the native text test.
+            if (request.id !== "13") return resolve(false);
             if (request.verify) throw Error("unexpected verification");
             report(Array.from({ length:7 }, (_,i) => ["Проверка", "номер", i+"."].map((text,j) =>
                 ({text,start:i + .2*j, end:i + .2*j + .17}))).flat(),0,8,8,"ru");
@@ -1308,6 +1358,7 @@ async function verifySettings(bundle, player, clock) {
     assert.equal(await run('document.querySelectorAll(".appYa-lyrics-trigger").length'), 1);
     await verifyFullscreen(win, run, capture);
     await verifyArmenian(win, run, capture, player);
+    await verifyFollowing(win, run, capture);
     assert.equal(await run('one(".appYa-lyrics") === null && one(".appYa-lyrics-trigger") === null'), true);
     assert.equal(await run("lookups"), 1);
     const scrollTest = await run(`(async () => {

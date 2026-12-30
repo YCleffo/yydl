@@ -189,8 +189,9 @@ async function playback(input, lines, frequency, speed, trace, intro = 0, live =
             if (audio.currentTime < intro && draft.speech === false) waitingForVoice = true;
             if (!target && !live && (firstLineMs || audio.currentTime >= intro + 10)) break;
         }
-        if (target) await sample.finish();
-        if (live) await new Promise(resolve => setTimeout(resolve, 150));
+        // A verified window can take longer than 150 ms on the WASM backend.
+        // Drain the sampler before detaching the test source.
+        if (target || live) await sample.finish();
         sample();
         const text = value => value.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\d ]/gu, "");
         const evidence = [];
@@ -266,6 +267,7 @@ app.whenReady().then(async () => {
         reads.push(id);
         return id === "2" ? Uint8Array.from(mp3).buffer : null;
     });
+    ipcMain.handle("appya:lyrics:prefetch", () => false);
     ipcMain.handle("appya:lyrics:choose", () => Uint8Array.from(mp3).buffer);
     ipcMain.handle("appya:lyrics:recognize", async (_, frame, warm) => {
         const words = await recognize(frame, warm);
@@ -516,7 +518,8 @@ app.whenReady().then(async () => {
         assert.ok(result.untouched);
         assert.ok(result.published && result.publishedAt >= duration - .25);
         if (duration > 26) {
-            assert.ok(result.previewSeconds >= 19.99 && result.previewSeconds <= 26);
+            assert.ok(result.previewSeconds > 0 && result.previewSeconds < 20,
+                "confirmed phrases should appear before the old 20-second threshold");
             assert.ok(result.previewAt < result.publishedAt);
         }
         assert.equal(result.lines, phrases.length);

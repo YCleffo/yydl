@@ -129,6 +129,53 @@
         return hits;
     }
 
+    // Format the same recognized words for the live preview and the finished
+    // transcript. Only a measured word onset can start a new display row.
+    function transcriptRows(tokens, partial) {
+        const lines = [];
+        let last, start = 0;
+        function flush(end) {
+            while (start < end && lines.length < 1000) {
+                const next = rowEnd(tokens, start, end);
+                const text = tokens.slice(start, next).map(word => word.text).join(" ");
+                lines.push({ text, fromSec: tokens[start].start });
+                start = next;
+            }
+        }
+        for (const [i, word] of tokens.entries()) {
+            if (partial && (!word.supported || (last && word.start <= last.start))) {
+                flush(i);
+                start = i + 1;
+                continue;
+            }
+            if (startsLine(last, word)) flush(i);
+            last = word;
+        }
+        flush(tokens.length);
+        return !partial && start < tokens.length ? null : lines;
+    }
+
+    function rowEnd(words, start, end) {
+        let width = words[start].text.length;
+        let clause, wrap;
+        for (let i = start + 1; i < end; i++) {
+            const word = words[i], previous = words[i - 1];
+            const elapsed = word.start - words[start].start;
+            // Keep at least two words on each side of a soft break. Prefer
+            // a breath or punctuation over wrapping mid-phrase.
+            if (i >= start + 2 && i + 1 < end && word.supported && elapsed >= .75) {
+                const pause = word.start - previous.end;
+                if (pause >= .45) return i;
+                if (width >= 12 && /[,;:،，；：—]$/u.test(previous.text)) clause = i;
+                if (!wrap || (width <= 28 && elapsed <= 2.8 && previous.text.length > 2)) wrap = i;
+            }
+            width += 1 + word.text.length;
+            if (clause && (width > 30 || elapsed >= 2.8)) return clause;
+            if (wrap && (width > 44 || elapsed >= 3.8 || i - start >= 8)) return wrap;
+        }
+        return end;
+    }
+
     // This is a conservative consistency test, not a probability of correctness.
     // Reject the entire candidate on sparse speech, decoder loops, or a weak
     // phrase. Never trim a suspect passage and present the rest as a full text.
@@ -157,26 +204,15 @@
             last = word;
         }
         if (hits < count * .8 || lines.length < 2) return null;
-        return { lines, provider: "Авторасшифровка", generated: true };
+        // Keep the original verification windows and publication limit
+        // independent of the shorter rows used for playback.
+        return { lines: transcriptRows(tokens, false) ?? lines, provider: "Авторасшифровка", generated: true };
     }
 
     // Publish only corroborated words at their actual onsets. An unknown
     // word or a seek breaks a phrase, without hiding the later phrases.
     function progressiveTranscript(tokens) {
-        const lines = [];
-        let last, line;
-        for (const word of tokens) {
-            if (!word.supported || (last && word.start <= last.start)) {
-                line = null;
-                continue;
-            }
-            if (!line || startsLine(last, word) || line.text.length + word.text.length >= 54) {
-                if (lines.length >= 1000) break;
-                line = { text: word.text, fromSec: word.start };
-                lines.push(line);
-            } else line.text += " " + word.text;
-            last = word;
-        }
+        const lines = transcriptRows(tokens, true);
         // Isolated short scraps between unknown words are not useful lines.
         // Leave short complete sentences and the original catalog intact.
         const readable = lines.filter(row => !/^[\p{Script=Latin}\p{Script=Cyrillic}]{1,4}[,\-]?$/u.test(row.text));
@@ -523,6 +559,7 @@
             const job = target.offline = { position, active: () =>
                 target.offline === job && alignment === alignmentOf(target) && valid(target) };
             const file = target.coverage ??= { ranges: [], end: track.duration, verify };
+            const undecoded = [];
             if (!verify) file.verify = false;
             function finishReview() {
                 if (file.review?.regions && !target.complete) target.reviewPhrases?.(file.review.regions);
@@ -544,12 +581,14 @@
                     if (here > 0) review.jobs.unshift(...review.jobs.splice(here, 1));
                 }
                 const item = review?.jobs[0];
-                const start = item ? item.start : nextWindow(file, job.position);
+                const retry = undecoded.shift();
+                const start = item?.start ?? retry?.start ?? nextWindow(file, job.position);
                 const { id, duration, artist, title } = track;
                 const languageCode = item?.language || target.language;
                 const request = { id, duration, artist, title, start, language: languageCode, blob, verify,
                     ...(verify && !item && !file.regions && { phrases: true }),
-                    ...(!item && target.detect && { detect: true }),
+                    ...(!item && !retry && target.detect && { detect: true }),
+                    ...(retry && { span: retry.span }),
                     ...(item?.slow && { slow: true }),
                     ...(item && { refine: !!item.refine, span: item.span, phrases: !review.isolated && !review.regions }) };
                 let advanced = false, missed = false;
@@ -589,6 +628,18 @@
                         changed?.(target);
                         return !finished(target);
                     }
+                    // An inconclusive language probe returns detected:null
+                    // without running ASR. Do not count it as silence or lose
+                    // the opening. Decode that exact interval once in the
+                    // selected language, on the same serialized file queue.
+                    if (verify && request.detect && !words.length && !detected) {
+                        target.detectFailed?.();
+                        if (detected === null) {
+                            undecoded.push({ start: origin, span: length });
+                            advanced = true;
+                            return true;
+                        }
+                    }
                     const until = origin + length;
                     if (progress === 100) {
                         if (Math.abs(until - duration) > 1.5) return false;
@@ -600,10 +651,6 @@
                     recordAudio(target, origin, length, track.duration);
                     target.speech = words.length > 0;
                     if (verify || request.detect) target.observeVoice?.(detected, words, check, origin);
-                    // The voice detector can miss a dense or quiet mix. After
-                    // two empty offline probes use the metadata hint instead
-                    // of discarding the whole recording.
-                    if (verify && !detected && !words.length) target.detectFailed?.();
                     if (words.length) target.match(words, origin, length, target.language, progress < 100, check);
                     changed?.(target);
                     return !finished(target);
@@ -630,7 +677,7 @@
                     }
                 } else if (finished(target)) return;
                 else if (!ok || !advanced) target.unavailable = true;
-                else if (file.finished && file.ranges[0][0] === 0 && file.ranges[0][1] >= file.end) {
+                else if (!undecoded.length && file.finished && file.ranges[0][0] === 0 && file.ranges[0][1] >= file.end) {
                     // Commit once the decoder itself has also acknowledged the
                     // final batch. A last-page callback alone is not success.
                     file.review = verify ? target.reviewTranscript?.(file.regions) : planReview(target, file);

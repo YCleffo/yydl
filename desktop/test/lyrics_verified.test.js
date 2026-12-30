@@ -6,6 +6,7 @@ const { setImmediate: flush } = require("node:timers/promises");
 const { createLocalAnalyzer, createTranscript, needsLive, recordAudio, resetFile } = require("../mod/lyrics-local");
 const { observePlayer } = require("../mod/wallpaper-player");
 const { importLyricsText } = require("../mod/lyrics-format");
+const { lyricIndex } = require("../mod/wallpaper-view");
 
 const track = { id: "7", title: "Запись", artist: "Студия", duration: 20 };
 const phrase = text => text.split(" ").map((word, i) => ({ text: word, start: .5 + i * .47, end: .9 + i * .47 }));
@@ -13,6 +14,85 @@ const rows = ["Первое учебное предложение.", "Следу
 const shifted = list => list.map(w => ({ ...w, start: w.start + .07, text: w.text.toLowerCase() }));
 const publish = (report, i, words = rows[i], check = shifted(words)) =>
     report(words, 6 * i, 8, [40, 70, 100][i], "ru", check);
+
+test("failed language probes cannot leave the opening only at the bottom as a later repeat", async () => {
+    const song = { ...track, duration: 32 };
+    const draft = createTranscript(song);
+    draft.autoListen = true;
+    const phrases = [...rows, phrase("Отдельная четвёртая фраза."), rows[0]];
+    const retried = [];
+    const prepare = createLocalAnalyzer({
+        async analyzeLyricsAudio(request, report) {
+            const { start, span, detect, language } = request;
+            assert.equal(language, "ru");
+            assert.ok(request.verify);
+            if (span) retried.push([start, span]);
+            for (let at = start; at < start + (span || 14); at += 6) {
+                const length = Math.min(8, song.duration - at);
+                const words = detect ? [] : phrases[at / 6];
+                report(words, at, length, Math.floor(100 * (at + length) / song.duration),
+                    language, shifted(words), [], detect ? null : undefined);
+                if (span || at + length >= song.duration || at + length >= start + 14) break;
+            }
+            return true;
+        },
+    });
+    await prepare(song, draft, () => true);
+    assert.equal(draft.checked, song.duration);
+    assert.ok(draft.scanned);
+    assert.deepEqual((draft.value || draft.preview).lines, phrases.map((words, i) => ({
+        text: words.map(word => word.text).join(" "), fromSec: i * 6 + .5,
+    })));
+    assert.deepEqual(retried, [[0, 8], [6, 8]]);
+});
+
+test("generated rows follow the measured word after a clause or a breath, in preview and after verification", () => {
+    const parts = ["Сначала проверим время,", "затем откроем окно.", "Поставим метку", "проверим вторую строку."];
+    const draft = createTranscript(track, "ru");
+    draft.autoListen = true;
+    const add = (index, origin, gap) => {
+        const words = phrase(parts[index] + " " + parts[index + 1]);
+        const boundary = parts[index].split(" ").length;
+        for (const word of words.slice(boundary)) {
+            word.start += gap;
+            word.end += gap;
+        }
+        draft.match(words, origin, 8, "ru", false, shifted(words));
+        return [origin + words[0].start, origin + words[boundary].start];
+    };
+    const times = add(0, 0, .1);
+    const first = draft.preview.lines;
+    assert.deepEqual(first.map(line => line.text), parts.slice(0, 2));
+    assert.equal(draft.value, null);
+    assert.ok(needsLive(draft, 8));
+    times.push(...add(2, 10, .5));
+    const preview = draft.preview.lines;
+    assert.deepEqual(preview.slice(0, 2), first);
+    assert.deepEqual(preview, parts.map((text, i) => ({ text, fromSec: times[i] })));
+    assert.equal(draft.checkedLive(0, track.duration), true);
+    assert.deepEqual(draft.value.lines, preview);
+    for (const i of [0, 1, 3, 2, 0]) {
+        assert.equal(lyricIndex(preview, times[i] - .01), i - 1);
+        assert.equal(lyricIndex(preview, times[i]), i);
+    }
+});
+
+test("continuous speech gets distinct onsets without splitting or losing repeated words", () => {
+    const draft = createTranscript(track, "ru");
+    draft.autoListen = true;
+    const words = phrase("Раз два три четыре пять шесть раз два три четыре пять шесть проверка");
+    draft.match(words, 0, 8, "ru", false, shifted(words));
+    const lines = draft.preview.lines;
+    assert.ok(lines.length >= 2);
+    assert.deepEqual(lines.flatMap(line => line.text.split(" ")), words.map(word => word.text));
+    let cursor = 0;
+    for (const row of lines) {
+        assert.equal(row.fromSec, words[cursor].start);
+        const count = row.text.split(" ").length;
+        assert.ok(count > 1 && words[cursor + count - 1].start - row.fromSec < 4);
+        cursor += count;
+    }
+});
 
 test("20 distinct seconds show verified phrases, skip unknown words, and leave later windows live", () => {
     const draft = createTranscript({ ...track, duration: 196 });
@@ -158,10 +238,11 @@ function playerFixture(t, overrides) {
     const root = { isRootModel: true, sonataState: state };
     const context = { sampleRate: 48000, currentTime: 0, state: "running",
         createAnalyser: () => ({ getFloatTimeDomainData: data => data.fill(.1) }) };
-    const element = { currentTime: 0, readyState: 4, playbackRate: 1,
-        __appYaSourceNode: { context, connect() {}, disconnect() {} } };
+    const element = Object.assign(new EventTarget(), { currentTime: 0, readyState: 4, playbackRate: 1,
+        __appYaSourceNode: { context, connect() {}, disconnect() {} } });
     const model = { state: { queueState: {}, currentMediaPlayer: { value: { currentAudioElement: { value: element } } } } };
     const bar = { __reactFiber$fixture: { memoizedProps: { value: root }, return: { memoizedProps: { value: model } } } };
+    const doc = Object.assign(new EventTarget(), { querySelector: () => bar, hidden: false });
     const screen = [], wallpaper = [], frames = [];
     let lookup, settings;
     const previous = globalThis.appYaCreateLyricsPanel;
@@ -181,16 +262,54 @@ function playerFixture(t, overrides) {
         lookupLyrics: async () => null, analyzeLyricsAudio: async () => false,
         recognizeLyrics: async frame => { frames.push(frame); return rows[0]; },
         ...overrides,
-    }, { querySelector: () => bar, addEventListener() {}, removeEventListener() {} });
+    }, doc);
     return { state, screen, wallpaper, frames, get lookup() { return lookup; },
+        hide(hidden) {
+            doc.hidden = hidden;
+            doc.dispatchEvent(new Event("visibilitychange"));
+        },
         async play(seconds) {
             for (let i = 0; i < seconds * 4; i++) {
                 context.currentTime = element.currentTime = state.position += .25;
-                t.mock.timers.tick(250);
+                if (doc.hidden) element.dispatchEvent(new Event("timeupdate"));
+                else t.mock.timers.tick(250);
                 await flush();
             }
         } };
 }
+
+test("a hidden player keeps transcribing on media events with no wallpaper and restores the same draft", async t => {
+    let calls = 0;
+    const player = playerFixture(t, {
+        getSettings: async () => ({ wallpaper: false }),
+        recognizeLyrics: async frame => {
+            assert.ok(frame.verify);
+            calls++;
+            if (frame.detect) return { words: [], check: [], detected: null };
+            const span = frame.pcm.byteLength / 64000;
+            const origin = player.state.position - span;
+            const words = rows.flatMap((row, i) => row.map(({ text, start, end }) => ({
+                text, start: start + i * 3 - origin, end: end + i * 3 - origin,
+            }))).filter(word => word.start >= 0 && word.end <= span);
+            return { words, check: shifted(words) };
+        },
+    });
+    await flush();
+    await player.play(1);
+    const draft = player.lookup.draft;
+    const renders = player.screen.length;
+    player.hide(true);
+    await player.play(9);
+    assert.ok(calls >= 3 && draft.checked >= 8);
+    assert.ok(draft.preview?.partial && draft.listening);
+    assert.deepEqual(draft.preview.lines[0], { text: "Первое учебное предложение.", fromSec: .5 });
+    assert.equal(player.screen.length, renders);
+    assert.equal(player.wallpaper.length, 0);
+    player.hide(false);
+    assert.equal(player.lookup.draft, draft);
+    assert.equal(player.screen.at(-1), draft.preview);
+    assert.equal(player.state.position, 10);
+});
 
 test("a stream starts before search settles and never publishes uncorroborated words", async t => {
     const request = Promise.withResolvers();

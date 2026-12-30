@@ -802,7 +802,12 @@
                     (!target.draft || target.alignment === alignment)) {
                     const words = Array.isArray(result) ? result : result?.words;
                     if (!Array.isArray(words)) retryAt = Date.now() + 2000;
-                    else {
+                    else if (verify && request.detect && result.detected === null && !words.length) {
+                        // The next overlapping sample still contains the intro.
+                        // A language probe alone did not transcribe it.
+                        target.detectFailed?.();
+                        target.speech = false;
+                    } else {
                         local.recordAudio(target, origin, length * scale, duration);
                         target.speech = words.length > 0;
                         if (verify || request.detect) target.observeVoice?.(result.detected ?? result.language, words, result.check, origin);

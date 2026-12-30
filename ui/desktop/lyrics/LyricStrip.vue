@@ -121,13 +121,16 @@ async function go(index) {
 }
 
 watch(() => [props.active, props.trackId, props.expanded, props.lyrics, props.reading],
-    ([, id, open], [, oldId, wasOpen]) => {
+    ([active, id, open, lyrics], [oldActive, oldId, wasOpen, oldLyrics]) => {
         if (id !== oldId || open !== wasOpen) {
             request++;
             manual.value = false;
             error.value = "";
         }
-        center(props.jump || open !== wasOpen || id !== oldId);
+        // Earlier rows may arrive or reflow while the same phrase is sung.
+        // Compensate before paint instead of sliding past that phrase twice.
+        const sameCue = !motion && active >= 0 && lyrics?.lines[active]?.fromSec === oldLyrics?.lines[oldActive]?.fromSec;
+        center(props.jump || open !== wasOpen || id !== oldId || sameCue);
     }, { flush: "post" });
 
 onMounted(() => {
@@ -146,14 +149,14 @@ defineExpose({ manual, resume, error });
 <template>
     <div ref="strip" :class="mini ? 'appYa-lyrics-lines' : 'appYa-song-scroll'" :data-manual="manual || undefined"
          role="region" aria-label="Строки песни" @wheel.stop.passive="explore" @touchmove.stop.passive="explore"
-         @pointerdown.self="explore" @keydown="navigate">
+         @pointerdown.self="mini && explore($event)" @keydown="navigate">
         <template v-if="lyrics?.lines.length">
             <div v-if="!mini && !lyrics.untimed && lyrics.lines[0].fromSec > 0" class="appYa-lyric-dots"
                  :aria-current="active < 0 ? 'true' : null" aria-label="Вступление">
                 <i v-for="i in 4" :key="i"></i>
             </div>
             <div v-if="mini && active < 0 && !lyrics.untimed" class="appYa-mini-intro" aria-current="true">{{ intro }}</div>
-            <button v-for="(line, index) in lyrics.lines" :key="index"
+            <button v-for="(line, index) in lyrics.lines" :key="lyrics.generated ? line.fromSec : index"
                     :class="[mini ? 'appYa-mini-line' : 'appYa-lyric-line', { 'appYa-lyrics-preview': lyrics.untimed && !index }]"
                     :data-row="index" :title="title(line)" :aria-current="index === active ? 'true' : null"
                     :tabindex="index === Math.max(0, active) ? 0 : -1" :disabled="!seek || !Number.isFinite(line.fromSec)"

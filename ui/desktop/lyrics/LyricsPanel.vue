@@ -170,6 +170,7 @@ function searchStatus(lookup) {
         return "Текст не найден, слова распознать не удалось";
     if (lookup.draft?.offline) return "Анализирую запись…";
     if (lookup.draft?.listening) return "Распознаю вокал…";
+    if (lookup.settled && !lookup.draft) return "Текст не найден";
     return "Ищу текст…";
 }
 
