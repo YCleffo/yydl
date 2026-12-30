@@ -372,25 +372,33 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		const engine = path.join(modDir, "lyrics-engine.exe");
 		const { createInstalledRecognizer } = require("../mod/lyrics-recognizer");
 		const { createModelCache } = require("../mod/lyrics-cache");
-		const reads = [];
-		const cache = createModelCache(modDir, { fetchFile: async url => {
-			const file = path.basename(url);
-			reads.push(file);
-			return { ok: true, body: fs.createReadStream(path.join(cacheDir, file)) };
-		} });
-		const installed = createInstalledRecognizer({ modDir, cache });
-		try {
-			assert.equal(await installed.run(null, "ru"), null);
-			assert.deepEqual(reads, [], "a warmup cannot initiate downloads");
-			if (![models.ru, "silero_vad.onnx.gz"].every(name => fs.existsSync(path.join(cacheDir, name)))) {
-				assert.equal(await installed.run({ pcm: new ArrayBuffer(64000), language: "ru" }), null);
-				return;
-			}
-			assert.deepEqual(await installed.run({ pcm: new ArrayBuffer(64000), language: "ru" }), []);
-			assert.deepEqual(reads.sort(), [models.ru, "silero_vad.onnx.gz"].sort());
-			assert.equal(installed.backend, "native");
-		} finally { installed.close(); }
 		const modelDir = path.join(modDir, "models");
+		const packs = [models.ru, "silero_vad.onnx.gz"].sort();
+		async function checkPacks(available) {
+			const reads = [];
+			const cache = createModelCache(modDir, { fetchFile: async url => {
+				const file = path.basename(url);
+				reads.push(file);
+				// A missing pack is an HTTP error. Opening a nonexistent stream
+				// here can emit ENOENT before the cache attaches its reader.
+				if (!available) return new Response(null, { status: 404 });
+				return { ok: true, body: fs.createReadStream(path.join(cacheDir, file)) };
+			} });
+			const installed = createInstalledRecognizer({ modDir, cache });
+			try {
+				assert.equal(await installed.run(null, "ru"), null);
+				assert.deepEqual(reads, [], "a warmup cannot initiate downloads");
+				const result = await installed.run({ pcm: new ArrayBuffer(64000), language: "ru" });
+				assert.deepEqual(reads.sort(), packs);
+				assert.deepEqual(result, available ? [] : null);
+				assert.deepEqual(fs.readdirSync(modelDir).sort(), available ? packs : []);
+				if (available) assert.equal(installed.backend, "native");
+			} finally { installed.close(); }
+		}
+		// Always cover an offline first run, even on a developer machine.
+		await checkPacks(false);
+		if (!packs.every(name => fs.existsSync(path.join(cacheDir, name)))) return;
+		await checkPacks(true);
 		for (const [backend, executable] of [["native", engine], ["wasm", path.join(modDir, "absent.exe")]]) {
 			const decoder = createRecognizer({ modDir, executable });
 			try {
