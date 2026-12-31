@@ -1,0 +1,323 @@
+/* Reuse the client's content cell. The sidebar, title bar and lower
+   transport stay in the native layout, including on a window resize. */
+.appya-page-frame {
+    position: absolute;
+    inset: 6px 8px var(--appya-footer-space, 0px);
+    z-index: 2;
+    overflow: hidden;
+    pointer-events: auto;
+    -webkit-app-region: no-drag;
+    isolation: isolate;
+}
+.appya-page-frame[inert] { pointer-events: none; }
+body:has([class*="NavbarDesktop_navigationGroup__"]) > .appya-page-frame {
+    visibility: hidden;
+}
+[data-appya-host] {
+    background: var(--appya-window, #0b0c11);
+}
+[data-appya-host] > :not(.appya-page-frame, [class*="Content_adContainer__"], [class*="Content_sideBanner__"]) {
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+[class*="DefaultLayout_root__"] [data-appya-host] > .appya-page-frame {
+    inset-inline-start: 0;
+}
+html[data-appya-page] [class*="DefaultLayout_rootNewVibe__"] {
+    background: var(--appya-window, #0b0c11) !important;
+}
+html[data-appya-page] [class*="VibePage_vibeAnimation__"] { visibility: hidden !important; }
+
+/* New Wave offsets the entire content cell beyond the window edges.
+   Cancel its bleed while the client switches to its normal grid. */
+[data-appya-host][class*="Content_root_newVibe__"] {
+    margin: 0 !important;
+}
+[data-appya-standard-player][class*="Content_root_newVibe__"] {
+    --appya-footer-space: calc(var(--player-bar-height, 80px) + var(--ym-spacer-size-m, 12px));
+}
+
+/* Compatibility for clients without a router or the Trends tab. */
+[data-appya-host]:not([data-appya-standard-player]):has([class*="VibePlayerBar_root__"]) {
+    --appya-transport-height: 74px;
+    --appya-footer-space: calc(var(--appya-transport-height) + 18px);
+    min-height: 0;
+    min-width: 0;
+
+    & > [class*="Content_main__"] {
+        margin: 0 !important;
+        border: 0 !important;
+    }
+    & [class*="VibePage_root__"], & [class*="VibePage_meta__"] {
+        width: 100% !important;
+        height: 100% !important;
+        max-width: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        gap: 0 !important;
+    }
+    & [class*="VibePage_root__"] { position: relative; }
+    & [class*="VibePage_meta__"] { position: static !important; }
+    & [class*="VibePage_playerBlock__"] {
+        position: absolute !important;
+        inset: auto 8px 6px !important;
+        width: auto !important;
+        height: var(--appya-transport-height);
+        transform: none !important;
+    }
+    & section[class*="VibePlayerBar_root__"] {
+        --wave-tray: var(--appya-transport-height);
+        --wave-title: 27px;
+        --wave-main: 40px;
+        --wave-button: 34px;
+        --wave-gap: 6px;
+        --wave-inset: 16px;
+        visibility: visible !important;
+        pointer-events: auto !important;
+        width: 100% !important;
+        max-width: none !important;
+        height: var(--wave-tray);
+        border-radius: 20px;
+        box-sizing: border-box;
+        background: linear-gradient(155deg, #ffffff0e, transparent 56%), var(--appya-player-surface, #171820);
+        box-shadow: inset 0 1px 0 #ffffff20, inset 0 0 0 1px #ffffff0c;
+        justify-content: center;
+        color: #fafaff;
+    }
+    & section[class*="VibePlayerBar_root__"] > [class*="VibePlayerBar_progress__"] {
+        position: absolute;
+        inset: 0;
+        box-sizing: border-box;
+        max-width: none;
+        height: var(--wave-tray);
+        min-height: 0;
+        max-height: none;
+        background: none;
+        box-shadow: none;
+        backdrop-filter: none;
+        padding: var(--wave-title) var(--wave-inset) 0;
+    }
+    & [class*="VibePlayerBar_progress__"] .yandex-vibe-equalizer-button { margin-inline-end: auto !important; }
+    & section[class*="VibePlayerBar_root__"] > [class*="VibePlayerControls_root__"] {
+        position: relative;
+        margin: var(--wave-title) auto 0;
+        height: calc(var(--wave-tray) - var(--wave-title));
+        width: max-content;
+        align-self: center;
+        gap: 10px;
+        --play-button-size: var(--wave-main);
+    }
+    & [class*="VibePlayerbarTimecodeContent_root__"] {
+        position: absolute;
+        inset: 2px 20px auto;
+        height: var(--wave-title);
+    }
+    & [class*="VibePlayerbarTrackName_trackNameText__"] { font-size: 15px !important; line-height: 19px; }
+    & [class*="VibePage_albumCover__"], & [class*="VibePlayerBar_preview__"] { display: none !important; }
+
+    @media (max-width: 650px) {
+        & section[class*="VibePlayerBar_root__"] > :is([class*="VibePlayerControls_root__"], [class*="VibePlayerBar_progress__"]) {
+            --wave-inset: 6px;
+            --wave-button: 29px;
+            --wave-main: 37px;
+            gap: 2px;
+        }
+    }
+}
+html[data-appya-page] aside[class*="Navbar_root__"] [class*="NavbarDesktop_navigation__"]
+    li[aria-current="page"]:not(.appya-sidebar-item) > :is(a, [role="link"]) {
+    background: transparent;
+    color: #b1b2be;
+    box-shadow: none;
+}
+.au.appya-page {
+    --canvas: #101116;
+    --surface: #1b1c25;
+    --control: #282934;
+    --hover: #353642;
+    --edge: #ffffff16;
+    --text: #fafaff;
+    --subtle: #b5b7c6;
+    --accent: var(--appya-gold, #ffda45);
+    --radius: 20px;
+    --field: 40px;
+    height: 100%;
+    color: var(--text);
+    background: radial-gradient(ellipse 68% 320px at 92% 0%, #23243177, transparent), var(--canvas);
+    border-radius: 24px;
+    box-shadow: inset 0 0 0 1px var(--edge);
+    outline: none;
+    overflow: hidden;
+    container: appya-page / inline-size;
+}
+.au .appya-page-wrap {
+    --pad: clamp(20px, 3cqi, 24px);
+    --section-gap: clamp(14px, 2cqi, 22px);
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+}
+.au.appya-settings-page .appya-page-wrap {
+    max-width: 1200px;
+    margin-inline: auto;
+}
+.au .appya-page-head {
+    padding: 20px var(--pad) 0;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex: none;
+}
+.au .appya-page-head h1 {
+    display: flex;
+    align-items: center;
+    min-height: 42px;
+    color: var(--text);
+    font: 760 clamp(26px, 3.6cqi, 32px)/1.15 var(--ym-font-heading, "Segoe UI Variable Display", "Segoe UI", sans-serif);
+    letter-spacing: -.035em;
+    margin-inline-end: auto;
+}
+.au .appYa-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.35fr;
+    flex: none;
+    max-width: 560px;
+    margin: var(--section-gap) var(--pad) 0;
+    gap: 4px;
+    background: var(--surface);
+    padding: 4px;
+    border-radius: 17px;
+}
+.au .appYa-tabs button {
+    color: var(--subtle);
+    border: none;
+    background: transparent;
+    border-radius: 13px;
+    font-weight: 620;
+    min-height: 38px;
+    padding: 5px 6px;
+    line-height: 1.2;
+}
+.au .appYa-tabs button:hover { color: var(--text); }
+.au .appYa-tabs button[aria-pressed=true] {
+    color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--edge);
+    background: var(--hover);
+}
+.au :is(.appya-stations-scroll, .appYa-settings-content) {
+    flex: 1;
+    min-height: 0;
+    /* The AppYa scrollbar reserves 12px inside the right page inset. */
+    padding: var(--section-gap) calc(var(--pad) - 12px) var(--pad) var(--pad);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+.au .appya-station-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(216px, 17cqi, 244px)), 1fr));
+    gap: clamp(12px, 1.45cqi, 20px);
+}
+.au .yandex-radio-item {
+    appearance: none;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    isolation: isolate;
+    min-width: 0;
+    overflow: hidden;
+    gap: 12px;
+    min-height: clamp(148px, 15cqi, 192px);
+    padding: 17px 20px 18px;
+    border-radius: 22px;
+    background: radial-gradient(ellipse 95% 110% at 94% 5%, color-mix(in srgb, var(--tint) 32%, transparent), transparent),
+        linear-gradient(130deg, color-mix(in srgb, var(--tint) 10%, #151620), #191a23);
+    border: 1px solid #ffffff12;
+    text-align: left;
+    color: #fff;
+    transition: transform .18s ease, border-color .18s;
+}
+.au .yandex-radio-item::before {
+    content: "";
+    position: absolute;
+    border-radius: 50%;
+    z-index: -1;
+    inset: -42% -6% auto auto;
+    width: 78%;
+    aspect-ratio: 1;
+    border: 1px solid #ffffff12;
+    box-shadow: 0 0 0 15px #ffffff04, 0 0 0 31px #ffffff04;
+    pointer-events: none;
+}
+.au .appya-station-art {
+    align-self: flex-end;
+    width: clamp(66px, 7cqi, 88px);
+    height: clamp(66px, 7cqi, 88px);
+    display: grid;
+    place-items: center;
+    color: var(--tint);
+    transition: transform .25s cubic-bezier(.18,.7,.22,1);
+}
+.au .appya-station-art :is(img, span, svg) { display: block; width: 100%; height: 100%; object-fit: contain; }
+.au .appya-station-art img { border-radius: 18px; }
+.au .appya-station-art.artist img { border-radius: 50%; object-fit: cover; box-shadow: 0 6px 18px #0004; }
+.au .appya-station-play {
+    position: absolute;
+    top: 17px;
+    left: 18px;
+    border-radius: 50%;
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    color: #161514;
+    background: var(--accent);
+    transform: translateY(4px);
+    opacity: 0;
+    transition: opacity .18s, transform .18s;
+}
+.au .appya-station-play svg { fill: currentColor; }
+.au .yandex-radio-item:is(:hover, :focus-visible) {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--tint) 55%, transparent);
+    & .appya-station-art { transform: scale(1.06); }
+    & .appya-station-play { opacity: 1; transform: none; }
+}
+.au .yandex-radio-item:active { transform: scale(.985); }
+.au .yandex-radio-item-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow-wrap: anywhere;
+    overflow: hidden;
+    font: 690 clamp(17px, 1.7cqi, 21px)/1.18 var(--ym-font-heading, "Segoe UI", sans-serif);
+    letter-spacing: -.025em;
+}
+.au .appya-stations-empty {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 16px;
+    min-height: 55%;
+    color: var(--subtle);
+    font-size: 16px;
+}
+.au .appya-stations-empty > svg { color: var(--accent); }
+@container appya-page (max-width: 680px) {
+    .au .appya-page-head { flex-wrap: wrap; gap: 12px; }
+    .au .appya-page-wrap { --pad: 16px; }
+    .au .appya-station-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+    .au .yandex-radio-item { min-height: 124px; padding: 12px; border-radius: 17px; }
+    .au .appya-station-art { width: 56px; height: 56px; }
+    .au .appYa-tabs button { font-size: 13px; padding-inline: 2px; }
+}
+@container appya-page (max-width: 425px) {
+    .au .appya-page-head h1 { font-size: 21px; }
+    .au .appya-page-head { gap: 8px; }
+    .au .yandex-radio-item-title { font-size: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .au .yandex-radio-item, .au .appya-station-art, .au .appya-station-play { transition: none; }
+}

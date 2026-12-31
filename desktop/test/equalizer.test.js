@@ -9,6 +9,116 @@ const { compileEmbedded } = require("../../test/helpers/embedded.js");
 let embedded;
 require("node:test").before(async () => { embedded = await compileEmbedded("desktop"); });
 
+test("Wave follows five ranges, decays with elapsed time and releases only its own analyser", () => {
+	const { createVibeSpectrum } = require("../mod/vibe-spectrum.js");
+	const sample = createVibeSpectrum();
+	const style = {};
+	let writes = 0;
+	const badge = { style: { setProperty: (key, value) => { writes++; style[key] = value; } } };
+	const heights = () => style["--appya-vu-bars"].split(", ").map(bar => parseFloat(bar.split(" ")[1]));
+	const connections = new Set();
+	let peak = 255;
+	const deck = frequency => ({
+		context: {
+			state: "running",
+			sampleRate: 48000,
+			createAnalyser: () => ({
+				frequencyBinCount: 512,
+				getByteFrequencyData(buffer) {
+					buffer.fill(0);
+					buffer[Math.round(frequency / 48000 * this.fftSize)] = peak;
+				},
+			}),
+		},
+		connect: analyser => connections.add(analyser),
+		disconnect: analyser => assert.equal(connections.delete(analyser), true),
+	});
+	const bass = deck(94);
+	sample(badge, bass, 0);
+	const initial = writes;
+	sample(badge, bass, 50);
+	assert.equal(connections.size, 1);
+	assert.equal(writes, initial, "steady signal should not touch the DOM");
+	assert.deepEqual(heights(), [20, 4, 4, 4, 4]);
+	peak = 0;
+	sample(badge, bass, 100);
+	assert.equal(writes, initial + 1, "all five bar sizes are written in one batch");
+	assert.ok(heights()[0] > 12 && heights()[0] < 20);
+	sample(badge, bass, 200);
+	assert.ok(heights()[0] > 4 && heights()[0] < 12);
+	sample(badge, bass, 800);
+	assert.deepEqual(heights(), [4, 4, 4, 4, 4]);
+	peak = 255;
+	sample(badge, deck(6000), 850);
+	assert.equal(connections.size, 1);
+	assert.deepEqual(heights(), [4, 4, 4, 4, 20]);
+	sample(badge, null, 900);
+	assert.equal(connections.size, 0);
+	assert.equal(style["--appya-vu-bars"], "3px 4px");
+	assert.equal(style["--appya-vu-duration"], "280ms");
+	const resting = writes;
+	sample(badge, null, 1200);
+	assert.equal(writes, resting);
+});
+
+test("Wave stops ticking behind lyrics, stations and hidden pages, then resumes once", () => {
+	const source = fs.readFileSync(path.join(__dirname, "../mod/vibe-spectrum.js"), "utf8");
+	let timer, observed, intersect, change, visibility, closed, stations, lyrics, reads = 0;
+	const badge = { isConnected: true, style: { setProperty() {} }, closest() {} };
+	const motion = { matches: false, addEventListener() {} };
+	const document = {
+		documentElement: { hasAttribute: () => stations },
+		querySelector: () => badge.isConnected ? badge : null,
+		getElementById: () => lyrics,
+		addEventListener(_name, fn) { visibility = fn; },
+	};
+	const context = vm.createContext({
+		document, performance,
+		setTimeout(fn) { assert.equal(timer, undefined); timer = fn; return 1; },
+		clearTimeout() { timer = undefined; },
+		appYaEqualizer: { getPlaybackOutput() { reads++; return null; } },
+		window: {
+			IntersectionObserver: class {
+				constructor(fn) { intersect = fn; }
+				observe(item) { observed = item; }
+				disconnect() { observed = null; }
+			},
+			MutationObserver: class {
+				constructor(fn) { change = fn; }
+				observe() {}
+			},
+			matchMedia: () => motion, addEventListener() {},
+		},
+	});
+	vm.runInContext(source, context);
+	assert.equal(observed, badge);
+	assert.equal(reads, 0);
+	intersect([{ target: badge, isIntersecting: true }]);
+	assert.equal(reads, 1);
+	stations = true;
+	change();
+	assert.equal(timer, undefined);
+	stations = false;
+	change();
+	assert.equal(reads, 2);
+	lyrics = { open: true, addEventListener(_name, fn) { closed = fn; } };
+	timer();
+	assert.equal(timer, undefined);
+	lyrics = null;
+	closed();
+	assert.equal(reads, 3);
+	document.hidden = true;
+	visibility();
+	assert.equal(timer, undefined);
+	document.hidden = false;
+	visibility();
+	assert.equal(reads, 4);
+	badge.isConnected = false;
+	context.appYaVibeSpectrum.sync();
+	assert.equal(observed, null);
+	assert.equal(timer, undefined);
+});
+
 const script = fs.readFileSync(
 	path.join(__dirname, "../../js/sites/yandex/equalizer.js"),
 	"utf8",
@@ -99,7 +209,7 @@ function loadEqualizer(storage = new Map(), document = undefined, { worklet = fa
 		AudioWorkletNode,
 		URL,
 		Blob,
-		setTimeout,
+		setTimeout, clearTimeout, setInterval, clearInterval,
 		document,
 		localStorage: {
 			getItem: (key) => storage.get(key) || null,
@@ -162,7 +272,9 @@ test("desktop equalizer inserts the DSP chain into WebAudio playback", () => {
 	const firstBand = preamp.connections[0];
 	assert.equal(firstBand.type, "peaking");
 	eq.setBand(0, 6);
-	assert.equal(firstBand.gain.value, 6);
+	assert.ok(firstBand.gain.value > 6, "internal gain compensates the neighboring cuts");
+	assert.ok(Math.abs(eq.getCurve()[0] - 6) < 0.001);
+	assert.ok(Math.abs(eq.getCurve()[16]) < 0.001);
 	eq.setEnabled(false);
 	assert.equal(firstBand.gain.value, 0);
 });
@@ -194,11 +306,11 @@ test("boosting bass and manual preamp never triggers static volume cancellation"
 	eq.setPreamp(15.1);
 	const meta = eq.getAudioProtectionStatus(context.sampleRate);
 	assert.ok(meta.peakBoostDb >= 15 && meta.peakBoostDb < 25, "half-octave bands avoid excessive overlap");
-	assert.equal(meta.effectivePreampDb, 15.1);
+	assert.equal(meta.effectivePreampDb, 15);
 	assert.equal(meta.safetyCompDb, 0);
 	assert.ok(Math.abs(eq.effectivePreampDb - meta.effectivePreampDb) < 1e-8);
 	const preamp = source.connections[0].connections[1];
-	assert.ok(Math.abs(preamp.gain.value - Math.pow(10, 15.1 / 20)) < 1e-8);
+	assert.ok(Math.abs(preamp.gain.value - Math.pow(10, 15 / 20)) < 1e-8);
 	const { document } = embedded.mount({ appYaEqualizer: eq });
 	eq.toggleDesktopModal();
 	assert.doesNotMatch(document.body.innerHTML, /yandex-opt-normalize|Фактический Preamp/);
@@ -245,7 +357,7 @@ test("old normalization settings migrate to one protection without changing user
 		})]]);
 		const { eq } = loadEqualizer(storage);
 		assert.equal(eq.dynamicsEnabled, dynamicsEnabled || normalizeEnabled);
-		assert.equal(eq.effectivePreampDb, 15.1);
+		assert.equal(eq.effectivePreampDb, 15);
 		eq.setPreamp(4);
 		const saved = JSON.parse(storage.get("aYa_equalizer_studio_settings"));
 		assert.equal(saved.settingsVersion, 2);
@@ -339,4 +451,210 @@ test("sample-rate-aware headroom handles EQ bands close to Nyquist", () => {
 	assert.ok(lowRate.peakBoostDb < 1e-8);
 	assert.ok(Number.isFinite(hiRate.effectivePreampDb));
 	assert.ok(Number.isFinite(lowRate.effectivePreampDb));
+});
+
+test("sound settings persist by page, validate input and preserve the manual preamp", () => {
+	const { eq, storage } = loadEqualizer();
+	for (let i = 8; i <= 12; i++) eq.setBand(i, 6);
+	eq.setPreamp(4);
+	eq.setSound("ceiling", -2);
+	eq.setSound("autoHeadroom", true);
+	assert.ok(eq.effectivePreampDb <= -7.99);
+	assert.equal(eq.preampDb, 4);
+	eq.setSound("master", 53);
+	eq.setSound("pitch", -1);
+	eq.setSound("autoMode", "gap");
+	eq.setSound("gapMs", 90000);
+	eq.setSound("normalization", "invalid");
+	eq.setSound("constructor", 12);
+	const loaded = loadEqualizer(storage).eq;
+	assert.equal(loaded.sound.master, 53);
+	assert.equal(loaded.sound.pitch, -1);
+	assert.equal(loaded.sound.autoMode, "gap");
+	assert.equal(loaded.sound.gapMs, 15000);
+	assert.equal(loaded.sound.normalization, "off");
+	assert.equal(Object.hasOwn(loaded.sound, "constructor"), false);
+	loaded.resetPage("eq");
+	assert.equal(loaded.preampDb, 0);
+	assert.equal(loaded.sound.autoHeadroom, false);
+	assert.equal(loaded.sound.master, 53);
+	assert.equal(loaded.sound.autoMode, "gap");
+});
+
+function setupMixer() {
+	const { eq, AudioContext } = loadEqualizer();
+	function makeDeck() {
+		const audio = Object.assign(new EventTarget(), {
+			paused: true, currentTime: 0, duration: 120, volume: 0.1, playbackRate: 1, preservesPitch: true,
+		});
+		const ctx = new AudioContext();
+		const raw = ctx.createMediaElementSource(audio);
+		raw.connect(ctx.destination);
+		const input = raw.connections[0];
+		const events = [];
+		input.gain.value = 1;
+		input.gain.setValueAtTime = value => { input.gain.value = value; };
+		input.gain.linearRampToValueAtTime = (value, time) => {
+			events.push([value, time]);
+			input.gain.value = value;
+		};
+		return {
+			audio, events, input, raw, stops: 0, plays: 0,
+			currentAudioElement: { value: audio },
+			async play({ entity, positionSec }) {
+				this.plays++;
+				if (entity.fail) throw new Error("unavailable");
+				audio.currentTime = positionSec || 0;
+				audio.paused = false;
+			},
+			async pause() { audio.paused = true; },
+			async stop(options) {
+				assert.equal(options.triggerAfterMediaEndPlaying, false);
+				audio.paused = true;
+				this.stops++;
+			},
+			onEnd() { this.end = true; },
+			offEnd() { this.end = false; },
+		};
+	}
+	const a = makeDeck(), b = makeDeck();
+	a.audio.paused = false;
+	const player = {
+		firstMediaPlayer: a, secondMediaPlayer: b, currentMediaPlayer: a,
+		currentContextEntityPair: { entity: {} }, nextContextEntityPair: { entity: {} },
+		state: { event: { value: "" } }, ticker: { clearInterval() {} },
+		play() { throw new Error("native mix invoked"); },
+		startTimeTracking() {},
+		swapCurrentMediaPlayer() { this.currentMediaPlayer = this.currentMediaPlayer === a ? b : a; },
+		pause() { return this.currentMediaPlayer.pause(); },
+		resume() { this.currentMediaPlayer.audio.paused = false; },
+		setProgress(value) { this.currentMediaPlayer.audio.currentTime = value; },
+		stop() { this.currentMediaPlayer.audio.paused = true; },
+	};
+	const native = player.play;
+	eq.bindPlayer(player);
+	const play = (automatic = false, fail = false) => player.play({
+		currentContextEntityPair: {
+			entity: { fail }, positionSec: 0, lastChangeMethod: automatic ? "autoMoveForward" : "moveForward",
+		}, nextContextEntityPair: { entity: {} },
+	});
+	return { eq, a, b, player, native, play };
+}
+
+test("own two-deck mixer schedules equal-power fades, preserves the raw analyzer and restores the player", async t => {
+	const { eq, a, b, player, play, native } = setupMixer();
+	t.after(() => eq.setEnabled(false));
+	eq.setSound("manualOverlap", 500);
+	await play();
+	assert.equal(player.currentMediaPlayer, b);
+	assert.equal(b.audio.paused, false);
+	assert.equal(a.audio.paused, false);
+	assert.equal(a.events.at(-1)[1], .5);
+	assert.equal(b.events.at(-1)[1], .5);
+	assert.ok(Math.abs(a.events.at(-17)[0] - Math.SQRT1_2) < .001);
+	assert.equal(a.audio.__appYaSourceNode, a.raw);
+	assert.equal(a.audio.volume, .1);
+	assert.equal(b.audio.volume, .1);
+	await play();
+	assert.equal(a.stops, 1);
+	assert.equal(player.currentMediaPlayer, a);
+	await player.pause();
+	assert.equal(b.stops, 1);
+	assert.equal(a.audio.paused, true);
+	await player.resume();
+	await player.setProgress(50);
+	assert.equal(a.audio.currentTime, 50);
+	assert.equal(a.input.gain.value, 1);
+	eq.setEnabled(false);
+	assert.equal(player.play, native);
+	assert.equal(b.input.gain.value, 1);
+});
+
+test("automatic transitions only ask for the next track once and cancel pending starts", async t => {
+	const { eq, a, b, player, play } = setupMixer();
+	t.after(() => eq.setEnabled(false));
+	let requests = 0;
+	Object.defineProperty(player.state.event, "value", {
+		set(value) { assert.equal(value, "ShouldAutomoveForward"); requests++; },
+	});
+	a.audio.currentTime = 119.3;
+	await new Promise(resolve => setTimeout(resolve, 120));
+	assert.equal(requests, 1);
+	await play(true);
+	assert.equal(player.currentMediaPlayer, b);
+	eq.setSound("autoMode", "gap");
+	const incoming = play(true);
+	player.stop();
+	await incoming;
+	assert.equal(b.plays, 1);
+	assert.equal(a.plays, 0);
+	eq.setSound("pauseNext", true);
+	await play(true);
+	assert.equal(b.audio.paused, true);
+	eq.setSound("autoNext", false);
+	assert.equal(b.end, false);
+	eq.setSound("autoNext", true);
+	assert.equal(b.end, true);
+});
+
+test("failed incoming deck does not leave a second player running, speed and tempo never compound", async t => {
+	const { eq, a, b, play } = setupMixer();
+	t.after(() => eq.setEnabled(false));
+	eq.setSound("speed", 120);
+	assert.equal(a.audio.playbackRate, 1.2);
+	assert.equal(a.audio.preservesPitch, false);
+	eq.setSound("tempo", 75);
+	eq.setBand(9, 4);
+	assert.equal(a.audio.playbackRate, .9);
+	assert.equal(a.audio.preservesPitch, true);
+	await assert.rejects(play(false, true), /unavailable/);
+	assert.ok(a.audio.paused && b.audio.paused);
+	eq.setEnabled(false);
+	assert.equal(a.audio.playbackRate, 1);
+	assert.equal(a.audio.preservesPitch, true);
+});
+
+test("drawing a batch commits once and changing an EQ band leaves unrelated automation alone", async () => {
+	const { eq, AudioContext } = loadEqualizer(new Map(), undefined, { worklet: true });
+	const ctx = new AudioContext();
+	const source = ctx.createMediaElementSource({});
+	source.connect(ctx.destination);
+	await eq.whenAudioReady();
+	const input = source.connections[0];
+	const preamp = input.connections[1];
+	let changes = 0, resets = 0, messages = 0;
+	eq.subscribe(kind => { if (kind === "settings") changes++; });
+	preamp.gain.setTargetAtTime = () => resets++;
+	eq.getPlaybackOutput().connections[0].port.postMessage = () => messages++;
+	eq.setBands([[1, -15], [8, -3], [17, 15]]);
+	eq.setBands([[1, -15], [8, -3], [17, 15]]);
+	assert.equal(changes, 1);
+	assert.equal(resets, 0);
+	assert.equal(messages, 0);
+	eq.setSound("balance", 20);
+	assert.equal(messages, 1);
+});
+
+test("auto mix primes only the idle deck once, follows queue edits and shortens a late fade-in", async t => {
+	const { eq, a, b, player, play } = setupMixer();
+	t.after(() => eq.setEnabled(false));
+	const warmed = [];
+	b.preloadSrc = async opts => { warmed.push(opts); throw new Error("not cached"); };
+	a.audio.currentTime = 113;
+	await new Promise(resolve => setTimeout(resolve, 140));
+	assert.equal(warmed.length, 1);
+	assert.equal(warmed[0].entity, player.nextContextEntityPair.entity);
+	assert.equal(warmed[0].bufferGoal, 3);
+	assert.equal(b.plays, 0);
+	assert.equal(a.audio.currentTime, 113);
+	player.nextContextEntityPair = { entity: { id: "another" } };
+	await new Promise(resolve => setTimeout(resolve, 120));
+	assert.equal(warmed.length, 2);
+	assert.equal(warmed[1].entity.id, "another");
+	assert.equal(player.currentMediaPlayer, a);
+	a.audio.currentTime = 119.82;
+	await play(true);
+	for (const deck of [a, b]) assert.ok(Math.abs(deck.events.at(-1)[1] - .18) < 1e-5);
+	for (let i = 1; i <= 32; i++)
+		assert.ok(Math.abs(a.events.at(-i)[0] ** 2 + b.events.at(-i)[0] ** 2 - 1) < .00001);
 });

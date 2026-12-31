@@ -1,0 +1,308 @@
+/* AppYa desktop. Keep the original navigation, keyboard order, player
+   controls and positioned overlays. The browser extension has its own UI. */
+:root {
+    --appya-gold: #ffda45;
+    --appya-glass: linear-gradient(155deg, #ffffff0c, transparent 58%), rgb(18 19 27 / 84%);
+    --appya-float: linear-gradient(155deg, #ffffff08, transparent 70%), rgb(25 26 35 / 96%);
+    --appya-edge: inset 0 1px 0 #ffffff1c, inset 0 0 0 1px #ffffff0e, 0 8px 26px #0003;
+    --appya-dock-width: 64px;
+    --appya-dock-gap: 10px;
+}
+
+/* Keep the grid column, but only paint the area occupied by the icons.
+   Apply blur to a separate layer so fixed labels can escape the scroller. */
+aside[class*="Navbar_root__"]:has([class*="NavbarDesktop_navigation__"]) {
+    --navbar-width: var(--appya-dock-width);
+    --item-size: 44px;
+    --item-gap: 4px;
+    align-self: stretch;
+    justify-content: center;
+    width: var(--navbar-width);
+    min-height: 0;
+    margin: 12px var(--appya-dock-gap) !important;
+    background: transparent !important;
+    overflow: visible;
+    transition: none;
+
+    & [class*="NavbarDesktop_root__"] {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        box-sizing: border-box;
+        position: relative;
+        isolation: isolate;
+        width: 100%;
+        height: fit-content;
+        max-height: 100%;
+        min-height: 0;
+        padding-block: 10px;
+        border-radius: 31px;
+        -webkit-app-region: no-drag;
+        &::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            pointer-events: none;
+            border-radius: inherit;
+            background: var(--appya-glass);
+            box-shadow: var(--appya-edge);
+            backdrop-filter: blur(28px) saturate(1.25);
+        }
+    }
+    & [class*="NavbarDesktop_logoWrapper__"],
+    & [class*="NavbarDesktop_collapseButton__"],
+    & [class*="NavbarDesktop_subTitle__"]:not([class*="_withCursorPointer__"]) { display: none !important; }
+    & [class*="NavbarDesktop_subTitle_withCursorPointer__"] {
+        max-width: 100%;
+        font-size: 11px;
+        white-space: normal;
+        text-align: center;
+    }
+    & [class*="NavbarDesktop_subTitle__"][class*="NavbarDesktop_title_collapsed__"] { display: none !important; }
+
+    & [class*="NavbarDesktop_scrollableContainer__"] {
+        --top-fade-height: 0px;
+        --bottom-fade-height: 0px;
+        display: flex;
+        min-height: 0;
+        flex: 0 1 auto;
+        &::before, &::after { content: none; }
+    }
+    & [class*="NavbarDesktop_scrollableContent__"] {
+        height: auto;
+        min-height: 0;
+        padding: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
+        scrollbar-gutter: auto;
+    }
+    & [class*="NavbarDesktop_navigation__"] {
+        width: 100%;
+        align-self: center;
+        flex: none;
+        margin: 0;
+        padding: 0;
+    }
+    & [class*="NavbarDesktop_navigation__"] > :is(ol,ul) {
+        --navigation-group-vertical-gap: var(--item-gap);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--item-gap);
+        padding: 0;
+        margin: 0;
+        list-style: none;
+        & > li {
+            width: var(--item-size);
+            height: var(--item-size);
+            flex-shrink: 0;
+            border-radius: 50%;
+            background: none;
+            animation: none;
+        }
+        & > li > :is([role="link"], a, .appya-sidebar-button) {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            height: 100%;
+            box-sizing: border-box;
+            padding: 0;
+            margin: 0;
+            /* Even scale:1 would clip the fixed text to the scroller. */
+            scale: none !important;
+            border-radius: inherit;
+            background: transparent;
+            color: #e1e2edbf;
+            transition: color .15s, background-color .15s;
+            & svg { display: block; width: 23px; height: 23px; color: inherit; }
+            &:not([aria-disabled="true"]):hover { color: #fff; background-color: #ffffff18; }
+            &:focus-visible { outline: 2px solid var(--appya-gold); outline-offset: -2px; }
+            &[aria-disabled="true"] { opacity: .38; }
+        }
+        & > li[aria-current="page"] > :is([role="link"], a, .appya-sidebar-button):not([aria-disabled="true"]) {
+            color: var(--appya-gold);
+            background: rgb(255 218 69 / 13%);
+            box-shadow: inset 0 0 0 1px #ffda451a;
+        }
+    }
+    /* Do not change the user's saved collapsed preference. When expanded,
+       reuse the real localized link text as its tooltip. When collapsed,
+       Sonata and AppYa already provide their own tooltips. */
+    &:not([class*="Navbar_root_collapsed__"]) [class*="NavbarDesktop_navigation__"] {
+        & li { anchor-scope: --dock-item; }
+        & :is([role="link"], a, .appya-sidebar-button) { anchor-name: --dock-item; }
+        & :is([class*="_textContainer_"], .appya-sidebar-label) {
+            position: fixed;
+            @supports (top: anchor(center)) {
+                position-anchor: --dock-item;
+                top: anchor(center);
+                translate: 0 -50%;
+            }
+            inset-inline-start: calc(var(--appya-dock-width) + var(--appya-dock-gap) + 10px);
+            width: max-content;
+            max-width: min(280px, 65vw);
+            margin: 0;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity .1s ease;
+            z-index: 2;
+        }
+        & :is([role="link"],a,.appya-sidebar-button):is(:hover,:focus-visible)
+            :is([class*="_textContainer_"], .appya-sidebar-label) { opacity: 1; transition-delay: .15s; }
+    }
+    & [class*="NavbarDesktop_pinsList__"] {
+        --top-fade-height: 0px;
+        --bottom-fade-height: 0px;
+        flex: none;
+        padding: 0;
+        min-height: 0;
+        &:has([class*="Pin_root__"]) { margin-top: 8px; }
+    }
+    & [class*="Pin_root__"] {
+        border-radius: 13px;
+        margin-inline: auto;
+        & [class*="Pin_link__"] { padding: 5px; justify-content: center; }
+        & [class*="Pin_meta__"] { display: none; }
+        & [class*="Pin_cover__"] { border-radius: 10px; overflow: hidden; }
+    }
+    & [class*="NavbarDesktopUserWidget_userProfileContainer__"] {
+        justify-content: center;
+        width: 40px;
+        height: 50px;
+        padding: 10px 0 0;
+        margin-block: 9px 2px;
+        box-sizing: border-box;
+        border-top: 1px solid #ffffff24;
+    }
+    & [class*="NavbarDesktopUserWidget_userProfile__"] { margin: 0; justify-content: center; }
+    & [class*="UserProfile_meta__"] { display: none; }
+    @media (max-height: 610px) {
+        --item-size: 38px;
+        --item-gap: 2px;
+    }
+}
+
+/* These overlays are portalled to the page body. Leave their placement,
+   visibility, aria attributes and dismissal to the original components. */
+[role="tooltip"], .appya-sidebar-tooltip,
+aside[class*="Navbar_root__"]:not([class*="Navbar_root_collapsed__"])
+    [class*="NavbarDesktop_navigation__"] :is([class*="_textContainer_"], .appya-sidebar-label) {
+    background: var(--appya-float);
+    box-shadow: var(--appya-edge);
+    border: 0;
+    border-radius: 14px;
+    padding: 8px 13px;
+    color: #fafaff;
+    font: 550 14px/19px var(--ym-font-text, "Segoe UI", sans-serif);
+    backdrop-filter: blur(24px) saturate(1.2);
+    & > :is(span,div) { color: inherit; font: inherit; }
+}
+body:has(aside[class*="Navbar_root_collapsed__"] [class*="NavbarDesktop_navigation__"] :is(li:hover,:focus-visible))
+    :is([role="tooltip"], .appya-sidebar-tooltip) { translate: 18px 0; }
+
+/* The station name is a single compact surface. In different client
+   variants it is static, a reset button, or a menu with a separate reset. */
+[class*="VibeResetButton_root__"] {
+    & :is([class*="VibeResetButton_container__"], [class*="VibeResetButton_button__"],
+        [class*="VibeContextButton_staticContext__"], button[class*="VibeContextButton_trigger__"][type="button"]) {
+        background: var(--appya-glass);
+        backdrop-filter: blur(24px) saturate(1.25);
+        box-shadow: var(--appya-edge);
+        border-radius: 100px;
+        color: var(--appya-gold);
+        box-sizing: border-box;
+        height: min(44px, 100%);
+        padding-inline: 16px;
+    }
+    & :is([class*="VibeResetButton_container__"], [class*="VibeContextButton_staticContext__"],
+        [class*="VibeResetButton_button__"]):has([class*="VibeResetButton_context__"]),
+    & [class*="VibeContextButton_labelTitle__"] {
+        gap: 10px;
+        &::before {
+            content: "";
+            flex: none;
+            width: 23px;
+            height: 20px;
+            --bar: linear-gradient(180deg, #ffe887, var(--appya-gold) 45%, #ffc838);
+            background-image: var(--bar), var(--bar), var(--bar), var(--bar), var(--bar);
+            background-position: left center, 5px center, center, 15px center, right center;
+            background-size: var(--appya-vu-bars, 3px 6px, 3px 14px, 3px 20px, 3px 11px, 3px 6px);
+            background-repeat: no-repeat;
+            border-radius: 2px;
+            contain: paint;
+            @media (prefers-reduced-motion: no-preference) {
+                transition: background-size var(--appya-vu-duration, 105ms) cubic-bezier(.2,.5,.35,1);
+            }
+        }
+    }
+    & [class*="VibeResetButton_button__"]:has([class*="VibeResetButton_icon__"]) {
+        padding-inline-end: 12px;
+        & [class*="_contentContainer_"] { display: flex; min-width: 0; align-items: center; gap: 10px; }
+    }
+    & [class*="VibeContextButton_resetButton__"] { padding: 0; width: min(44px, var(--reset-button-height)); }
+    & :is([class*="VibeResetButton_icon__"], [class*="VibeContextButton_arrow__"]) {
+        color: #ffffffc9;
+        width: 20px;
+        height: 20px;
+    }
+    & :is([class*="VibeResetButton_context__"], [class*="VibeContextButton_labelHeading__"]) {
+        font-size: min(17px, var(--dynamic-font-size, 17px));
+        line-height: 1.15;
+        font-weight: 650;
+        letter-spacing: -.15px;
+        color: #fafaff;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+    }
+    & [class*="VibeContextButton_contextSubtitle__"] {
+        color: var(--appya-gold);
+        font-size: 13px;
+        line-height: 16px;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+    }
+    & button:not(.appya-station-reset):is(:enabled:hover, [aria-expanded="true"]) {
+        background: linear-gradient(155deg, #ffffff15, transparent), rgb(28 29 39 / 92%);
+        & svg { color: #fff; }
+    }
+    & button:focus-visible { outline: 2px solid var(--appya-gold); outline-offset: 2px; }
+}
+
+/* Round surfaces, not the page's scrolling and layout containers. */
+[class*="DefaultLayout_root__"]:not([class*="DefaultLayout_rootNewVibe__"]) {
+    & [class*="Content_main__"] {
+        --ym-controls-color-primary-default-enabled: var(--appya-gold);
+        --ym-layout-border-radius: 24px;
+        margin: 6px 8px 0 0;
+        border-radius: 24px !important;
+        box-shadow: inset 0 0 0 1px #ffffff0a;
+    }
+    & :is([class*="CommonTrack_root__"], [class*="PlaylistFilter_root__"]) {
+        --ym-surface-color-primary-enabled-list: #ffffff0e;
+        border-radius: 14px;
+        & :is([class*="_cover__"], [class*="_coverContainer__"], [class*="_image__"], img) { border-radius: 10px; }
+    }
+    & :is([class*="AlbumCard_image__"], [class*="PlaylistCard_image__"], [class*="TrackCard_image__"],
+        [class*="PageHeaderCover_cover__"]) { border-radius: 19px; }
+}
+:is([role="menu"][class*="_menu_"], div[class^="_menu_"]:has(> [class^="_content_"]),
+    [class*="VibeContextButton_menu__"]) {
+    background: var(--appya-float) !important;
+    border-radius: 21px !important;
+    box-shadow: var(--appya-edge) !important;
+    & :is([role="menuitem"], [class*="_menuItem_"]) { border-radius: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    aside[class*="Navbar_root__"] [class*="NavbarDesktop_navigation__"] li :is(a, button, [class*="_textContainer_"], .appya-sidebar-label) {
+        transition: none;
+    }
+}

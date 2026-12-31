@@ -1,0 +1,251 @@
+/* Desktop Wave. Keep Sonata's own focus order, sliders, menus and cover.
+   Only compose the two rows when both rows and the seek control are present. */
+section[class*="VibePlayerBar_root__"]:has(> [class*="VibePlayerControls_root__"]:not([class*="_hideTouchArrows__"])):has(> [class*="VibePlayerBar_progress__"] > [class*="VibePlayerbarTimecodeContent_root__"]):has(.yandex-vibe-equalizer-button) {
+    --wave-ink: #fcfcff;
+    --wave-accent: #ffda45;
+    --wave-tray: 136px;
+    --wave-title: 54px;
+    --wave-gap: 8px;
+    --wave-button: 40px;
+    --wave-main: 56px;
+    --wave-inset: 22px;
+    --wave-rail: 4px;
+    --wave-track: rgb(255 255 255 / 22%);
+    --wave-hover: rgb(255 255 255 / 10%);
+    --wave-row: calc(var(--wave-tray) - var(--wave-title));
+    width: min(740px, calc(100% - 24px)) !important;
+    color: var(--wave-ink);
+    row-gap: 0;
+    container: appya-wave appya-timed / inline-size;
+
+    &:fullscreen { width: 100vw !important; }
+
+    & > [class*="VibePlayerBar_progress__"] {
+        /* The panel carries its own background, including on a white cover. */
+        box-sizing: border-box;
+        max-width: 740px;
+        align-items: center;
+        gap: var(--wave-gap);
+        padding: var(--wave-title) var(--wave-inset) 0;
+        min-height: var(--wave-tray);
+        max-height: var(--wave-tray);
+        height: var(--wave-tray);
+        border-radius: 26px;
+        background: linear-gradient(165deg, #ffffff0d, #ffffff00 60%), rgb(16 16 22 / 68%);
+        box-shadow: inset 0 1px 0 #ffffff21, inset 0 0 0 1px #ffffff0f, 0 12px 32px #0002;
+        backdrop-filter: blur(32px) saturate(1.3);
+        color: var(--wave-ink);
+    }
+
+    & [class*="VibePlayerbarTimecodeContent_root__"] {
+        position: absolute;
+        inset: 2px calc(var(--wave-inset) + 4px) auto;
+        height: var(--wave-title);
+        color: var(--wave-ink);
+    }
+    & [class*="VibePlayerbarTimecodeContent_center__"] {
+        isolation: isolate;
+        background: none;
+        border-radius: 0;
+        padding-bottom: var(--wave-rail);
+        box-sizing: border-box;
+        color: inherit;
+    }
+    /* Keep the full native seek area. Only the paint of the fill moves. */
+    & [class*="VibePlayerbarTimecodeContent_center__"]::after,
+    & [class*="VibePlayerbarTimecodeContent_center__"]::before {
+        content: "";
+        position: absolute;
+        inset: auto 0 0;
+        height: var(--wave-rail);
+        border-radius: var(--wave-rail);
+        pointer-events: none;
+    }
+    & [class*="VibePlayerbarTimecodeContent_center__"]::after {
+        z-index: -1;
+        background: var(--wave-track);
+    }
+    & [class*="VibePlayerbarTimecodeContent_center__"]::before {
+        background: var(--wave-accent);
+        transform: none;
+        clip-path: inset(0 calc(100% - var(--track-progress, 0%)) 0 0 round var(--wave-rail));
+        transition: var(--progress-transition, clip-path var(--progress-transition-duration, .16s) linear);
+    }
+    & [class*="VibePlayerbarTimecodeContent_trackName__"],
+    & [class*="VibePlayerbarTrackName_trackNameText__"] {
+        --dynamic-font-size: 18px;
+        --dynamic-line-height: 22px;
+        font-weight: 650;
+        letter-spacing: -.2px;
+        color: var(--wave-ink);
+    }
+    & [class*="VibePlayerbarTimecodeContent_trackName__"] {
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        & > [class*="VibePlayerbarTrackName_trackNameText__"] {
+            display: block;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+    }
+    & [class*="VibePlayerbarMeta_artists__"] { color: #ffffffa8; }
+    & [class*="VibePlayerbarTimecodeContent_root__"]:has([class*="VibePlayerbarTimecodeWithTooltip_timecode__"],
+        [class*="VibePlayerbarTimecodeWithOverlay_timecode__"]) {
+        & [class*="VibePlayerbarTimecodeContent_trackName__"] {
+            opacity: calc(1 - var(--tip-opacity, 0));
+            transition: opacity .1s;
+        }
+        @container appya-wave (max-width: 510px) {
+            & [class*="VibePlayerbarTrackName_trackNameText__"] { font-size: 15px; }
+        }
+    }
+
+    /* Native icon buttons wrap the SVG in a full-width flex span.
+       AppYa actions place it directly inside the button. Center both. */
+    & > :is([class*="VibePlayerBar_progress__"], [class*="VibePlayerControls_root__"]) {
+        & button:not([hidden]), & button > [class*="_contentContainer_"] {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
+            gap: 0;
+        }
+        & button > [class*="_contentContainer_"] {
+            width: 100%;
+            height: 100%;
+        }
+        & button svg { display: block; flex: none; margin: 0; }
+    }
+    & [class*="VibePlayerBar_progress__"] :is(button[class*="VibePlayerBar_button__"], .yyidl-download-button,
+        .yandex-vibe-equalizer-button, .yandex-vibe-playlist-button),
+    & [class*="VibePlayerControls_skipButton__"] {
+        width: var(--wave-button) !important;
+        min-width: var(--wave-button) !important;
+        height: var(--wave-button) !important;
+        min-height: var(--wave-button) !important;
+        border-radius: 50% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        border: 0;
+        background: transparent !important;
+        box-shadow: none;
+        color: #ffffffd6;
+        transition: color .15s, background-color .15s;
+    }
+    & [class*="VibePlayerBar_progress__"] button.yandex-vibe-equalizer-button {
+        margin-inline-end: auto !important;
+    }
+    /* Balance the actions opposite the inline volume control. */
+    @container appya-wave (width > 708px) {
+        & [class*="VibePlayerBar_progress__"] button.yyidl-download-button {
+            margin-inline: 22px !important;
+        }
+    }
+    & [class*="VibePlayerBar_progress__"] button:not(:disabled,[aria-disabled="true"],[data-disabled="true"]):hover,
+    & [class*="VibePlayerControls_skipButton__"]:not(:disabled,[aria-disabled="true"],[data-disabled="true"]):hover {
+        color: white;
+        background: var(--wave-hover) !important;
+    }
+    & [class*="VibePlayerBar_progress__"] button[aria-pressed="true"] { color: var(--wave-accent); }
+    & [class*="VibePlayerBar_progress__"] button:enabled:active,
+    & [class*="VibePlayerControls_skipButton__"]:enabled:active {
+        background: #ffffff29 !important;
+        transform: none;
+    }
+    & [class*="VibePlayerBar_progress__"] button svg { width: 22px !important; height: 22px !important; }
+    & [class*="VibePlayerControls_skipButton__"] svg { width: 24px; height: 24px; }
+
+    /* Only the actual transport is a hit target over the tray. */
+    & > [class*="VibePlayerControls_root__"] {
+        display: flex;
+        margin-block: calc(-1 * var(--wave-row)) 0;
+        height: var(--wave-row);
+        width: max-content;
+        align-self: center;
+        position: relative;
+        gap: 16px;
+        pointer-events: none;
+        z-index: 2;
+    }
+    & [class*="VibePlayerControls_root__"] button { pointer-events: auto; }
+    & [class*="VibePlayerControls_playButton__"] {
+        width: var(--wave-main);
+        min-width: var(--wave-main);
+        height: var(--wave-main);
+        min-height: var(--wave-main);
+        padding: 0;
+        background: var(--wave-accent);
+        border-radius: 50%;
+        color: #17151a;
+        box-shadow: inset 0 1px 0 #ffffff40, 0 3px 12px #0002;
+        transition: background-color .15s;
+    }
+    & [class*="VibePlayerControls_playButton__"] svg { color: #16151b; width: 28px; height: 28px; }
+    & [class*="VibePlayerControls_playButton__"]:not(:disabled):hover { background: #ffe576; }
+    & [class*="VibePlayerControls_playButton__"]:not(:disabled):active { background: #f3c82e; }
+    & [class*="VibePlayerControls_skipButton__"] { color: var(--wave-ink); }
+    & [class*="VibePlayerControls_skipButton__"]:is(:disabled,[data-disabled="true"]) { opacity: .35; }
+    & button:focus-visible { outline: 2px solid var(--wave-accent); outline-offset: 2px; }
+    @container appya-wave (max-width: 708px) {
+        & > [class*="VibePlayerBar_progress__"] { --appya-volume: popup; }
+    }
+    @container appya-wave (max-width: 510px) {
+        & > [class*="VibePlayerBar_progress__"], & > [class*="VibePlayerControls_root__"] {
+            --wave-button: 33px;
+            --wave-main: 48px;
+            --wave-gap: 2px;
+            --wave-inset: 10px;
+            gap: var(--wave-gap);
+        }
+        & [class*="VibePlayerBar_progress__"] button svg { width: 19px !important; height: 19px !important; }
+    }
+    @container appya-wave (max-width: 370px) {
+        & > [class*="VibePlayerBar_progress__"], & > [class*="VibePlayerControls_root__"] {
+            --wave-button: 28px;
+            --wave-main: 42px;
+            --wave-inset: 5px;
+            gap: 1px;
+        }
+    }
+    @media (max-height: 620px) {
+        --wave-tray: 108px;
+        --wave-title: 40px;
+        --wave-main: 48px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        & button, & [class*="VibePlayerbarTimecodeContent_center__"]::before { transition: none !important; }
+    }
+
+    /* The page footer owns the surface. Keep the Wave's original slider,
+       transport hit areas, shortcuts and volume popover on that surface. */
+    [data-appya-host]:not([data-appya-standard-player]) & {
+        --wave-tray: var(--appya-transport-height);
+        --wave-title: 27px;
+        --wave-main: 40px;
+        --wave-button: 34px;
+        --wave-gap: 6px;
+        --wave-inset: 16px;
+        width: 100% !important;
+        & > [class*="VibePlayerBar_progress__"] {
+            max-width: none;
+            background: none;
+            box-shadow: none;
+            backdrop-filter: none;
+        }
+        & > [class*="VibePlayerControls_root__"] {
+            margin-block: var(--wave-title) 0;
+            gap: 10px;
+        }
+        @container appya-wave (max-width: 510px) {
+            & > :is([class*="VibePlayerControls_root__"], [class*="VibePlayerBar_progress__"]) {
+                --wave-main: 37px;
+                --wave-button: 29px;
+                --wave-inset: 6px;
+                gap: 2px;
+            }
+        }
+    }
+}

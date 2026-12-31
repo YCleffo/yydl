@@ -85,7 +85,16 @@ function createLyricsLibrary(dataDir) {
         } catch { return false; }
         finally { try { fs.unlinkSync(temp); } catch { /* already renamed */ } }
     }
-    return { read, save };
+    // One directory read for a playlist, no synchronous file probes on the
+    // playback thread. Contents still require a full identity match in read().
+    async function existing(ids) {
+        if (!Array.isArray(ids) || ids.length > 10000) return [];
+        try {
+            const files = new Set(await fs.promises.readdir(dir));
+            return ids.filter(id => typeof id === "string" && /^\d{1,20}$/.test(id) && files.has(id + ".json"));
+        } catch { return []; }
+    }
+    return { read, save, existing };
 }
 
 module.exports = { createLyricsLibrary, formatLrc };

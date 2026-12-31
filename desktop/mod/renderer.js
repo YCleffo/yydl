@@ -116,6 +116,7 @@
 
     const playerUI = globalThis.createYandexPlayerUI({
         desktop: true,
+        openSettings: openSettingsModal,
         icons,
         equalizer: globalThis.appYaEqualizer,
         getCurrentlyPlayingTrackId,
@@ -129,9 +130,11 @@
     const syncSettingsButton = () => controls.syncSettingsButton(playerUI.createSidebarItem, openSettingsModal);
     window.appYaDesktop?.onWallpaperError?.((message) => showToast(message, true));
 
+    let closeSettings;
     function openSettingsModal() {
-        if (!desktop || document.querySelector(".appYa-modal-overlay")) return;
-        loadAppYaUI().openSettings({
+        if (!desktop) return;
+        if (closeSettings) return closeSettings();
+        closeSettings = loadAppYaUI().openSettings({
             bridge: desktop,
             jobs,
             observeJobs(listener) {
@@ -140,9 +143,33 @@
             },
             restoreDownloads,
             notify: showToast,
-            sync: syncSettingsButton,
+            sync(opened, close) {
+                closeSettings = opened ? close : null;
+                syncSettingsButton();
+            },
             equalizer: () => window.appYaEqualizer?.toggleDesktopModal,
         });
+    }
+
+    let playlistSearch, unsupportedSearch;
+    function syncPlaylistSearch() {
+        if (typeof loadAppYaUI !== "function") return;
+        const root = document.querySelector('[class*="SearchPlaylistInput_root__"]');
+        try {
+            if (playlistSearch && (playlistSearch.root !== root || !playlistSearch.host.isConnected ||
+                !playlistSearch.catalog.alive())) {
+                playlistSearch.remove();
+                playlistSearch = null;
+            }
+            if (!root || root === unsupportedSearch) return;
+            playlistSearch ??= loadAppYaUI().mountPlaylistSearch(root);
+            playlistSearch?.view.sync();
+        } catch (error) {
+            unsupportedSearch = root;
+            playlistSearch?.remove();
+            playlistSearch = null;
+            console.warn("[AppYa] Оставлен штатный поиск плейлиста", error.message);
+        }
     }
 
     const syncDownloadControls = () => {
@@ -153,11 +180,18 @@
                 downloads.renderTrackDownloadButton(button);
         }
         syncSettingsButton();
+        syncPlaylistSearch();
+        globalThis.appYaVibeSpectrum?.sync();
     };
 
     const runtime = globalThis.appYaCore.startSiteRuntime({
         root: document.body || document.documentElement,
-        adapter: { syncUi: syncDownloadControls },
+        adapter: {
+            syncUi: syncDownloadControls,
+            syncChanges(records) {
+                if (!playerUI.syncListChanges(records)) syncDownloadControls();
+            },
+        },
     });
     const scheduleUiSync = runtime?.schedule || syncDownloadControls;
 

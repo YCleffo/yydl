@@ -25,7 +25,7 @@ npm ci
 npm run build:desktop
 ```
 
-Полная версия создаёт `dist/desktop/AppYa.exe`. Для сборки Lite после `npm ci` выполните отдельную команду.
+Команда создаёт `dist/desktop/AppYa.exe` с выбором Lite или Full. Общая часть интерфейса и словарей хранится в одном экземпляре. Языковые модели в EXE не включаются. Для отдельного установщика Lite после `npm ci` выполните команду ниже.
 
 ```cmd
 npm run build:desktop:lite
@@ -49,7 +49,7 @@ npm run build:desktop:lite
 
 [Резервный маршрут](mod/lyrics-route.js) действует только для повторов запросов к разрешённым HTTPS-каталогам и по умолчанию отключён. Выбранное сетевое подключение разрешается в текущий локальный адрес IPv4 перед запросом. В режиме локального прокси отдельная сессия Electron без сохранения на диске подключается к `127.0.0.1` на выбранном порту. Если маршрут недоступен, продолжают работать остальные источники и локальный анализ.
 
-Обычная сборка запускает [prepare-tinyasr.js](tools/prepare-tinyasr.js) с флагом `--runtime`. Для установщика нужны только [резервный движок WebAssembly](https://github.com/dkaraush/tinyasr) и лицензии. Приложение берёт Silero VAD и необходимые [языковые пакеты TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/fd84d0d9d53869464859e521b7e783ddae89f056/models) при первой обработке звука. [Кэш](mod/lyrics-cache.js) хранит их в `%LOCALAPPDATA%\AppYa\mod\models`. Каждый файл проходит проверку длины и SHA-256 из [списка моделей](mod/lyrics-models.js). Словари `franc-all` отобраны для [поддерживаемых языков](LYRICS_LANGUAGES.md) и создаются по запросу.
+Обычная сборка запускает [prepare-tinyasr.js](tools/prepare-tinyasr.js) с флагом `--runtime`. Для установщика нужны только [резервный движок WebAssembly](https://github.com/dkaraush/tinyasr) и лицензии. Для Full [установщик](installer/models.c) предлагает загрузить Silero VAD, определитель языка и общий пакет RU, EN и UK. Адреса, длины файлов и SHA-256 задаются в [списке моделей](mod/lyrics-models.js). При отложенной загрузке приложение получает Silero VAD и необходимые [языковые пакеты TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/fd84d0d9d53869464859e521b7e783ddae89f056/models) при первой обработке звука. [Кэш](mod/lyrics-cache.js) хранит их в `%LOCALAPPDATA%\AppYa\mod\models`. Каждый файл проходит проверку длины и SHA-256 из [списка моделей](mod/lyrics-models.js). Словари `franc-all` отобраны для [поддерживаемых языков](LYRICS_LANGUAGES.md) и создаются по запросу.
 
 Для Windows x64 [сборщик распознавания](tools/build-lyrics-engine.js) скачивает компилятор Rust 1.96.0, стандартную библиотеку и [закреплённые исходники TinyASR](https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0). Он проверяет SHA-256, распаковывает инструменты через `tar.exe` в `.cache/lyrics-engine/` и собирает [локальный движок](native/lyrics-engine.rs) с линкером MSVC. Архивы Rust занимают около 90 МиБ. Устанавливать Rust или Cargo в систему не требуется.
 

@@ -569,7 +569,7 @@ test("minimized player prefetches just the next shuffled track and hands off its
     data[1].isLyricsAvailable = true;
     change({ wallpaper: true, wallpaperScreens: [{ view: "player" }] });
     t.mock.timers.tick(2000);
-    const lines = [{ text: "A", fromSec: 0 }];
+    const lines = [{ text: "Тест", fromSec: 0 }];
     finish({ lines, provider: "LRCLIB" });
     await Promise.resolve();
     assert.deepEqual(wallpaper.at(-1).lyrics.lines, lines);
@@ -587,7 +587,10 @@ test("client and wallpaper share one fallback, ignore stale replies and yield to
     const bar = { __reactFiber$test: { memoizedProps: { value: root } } };
     const doc = { querySelector: () => bar, addEventListener() {}, removeEventListener() {} };
     const requests = [], wallpapers = [], client = [];
-    const response = { provider: "LRCLIB", estimated: false, lines: [{ text: "A", fromSec: 4 }, { text: "B", fromSec: 20 }] };
+    const response = { provider: "LRCLIB", estimated: false, lines: [{ text: "Hello", fromSec: 4 }, { text: "Night", fromSec: 20 }] };
+    const displayed = { ...response, hasReadings: true, lines: [
+        { ...response.lines[0], reading: "Хэллоу" }, { ...response.lines[1], reading: "Найт" },
+    ] };
     const old = globalThis.appYaCreateLyricsPanel;
     t.after(() => {
         if (old) globalThis.appYaCreateLyricsPanel = old;
@@ -615,9 +618,10 @@ test("client and wallpaper share one fallback, ignore stale replies and yield to
     requests[1].resolve(response);
     await Promise.resolve();
     t.mock.timers.tick(250);
-    assert.deepEqual(client.at(-1), ["2", response]);
+    assert.deepEqual(client.at(-1), ["2", displayed]);
+    assert.ok(!response.lines[0].reading);
     const delivered = wallpapers.at(-1);
-    assert.deepEqual(delivered.lines, response.lines);
+    assert.deepEqual(delivered.lines, displayed.lines);
     assert.equal(delivered.lyricsProvider, "LRCLIB");
     for (const [position, index] of [[35, 1], [1, -1], [6, 0]]) {
         root.sonataState.position = position;
@@ -626,8 +630,8 @@ test("client and wallpaper share one fallback, ignore stale replies and yield to
     }
     root.fullscreenPlayer = { syncLyrics: { isResolved: true, currentTrackId: "2", lines: [{ text: "Native", fromSec: 0 }] } };
     t.mock.timers.tick(250);
-    assert.equal(wallpapers.at(-1).lines[0].text, "Native");
-    assert.equal(client.at(-1)[1], null);
+    assert.deepEqual(wallpapers.at(-1).lines[0], { text: "Native", fromSec: 0, reading: "Нэйтив" });
+    assert.deepEqual(client.at(-1)[1], { lines: wallpapers.at(-1).lines, hasReadings: true });
     change({ wallpaper: false, externalLyrics: false });
     root.sonataState.entityMeta = meta("3");
     t.mock.timers.tick(10000);
@@ -639,7 +643,7 @@ test("client and wallpaper share one fallback, ignore stale replies and yield to
     requests[2].resolve(response);
     await Promise.resolve();
     t.mock.timers.tick(250);
-    assert.deepEqual(client.at(-1), ["3", response]);
+    assert.deepEqual(client.at(-1), ["3", displayed]);
     assert.equal(wallpapers.length, count);
     change({ wallpaper: false, externalLyrics: false });
     assert.equal(client.at(-1)[1], null);

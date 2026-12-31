@@ -689,46 +689,16 @@ describe("Universal Native Download UI Tests", () => {
 		assert.equal(root.swiper.allowTouchMove, false);
 		assert.equal(disableCount, 1);
 		assert.equal(destroyCount, 0);
-		assert.equal(
-			first.classList.contains("yandex-vibe-grid-duplicate"),
-			false,
-		);
-		assert.equal(
-			duplicate.classList.contains("yandex-vibe-grid-duplicate"),
-			true,
-		);
-		assert.equal(
-			unique.classList.contains("yandex-vibe-grid-duplicate"),
-			false,
-		);
-
-		const close = wheel.querySelector("[data-appya-vibe-grid-close]");
-		assert.ok(close);
-		assert.match(close.innerHTML, /sprite\.svg#close_xs/);
-		appYa.syncVibeRecommendationsGrid();
-		assert.equal(
-			wheel.querySelectorAll("[data-appya-vibe-grid-close]").length,
-			1,
-		);
-		await close.click();
-		assert.equal(wheel.classList.contains("yandex-vibe-grid-hidden"), true);
+		first.querySelector("a").textContent = "Первая";
+		duplicate.querySelector("a").textContent = "Повтор";
+		unique.querySelector("a").textContent = "Вторая";
+		appYa.openVibeRadioModal();
+		assert.equal(document.querySelectorAll(".yandex-radio-item").length, 2);
+		assert.equal(document.querySelector(".appya-stations-page").getAttribute("aria-modal"), null);
+		appYa.closeVibeRadioModal();
 		assert.equal(wheel.querySelector("[data-appya-vibe-grid-close]"), null);
-		assert.equal(vibePage.querySelector("[data-appya-vibe-grid-toggle]"), null);
 		appYa.syncVibeRecommendationsGrid();
-		assert.equal(wheel.querySelector("[data-appya-vibe-grid-close]"), null);
-
-		const css = fs.readFileSync(
-			path.resolve(__dirname, "../css/yandex.css"),
-			"utf8",
-		);
-		assert.match(css, /display:\s*grid !important;/);
-		assert.match(css, /overflow-y:\s*auto !important;/);
-		assert.match(css, /transform:\s*none !important;/);
-		assert.match(css, /opacity:\s*1 !important;/);
-		assert.doesNotMatch(
-			appYa.syncVibeRecommendationsGrid.toString(),
-			/scrollLeft\s*\+=|preventDefault\(\).*wheel/s,
-		);
+		assert.equal(disableCount, 1);
 	});
 
 	test("Vibe grid sync disables replacement Swiper instances and ignores other pages", () => {
@@ -877,7 +847,7 @@ describe("Universal Native Download UI Tests", () => {
 		assert.match(css, /\.actions \.au-btn:first-child\s*\{[^}]*flex-basis:\s*100%/);
 	});
 
-	test("Test 63: Vibe Radio Modal strictly deduplicates stations and moods without repeats", () => {
+	test("Test 63: Vibe stations page strictly deduplicates stations and moods without repeats", () => {
 		const vibePage = new MockElement("DIV", {
 			className: "VibePage_root__page",
 		});
@@ -904,13 +874,17 @@ describe("Universal Native Download UI Tests", () => {
 		createSlide("Любимое", "/vibe/favorites");
 		createSlide("Любимое", "/vibe/favorites?variant=2"); // identical title repeat
 		createSlide("Бодрое", "/vibe/energetic");
+		for (const type of ["ALBUM", "SETTING", "PROMO_LINK"]) {
+			const slide = createSlide(type, "/" + type);
+			slide.__reactFiber$test = { child: { memoizedProps: { item: { type, id: type } } } };
+		}
 
 		vibePage.appendChild(wheel);
 		document.body.appendChild(vibePage);
 
 		appYa.openVibeRadioModal();
 
-		const modal = document.querySelector(".yandex-radio-modal-overlay");
+		const modal = document.querySelector(".appya-stations-page");
 		assert.ok(modal, "Modal overlay must be present");
 		const items = modal.querySelectorAll(".yandex-radio-item");
 		assert.equal(
@@ -927,12 +901,12 @@ describe("Universal Native Download UI Tests", () => {
 
 		appYa.closeVibeRadioModal();
 		assert.equal(
-			document.querySelector(".yandex-radio-modal-overlay"),
+			document.querySelector(".appya-stations-page"),
 			null,
 		);
 	});
 
-	test("Test 64: Navbar recs item connects to Vibe Radio Modal", () => {
+	test("Test 64: Navbar recs item connects to Vibe stations page", () => {
 		const navGroup = new MockElement("UL", {
 			className: "NavbarDesktop_navigationGroup__123",
 		});
@@ -952,7 +926,7 @@ describe("Universal Native Download UI Tests", () => {
 		assert.match(recsItem.textContent, /Рекомендации/);
 	});
 
-	test("Test 65: When on non-main page, clicking recommendations navigates to main page and opens modal", async () => {
+	test("Opening recommendations preserves /search and its player", async () => {
 		const navGroup = new MockElement("UL", {
 			className: "NavbarDesktop_navigationGroup__test",
 		});
@@ -995,23 +969,22 @@ describe("Universal Native Download UI Tests", () => {
 		// Click recommendations item while on /search
 		await recsItem.click();
 
-		assert.equal(
-			vibeLinkClicked,
-			true,
-			"Clicking recommendations while outside main page must trigger navigation to main page",
-		);
+		assert.equal(vibeLinkClicked, false, "Browsing stations must keep the native player mounted");
+		assert.equal(global.window.location.pathname, "/search");
 
-		const modal = document.querySelector(".yandex-radio-modal-overlay");
+		const modal = document.querySelector(".appya-stations-page");
 		assert.ok(modal, "Radio modal overlay must be opened immediately");
 		assert.ok(
 			recsItem.classList.contains("yandex-nav-vibe-recs-active"),
 			"Navbar item should have active class when modal is open",
 		);
 
-		// Clean up
-		appYa.closeVibeRadioModal();
+		assert.equal(modal.querySelector(".appya-page-head").querySelector("button"), null);
+		const escape = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+		window.dispatchEvent(escape);
+		assert.equal(escape.defaultPrevented, true);
 		assert.equal(
-			document.querySelector(".yandex-radio-modal-overlay"),
+			document.querySelector(".appya-stations-page"),
 			null,
 		);
 		assert.equal(
@@ -1025,12 +998,12 @@ describe("Universal Native Download UI Tests", () => {
 		// Open modal when no stations are in DOM yet
 		appYa.openVibeRadioModal();
 
-		const modal = document.querySelector(".yandex-radio-modal-overlay");
+		const modal = document.querySelector(".appya-stations-page");
 		assert.ok(modal, "Radio modal must be open");
 
-		const grid = modal.querySelector(".yandex-radio-modal-grid");
+		const grid = modal.querySelector(".appya-stations-scroll");
 		assert.ok(
-			grid.querySelector(".yandex-radio-modal-empty"),
+			grid.querySelector(".appya-stations-empty"),
 			"Loading state must be present when stations are not yet mounted",
 		);
 		assert.match(grid.textContent, /Загрузка станций/);
@@ -1072,7 +1045,7 @@ describe("Universal Native Download UI Tests", () => {
 		const items = document.querySelectorAll(".yandex-radio-item");
 		assert.equal(items.length, 2, "Items must be populated dynamically");
 		assert.equal(
-			grid.querySelector(".yandex-radio-modal-empty"),
+			grid.querySelector(".appya-stations-empty"),
 			null,
 			"Loading state must be cleared after population",
 		);
@@ -1086,7 +1059,7 @@ describe("Universal Native Download UI Tests", () => {
 		appYa.openVibeRadioModal();
 		try {
 			assert.equal(document.querySelectorAll(".yandex-radio-item").length, 0);
-			assert.match(document.querySelector(".yandex-radio-modal-empty").textContent, /Загрузка станций/);
+			assert.match(document.querySelector(".appya-stations-empty").textContent, /Загрузка станций/);
 		} finally {
 			appYa.closeVibeRadioModal();
 		}
@@ -1175,15 +1148,9 @@ describe("Universal Native Download UI Tests", () => {
 		assert.equal(nativeClicks, 0);
 		const dialog = document.querySelector(".appya-vibe-settings-dialog");
 		assert.ok(dialog);
-		const switchBtn = dialog.querySelector(".yandex-eq-switch");
-		assert.ok(switchBtn);
-		assert.equal(switchBtn.getAttribute("aria-label"), "Выключить эквалайзер");
-		switchBtn.checked = false;
-		switchBtn.dispatchEvent({ type: "change", target: switchBtn });
-		await Promise.resolve();
-		assert.equal(appYa.equalizer.enabled, false);
-		assert.equal(switchBtn.getAttribute("aria-checked"), "false");
-		assert.equal(switchBtn.getAttribute("aria-label"), "Включить эквалайзер");
+		assert.equal(dialog.querySelector(".yandex-eq-switch"), null);
+		assert.equal(appYa.equalizer.enabled, true);
+		assert.ok(dialog.querySelector(".yandex-studio-slider"));
 		await eqBtn.click();
 		assert.equal(document.querySelector(".appya-vibe-settings-dialog"), null);
 	});

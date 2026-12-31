@@ -1,4 +1,5 @@
 /* A native dialog stays in the top layer even over a fullscreen Wave. */
+#appYa-lyrics-heading:focus { outline: none; }
 dialog.appYa-lyrics-dialog {
     --pad-x: clamp(18px, 2.75dvw, 72px);
     --accent: #ffce35;
@@ -61,6 +62,10 @@ dialog.appYa-lyrics-dialog {
 .appYa-song-layout {
     display: grid; min-height: 0; grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: calc(2 * var(--pad-x)); padding: 0 var(--pad-x) 12px;
+}
+.appYa-song-words {
+    display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-height: 0; min-width: 0;
 }
 .appYa-song-player {
     --art: clamp(80px, min(44dvh, 30dvw), 560px);

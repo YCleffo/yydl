@@ -418,6 +418,7 @@ async function verifyFullscreen(win, run, capture) {
     assert.equal(await run('!!one(".appYa-full-lyrics") && !!one(".appYa-fullscreen-lyrics-button")'), true,
         "opening the native player directly must also reveal the text");
     await run('clickTest(".appYa-fullscreen-lyrics-button")');
+    await delay(500);
     assert.equal(await run('!one(".appYa-full-lyrics")'), true);
     await run('clickTest(".appYa-fullscreen-lyrics-button")');
     await run('window.savedHandoff = full.showSyncLyrics; full.showSyncLyrics = () => {};true');
@@ -478,6 +479,25 @@ async function verifyArmenian(win, run, capture, player) {
     assert.deepEqual(await player.read(`[...document.querySelectorAll("#lyrics p.active span")].map(node=>node.textContent)`),
         ["Երևան", "Ереван"]);
     assert.equal(await player.read('document.getElementById("lyrics").scrollHeight <= document.getElementById("lyrics").clientHeight + 1'), true);
+    const english = await run(`appYaLyricText.addReadings({ language:"en", lines: [
+        {text:"Night",fromSec:12}, {text:"Hello, world!",fromSec:40}, {text:"Тест",fromSec:55},
+    ] })`);
+    await run('hyShow(hyTrack,' + JSON.stringify(english) + ',null,null,null,hySearch);true');
+    await delay(240);
+    assert.equal(await run('one("' + active + ' .appYa-reading").textContent'), "Хэллоу, уорлд!");
+    player.draw(42, false, { lines: english.lines, id: "en-test" });
+    await delay(230);
+    assert.deepEqual(await player.read(`[...document.querySelectorAll("#lyrics p.active span")].map(node=>node.textContent)`),
+        ["Hello, world!", "Хэллоу, уорлд!"]);
+    const hintRatio = await player.read(`(() => {
+        const box = document.querySelector("#lyrics").getBoundingClientRect();
+        const hint = document.querySelector("#lyrics p.active .reading").getBoundingClientRect();
+        return (hint.top + hint.height / 2 - box.top) / box.height;
+    })()`);
+    player.gesture("en-test", 0, hintRatio);
+    await delay(120);
+    assert.deepEqual(player.seeks.shift(), { id: "en-test", index: 1 }, "the reading seeks to the original line");
+    await run("hyShow(hyTrack, hyDraft, null, null, null, hySearch);true");
     await run('clickTest(".appYa-lyrics-expand")');
     for (const [width, height] of [[1600, 900], [780, 740]]) {
         win.setContentSize(width, height);
@@ -517,7 +537,7 @@ async function verifyArmenian(win, run, capture, player) {
     await run('hyShow(null, null); true');
     assert.equal(await run('hySpan.hasAttribute("data-appya-reading")'), false);
     await run('hyScroller.remove(); clickTest(".fixture-collapse"); full.isSyncLyricsMode = false; true');
-    console.log("OK: Armenian selection, paired originals and readings, compact, fullscreen, wallpaper, native line reuse and cleanup");
+    console.log("OK: Armenian and English, paired originals and readings, compact, fullscreen, wallpaper, native line reuse and cleanup");
 }
 
 async function verifyFollowing(win, run, capture) {
@@ -614,9 +634,10 @@ async function verifyHeldOpening(win, run, capture) {
     assert.deepEqual(await mini(), first);
     assert.equal(await run('one(".appYa-mini-line[aria-current]")'), null);
     await capture("intro-mini");
-    await run('trackModel.sonataState.position = 12');
+    // Newly aligned lyrics are intentionally frozen on pause. Advance the playing clock.
+    await run('trackModel.sonataState.isPlaying = true; trackModel.sonataState.position = 12');
     await delay(350);
-    assert.equal(await run('one(".appYa-mini-line[aria-current]").textContent'), first[2][0]);
+    assert.equal(await run('one(".appYa-mini-line[aria-current]")?.textContent'), first[2][0]);
     assert.equal(await run("lastTrack.lyrics.untimed"), false);
     assert.equal(await run('one(".appYa-mini-line[aria-current]").title'), "Перейти к 0:10");
     const headerGeometry = () => run(`[...document.querySelectorAll(
@@ -680,7 +701,7 @@ async function verifyHeldOpening(win, run, capture) {
     await run('one(".appYa-lyric-line").click()');
     await delay(380);
     assert.equal(await run("trackModel.sonataState.position"), 5.01);
-    await run('appYaDesktop.analyzeLyricsAudio = async () => false; finishIntro(true); clickTest(".fixture-collapse")');
+    await run('trackModel.sonataState.isPlaying = false; appYaDesktop.analyzeLyricsAudio = async () => false; finishIntro(true); clickTest(".fixture-collapse")');
     await delay(350);
     console.log("OK: fixed preview and first-word activation in mini and fullscreen players");
 }
@@ -758,7 +779,11 @@ async function verifyLyricsPriority(win, run, capture) {
         }
         true
     `);
-    await delay(100);
+    await delay(300);
+    assert.deepEqual(await run('[trackModel.sonataState.isPlaying, lastTrack.lyrics.lines.length, document.querySelectorAll(".appYa-lyric-line").length]'),
+        [false, 3, 3], "a paused transcript must not move while recognition continues");
+    await run("trackModel.sonataState.isPlaying = true");
+    await delay(400);
     assert.equal(await run('lastTrack.lyrics.partial && document.querySelectorAll(".appYa-lyric-line").length'), 17);
     await run('finishWindow(true)');
     await delay(200);
@@ -766,6 +791,7 @@ async function verifyLyricsPriority(win, run, capture) {
     assert.equal(await run('document.querySelectorAll(".appYa-lyric-line").length'), 17);
     assert.equal(await run('one(".appYa-live")'), null);
     await run(`
+        trackModel.sonataState.isPlaying = false;
         appYaDesktop.importLyrics = async () => ({provider: "Мой LRC", imported: true, lines: [
             {text:"Локальный пример", fromSec:1}, {text:"Вторая метка", fromSec:42},
         ]});
@@ -802,6 +828,7 @@ async function verifyWaveDialog(win, run, capture) {
         // words with timing in progress, independent of the earlier import.
         trackModel.sonataState.entityMeta = { id: 13, title: "Учебная запись", artists: [{name:"Студия"}] };
         trackModel.sonataState.position = 7;
+        trackModel.sonataState.isPlaying = true;
         appYaDesktop.lookupLyrics = async () => ({provider:"TxTsong.ru", estimated:true, exactCredits:true, untimed:true,
             lines: Array.from({length:8}, (_,i) => ({text:"Проверка номер " + i + ".", fromSec: i < 7 ? i : 30}))});
         appYaDesktop.analyzeLyricsAudio = (request, report) => new Promise(resolve => {
@@ -863,6 +890,8 @@ async function verifyWaveDialog(win, run, capture) {
         true;
     `);
     await delay(470);
+    // Publish the alignment while playing, then open on the paused snapshot.
+    await run("trackModel.sonataState.isPlaying = false");
     const anchor = () => run(`(() => {
         const button = one(".appya-vibe-cover-lyrics")?.getBoundingClientRect();
         const art = waveArt.getBoundingClientRect();
@@ -909,6 +938,30 @@ async function verifyWaveDialog(win, run, capture) {
         assert.ok(overflow.every(px => px === 0), "toolbar overflow during motion (px): " + overflow);
     };
     await checkTools('clickTest(".appya-vibe-cover-lyrics")');
+    assert.deepEqual(await run(`(() => {
+        const modal = one("dialog.appYa-lyrics-dialog[open]");
+        const fold = modal.querySelector("header button");
+        const toggle = modal.querySelector("[data-control=toggle]");
+        const before = trackModel.sonataState.isPlaying;
+        const key = (el, type, repeat = false) => !el.dispatchEvent(new KeyboardEvent(type, {
+            code: "Space", key: " ", repeat, bubbles: true, cancelable: true,
+        }));
+        const neutral = document.activeElement !== fold;
+        fold.focus();
+        const down = key(fold, "keydown");
+        const repeated = key(fold, "keydown", true);
+        const up = key(fold, "keyup");
+        const played = trackModel.sonataState.isPlaying !== before && !modal.hasAttribute("data-closing");
+        const pointer = !toggle.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }));
+        const idle = document.activeElement !== toggle && document.activeElement !== fold;
+        key(toggle, "keydown");
+        key(toggle, "keyup");
+        const editor = document.createElement("textarea");
+        modal.append(editor);
+        const typing = !key(editor, "keydown") && !key(editor, "keyup");
+        editor.remove();
+        return [neutral, down, repeated, up, played, pointer, idle, typing, before === trackModel.sonataState.isPlaying];
+    })()`), Array(9).fill(true), "Space only toggles playback, input and pointer focus are independent");
     const check = () => run(`(() => {
         const modal = one("dialog.appYa-lyrics-dialog[open]");
         const line = modal?.querySelector(".appYa-lyric-line[aria-current=true]");
@@ -1001,7 +1054,8 @@ async function verifyWaveDialog(win, run, capture) {
         await capture("vibe-closing");
     }
     await delay(360);
-    assert.equal(await run('!one("dialog[open]") && document.activeElement === one(".appya-vibe-cover-lyrics")'),true);
+    assert.equal(await run('!one("dialog[open]") && document.activeElement !== one(".appya-vibe-cover-lyrics")'), true,
+        "closing a pointer-opened dialog does not focus a button");
     if (!reduced) {
         await run('clickTest(".appya-vibe-cover-lyrics")');
         await delay(90);
@@ -1021,7 +1075,7 @@ async function verifyWaveDialog(win, run, capture) {
     await run('clickTest(".appYa-lyrics-dialog > header button")');
     await delay(400);
     assert.equal(await run('!one("dialog[open]")'), true);
-    console.log("OK: Wave cover, responsive lyrics modal, progress, visibility, controls, native Armenian, remount and fallback");
+    console.log("OK: Wave cover, responsive lyrics modal, Space, click focus, typing, controls, native Armenian, remount and fallback");
 }
 
 async function verifyWallpaperInput(player, run, song) {
@@ -1180,7 +1234,10 @@ async function verifyNativeWallpaper(run, player) {
     await delay(350);
     assert.equal(await visibleText('#lyrics [data-line="0"]'), plain.lines[0].text);
     await run('reportPlain(wordsTest(2, 4), 6, 8, 14, "ru"); finishPlain(false)');
-    await delay(100);
+    await delay(300);
+    assert.equal(await run("lastTrack.lyrics.untimed"), true, "paused wallpaper keeps the preview");
+    await run("trackModel.sonataState.isPlaying = true");
+    await delay(400);
     const aligned = require("../mod/wallpaper.js").normalizeUpdate(await run("lastTrack"));
     player.draw(12, false, aligned);
     await delay(350);
@@ -1246,7 +1303,7 @@ async function verifySettings(bundle, player, clock) {
         window.mouseTest = button => {
             for (const type of ["mousedown","mouseup","auxclick"]) {
                 const ev = new MouseEvent(type, {button, bubbles:true, cancelable:true});
-                if (one(".appYa-modal-overlay").dispatchEvent(ev)) throw Error("Unhandled side button");
+                if (one(".appya-settings-page").dispatchEvent(ev)) throw Error("Unhandled side button");
             }
         };
         window.editTest = async (key, value) => {
@@ -1272,6 +1329,7 @@ async function verifySettings(bundle, player, clock) {
     await run('clickTest(".appYa-settings-trigger")');
     await delay(260);
     await capture("general");
+    assert.equal(await run('!!one(".appya-page-head h1") && !one(".appya-page-head button")'), true);
     assert.equal(await run('one("#appya-lyrics-mode").value'), "accurate");
     for (const mode of ["fast", "accurate"]) {
         await run(`(() => { const select = one("#appya-lyrics-mode");
@@ -1316,11 +1374,12 @@ async function verifySettings(bundle, player, clock) {
     }
     await run('mouseTest(3)');
     assert.equal(await run('one("#appya-downloads").hidden'), false);
-    await run('mouseTest(4);clickTest("#appya-step-forward")');
+    await run('mouseTest(4);mouseTest(4)');
     assert.equal(await run('one("[name=clockPosition]").value'), "below");
     assert.equal(await run('one("[name=clockWeight]").value'), "300");
-    await run('clickTest(".appYa-modal-close")');
-    assert.equal(await run('step === null && one(".appYa-modal-overlay") === null'), true);
+    await run('one(".appya-settings-page").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))');
+    await delay(350);
+    assert.equal(await run('step === null && one(".appya-settings-page") === null'), true);
     assert.equal(await run("lookups"), 1);
     const external = require("../mod/wallpaper.js").normalizeUpdate(await run("lastTrack"));
     assert.equal(external.lyricsProvider, "LRCLIB");

@@ -49,8 +49,8 @@ const playing = shallowRef(null);
 const expanded = computed(() => ["full", "edit", "search"].includes(mode.value));
 let timeout, restoreFull, latestTrack, origin, dismissed;
 const full = useFullscreen(document, host, () => select("hidden"), openDialog);
-const { controls, content, visible, requested } = full;
-const clock = useLyricClock(() => mode.value !== "hidden" || visible.value || dialog.value);
+const { controls, content, visible, requested, folding } = full;
+const clock = useLyricClock(() => mode.value !== "hidden" || visible.value || folding.value || dialog.value);
 const { lyrics, active, jump, intro } = clock;
 provide("appYaLyricsNow", clock.now);
 const nativeSync = computed(() => !!lyrics.value?.lines && !lyrics.value.provider);
@@ -77,7 +77,8 @@ const hasTools = computed(() => language.value || lyrics.value?.hasReadings || c
 function openDialog() {
     if (!latestTrack) return;
     if (dialog.value) return lyricsDialog.value?.reopen();
-    origin = wave.value ? coverButton.value : button.value;
+    const opener = wave.value ? coverButton.value : button.value;
+    origin = opener && document.activeElement === opener ? opener : null;
     playing.value = latestTrack;
     dialog.value = true;
     editing.value = false;
@@ -86,8 +87,11 @@ function openDialog() {
 
 function closeDialog() {
     dialog.value = editing.value = false;
-    const target = origin?.isConnected ? origin : coverButton.value || button.value;
-    nextTick(() => target?.focus({ preventScroll: true }));
+    if (origin) {
+        const target = origin.isConnected ? origin : coverButton.value || button.value;
+        nextTick(() => target?.focus({ preventScroll: true }));
+    }
+    origin = null;
     clock.tick();
 }
 
@@ -173,7 +177,8 @@ function searchStatus(lookup) {
         return "Текст не найден, слова распознать не удалось";
     if (lookup.draft?.offline) return "Анализирую запись…";
     if (lookup.draft?.listening) return "Распознаю вокал…";
-    if (lookup.settled && !lookup.draft) return "Текст не найден";
+    // A dormant draft on a paused track is not a pending catalog request.
+    if (lookup.settled) return "Текст не найден";
     return "Ищу текст…";
 }
 
@@ -286,8 +291,8 @@ defineExpose({ draw, finish: full.finish, isOpen: () => dialog.value || requeste
                 type="button" :aria-pressed="visible" :title="visible ? 'Скрыть текст' : 'Текст песни'"
                 aria-label="Текст песни" @click.stop="full.toggle"><AppIcon name="lyrics" :size="26" /></button>
     </Teleport>
-    <Teleport v-if="visible" :key="'screen-' + fullKey" :to="content">
-        <LyricsScreen ref="screen" v-bind="screenProps"
+    <Teleport v-if="visible || folding" :key="'screen-' + fullKey" :to="content">
+        <LyricsScreen ref="screen" v-bind="screenProps" :inert="!!folding"
                       @language="chooseLanguage" @toggle-reading="reading = !reading">
             <LyricsSources v-bind="sourceProps" />
             <LyricsActions v-if="catalog" :catalog="catalog" :unverified="unverified" />

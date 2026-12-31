@@ -167,7 +167,30 @@ static InstallStatus Status(const AppYaEnvironment *env) {
     int diff = CompareVersion(env->modVersion, APPYA_VERSION_W);
     if (diff > 0) return NEWER_INSTALLED;
     if (diff < 0 || wcscmp(env->modBuild, APPYA_BUILD_W) != 0) return DIFFERENT_BUILD;
-    return ModFilesMatch(env->modDir) && Launcher(env, false) ? INSTALLED : NEEDS_REPAIR;
+    if (env->installedEdition[0] && env->lite != (wcscmp(env->installedEdition, L"lite") == 0))
+        return DIFFERENT_BUILD;
+    return ModFilesMatch(env->modDir, env->lite) && Launcher(env, false) ? INSTALLED : NEEDS_REPAIR;
+}
+
+static void SelectEdition(InstallerJob *job) {
+#ifdef APPYA_LITE
+    job->env.lite = true;
+#else
+    AppYaEnvironment *env = &job->env;
+    if (job->editionChosen) return;
+    if (env->installedEdition[0]) env->lite = wcscmp(env->installedEdition, L"lite") == 0;
+    else if (env->modVersion[0]) {
+        // Earlier releases had no edition field. Distinguish Lite from
+        // a damaged Full installation with a missing executable.
+        wchar_t path[MAX_PATH];
+        env->lite = true;
+        const wchar_t *files[] = { L"lyrics-worker.js", L"tinyasr.wasm", L"lyrics-engine.exe" };
+        for (int i = 0; i < ARRAYSIZE(files); i++) {
+            if (swprintf_s(path, MAX_PATH, L"%s\\%s", env->modDir, files[i]) <= 0 || PathFileExistsW(path))
+                env->lite = false;
+        }
+    }
+#endif
 }
 
 static bool Inspect(InstallerJob *job) {
@@ -181,7 +204,9 @@ static bool Inspect(InstallerJob *job) {
             : L"Не удалось проверить файлы плеера. Обновите Яндекс Музыку и повторите проверку.");
     }
     Step(job, L"Сравниваю файлы AppYa с этой сборкой");
+    SelectEdition(job);
     job->status = Status(env);
+    if (job->owner && job->action == ACTION_CHECK) job->modelBytes = MissingModelBytes(env);
     env->isRunning = ClientRunning(env, false);
     if (job->status == CLIENT_UNSUPPORTED)
         return Failed(job, L"Эта версия плеера пока не поддерживается. Файлы Яндекс Музыки не изменены.");
@@ -198,7 +223,7 @@ static bool Install(InstallerJob *job) {
     if (env->isPatched && !env->isHealthyPatched)
         return Failed(job, L"В файлах плеера обнаружены другие изменения. Установите официальную Яндекс Музыку и повторите попытку.");
     Step(job, L"Устанавливаю изменённые файлы AppYa");
-    if (!ExtractModFiles(env->modDir))
+    if (!ExtractModFiles(env->modDir, env->lite))
         return Failed(job, L"Не удалось записать файлы AppYa. Закройте плеер, проверьте свободное место и повторите попытку.");
     if (!env->isHealthyPatched) {
         Step(job, L"Создаю резервную копию и подключаю AppYa");
@@ -226,6 +251,7 @@ static bool Install(InstallerJob *job) {
 static bool Launch(InstallerJob *job) {
     AppYaEnvironment *env = &job->env;
     if (!DetectYandexMusic(env)) return Failed(job, L"Яндекс Музыка не найдена. Проверьте установку приложения.");
+    SelectEdition(job);
     if (!env->isPatched && env->isSupported) {
         // The previous player process can still be finishing its shutdown
         // right after the user closes it. Give it a moment before deciding
@@ -291,7 +317,7 @@ static bool Uninstall(InstallerJob *job) {
 
 void RunInstallerJob(InstallerJob *job) {
     job->error = NULL;
-    job->success = job->needsClose = job->shortcutWarning = false;
+    job->success = job->needsClose = job->shortcutWarning = job->modelWarning = false;
     if (job->action == ACTION_LAUNCH) {
         job->success = Launch(job);
         return;
@@ -316,6 +342,14 @@ void RunInstallerJob(InstallerJob *job) {
         job->env.isRunning = false;
     }
     job->success = job->action == ACTION_REMOVE ? Uninstall(job) : Install(job);
+    if (job->success && job->action != ACTION_REMOVE && !job->env.lite && job->downloadModels) {
+        job->modelBytes = MissingModelBytes(&job->env);
+        if (job->modelBytes) {
+            Step(job, L"Загружаю пакеты распознавания");
+            job->modelWarning = !DownloadModels(job);
+            job->modelBytes = MissingModelBytes(&job->env);
+        }
+    }
 }
 
 static bool Flag(const wchar_t *arg, const wchar_t *name) {
@@ -334,6 +368,13 @@ static bool ParseOptions(InstallerJob *job, bool *quiet) {
         const wchar_t *arg = args[i];
         if (Flag(arg, L"quiet") || Flag(arg, L"silent")) *quiet = true;
         else if (Flag(arg, L"derive") || Flag(arg, L"keys")) job->action = ACTION_INFO;
+        else if (Flag(arg, L"lite")) { job->env.lite = true; job->editionChosen = true; }
+#ifndef APPYA_LITE
+        else if (Flag(arg, L"full")) { job->env.lite = false; job->editionChosen = true; }
+        else if (Flag(arg, L"with-models")) job->downloadModels = true;
+#else
+        else if (Flag(arg, L"full") || Flag(arg, L"with-models")) { valid = false; break; }
+#endif
         else if (Flag(arg, L"install")) job->action = ACTION_INSTALL;
         else if (Flag(arg, L"update")) job->action = ACTION_UPDATE;
         else if (Flag(arg, L"repair")) job->action = ACTION_REPAIR;

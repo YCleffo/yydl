@@ -73,7 +73,9 @@ static bool ReplaceResource(const wchar_t *folder, const wchar_t *path, const BY
 }
 
 // Keep optional language files and matching binaries untouched on repair.
-static bool ProcessResource(const wchar_t *folder, ResourceMapping item, bool install) {
+static bool ProcessResource(const wchar_t *folder, ResourceMapping item, bool install, bool lite) {
+    if (lite && (item.resourceId == IDR_LYRICS_WORKER_JS || item.resourceId == IDR_TINYASR_RUNTIME ||
+        item.resourceId == IDR_TINYASR_LICENSES || item.resourceId == IDR_LYRICS_ENGINE)) return true;
     wchar_t path[MAX_PATH];
     if (swprintf_s(path, MAX_PATH, L"%s\\%s", folder, item.filename) <= 0) return false;
     HMODULE module = GetModuleHandleW(NULL);
@@ -90,8 +92,26 @@ static bool ProcessResource(const wchar_t *folder, ResourceMapping item, bool in
         GetLastError() == ERROR_INSUFFICIENT_BUFFER && size && size <= 16 * 1024 * 1024) {
         BYTE *data = malloc(size);
         if (data && Decompress(codec, bytes, length, data, size, &actual) && actual == size) {
-            ok = FileMatches(path, data, (DWORD)size);
-            if (!ok && install) ok = ReplaceResource(folder, path, data, (DWORD)size);
+            BYTE *payload = data;
+#ifndef APPYA_LITE
+            if (item.resourceId == IDR_MAIN_JS || item.resourceId == IDR_PRELOAD_JS ||
+                item.resourceId == IDR_RENDERER_JS) {
+                DWORD header[2] = {0};
+                if (size >= sizeof(header)) memcpy(header, data, sizeof(header));
+                DWORD full = header[0], common = header[1];
+                if (!full || common > full || full > size - sizeof(header)) size = 0;
+                else {
+                    payload += sizeof(header);
+                    SIZE_T tail = size - sizeof(header) - full;
+                    if (lite) memmove(payload + common, payload + full, tail);
+                    size = lite ? common + tail : full;
+                }
+            }
+#endif
+            if (size) {
+                ok = FileMatches(path, payload, (DWORD)size);
+                if (!ok && install) ok = ReplaceResource(folder, path, payload, (DWORD)size);
+            }
         }
         free(data);
     }
@@ -99,31 +119,29 @@ static bool ProcessResource(const wchar_t *folder, ResourceMapping item, bool in
     return ok;
 }
 
-bool ModFilesMatch(const wchar_t *targetDir) {
+bool ModFilesMatch(const wchar_t *targetDir, bool lite) {
     if (!targetDir) return false;
     for (size_t i = 0; i < ARRAYSIZE(MOD_RESOURCES); i++)
-        if (!ProcessResource(targetDir, MOD_RESOURCES[i], false)) return false;
+        if (!ProcessResource(targetDir, MOD_RESOURCES[i], false, lite)) return false;
     return true;
 }
 
-bool ExtractModFiles(const wchar_t *targetDir) {
+bool ExtractModFiles(const wchar_t *targetDir, bool lite) {
     if (!targetDir) return false;
     EnsureDirectoryRecursive(targetDir);
     for (size_t i = 0; i < ARRAYSIZE(MOD_RESOURCES); i++)
-        if (!ProcessResource(targetDir, MOD_RESOURCES[i], true)) return false;
+        if (!ProcessResource(targetDir, MOD_RESOURCES[i], true, lite)) return false;
 
     // Remove files from earlier versions only after all new resources are in place.
     const wchar_t *obsolete[] = {
-#ifdef APPYA_LITE
         L"lyrics-worker.js", L"tinyasr.wasm", L"TinyASR-LICENSES.txt", L"lyrics-engine.exe",
-#endif
         L"api.js", L"downloader.js", L"id3.js", L"oauth.js", L"storage.js",
         L"wallpaper.js", L"wallpaper-player.js", L"yandex-download-common.js"
     };
-    for (size_t i = 0; i < ARRAYSIZE(obsolete); i++) {
+    for (size_t i = lite ? 0 : 4; i < ARRAYSIZE(obsolete); i++) {
         wchar_t destFile[MAX_PATH];
         if (swprintf_s(destFile, MAX_PATH, L"%s\\%s", targetDir, obsolete[i]) > 0) {
-            DeleteFileW(destFile);
+            if (!DeleteFileW(destFile) && GetLastError() != ERROR_FILE_NOT_FOUND && i < 4) return false;
         }
     }
     return true;

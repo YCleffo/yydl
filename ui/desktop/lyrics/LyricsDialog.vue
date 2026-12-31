@@ -12,7 +12,9 @@ const props = defineProps({
 });
 const emit = defineEmits(["close"]);
 const dialog = useTemplateRef("dialog");
+const heading = useTemplateRef("heading");
 const art = useTemplateRef("art");
+const words = useTemplateRef("words");
 const closing = ref(false);
 let motion = [];
 let origin;
@@ -65,18 +67,22 @@ function animate(leaving) {
         origin = props.cover;
         origin.setAttribute("data-appya-lyrics-origin", "");
     }
-    const x = linked ? from.left + from.width / 2 - to.left - to.width / 2 : 0;
+    const column = words.value.getBoundingClientRect();
+    const split = column.left > to.left + to.width / 2;
+    const artCenter = to.left + to.width / 2;
+    const x = linked ? from.left + from.width / 2 - artCenter : split ? innerWidth / 2 - artCenter : 0;
+    const textOffset = innerWidth / 2 - (column.left + column.width / 2);
     const y = linked ? from.top + from.height / 2 - to.top - to.height / 2 : 32;
     const scale = linked ? Math.min(from.width / to.width, from.height / to.height) : .96;
     const options = {
-        duration: leaving ? 260 : 350,
-        easing: leaving ? "cubic-bezier(.55,.02,.75,.96)" : "cubic-bezier(.22,.8,.22,1)",
+        duration: leaving ? 310 : 390,
+        easing: "cubic-bezier(.38,0,.26,1)",
         direction: leaving ? "reverse" : "normal",
         fill: leaving ? "both" : "none",
     };
     const enter = (element, first, last) => element.animate([first, last], options);
     const fade = Array.from(dialog.value.querySelectorAll(
-        ":scope > header, .appYa-song-tools, .appYa-song-title, .appYa-song-position, .appYa-song-playback, .appYa-full-lyrics, .appYa-lyrics-editor"
+        ":scope > header, .appYa-song-tools, .appYa-song-title, .appYa-song-position, .appYa-song-playback"
     ), node => node.animate([
         { opacity: 0, transform: "translateY(22px)" },
         { opacity: 0, transform: "translateY(17px)", offset: .4 },
@@ -87,6 +93,10 @@ function animate(leaving) {
             { opacity: 0 }, { opacity: 1, offset: .55 }, { opacity: 1 },
         ], options),
         enter(art.value, { transform: `translate(${x}px,${y}px) scale(${scale})`, opacity: linked ? 1 : 0 },
+            { transform: "none", opacity: 1 }),
+        // Move the entire column, keeping scrollTop and word timing independent
+        // of the transition. Stacked layouts already occupy the horizontal centre.
+        enter(words.value, { transform: split ? `translateX(${textOffset}px)` : "translateY(-24px)", opacity: 0 },
             { transform: "none", opacity: 1 }),
         ...fade,
     ];
@@ -112,6 +122,7 @@ defineExpose({
 });
 onMounted(() => {
     dialog.value.showModal();
+    heading.value.focus({ preventScroll: true });
     animate(false);
 });
 onBeforeUnmount(() => {
@@ -129,9 +140,9 @@ onBeforeUnmount(() => {
         </div>
         <header>
             <AppIcon name="recognition" :size="23" />
-            <strong id="appYa-lyrics-heading">Текст песни</strong>
+            <strong id="appYa-lyrics-heading" ref="heading" tabindex="-1" autofocus>Текст песни</strong>
             <span v-if="source" role="status">{{ source }}</span>
-            <button type="button" aria-label="Свернуть текст песни" title="Свернуть (Esc)" autofocus @click="dismiss">
+            <button type="button" aria-label="Свернуть текст песни" title="Свернуть (Esc)" @click="dismiss">
                 <AppIcon name="down" :size="26" />
             </button>
         </header>
@@ -160,7 +171,7 @@ onBeforeUnmount(() => {
                     </button>
                 </div>
             </section>
-            <slot />
+            <div ref="words" class="appYa-song-words"><slot /></div>
         </div>
         <div v-if="$slots.tools" class="appYa-song-tools">
             <slot name="tools" />

@@ -20,6 +20,7 @@ const compiled = template.replace(/(IDR_\w+)\s+RCDATA\s+"([^"]+)"/g, (_, label, 
     const id = Number(ids.match(new RegExp("#define " + label + "\\s+(\\d+)"))?.[1]);
     if (!id || resources.some(row => row.id === id)) throw Error("Unexpected resource " + label);
     const packed = "../build/" + flavor + "/" + label + ".lzms";
+    if (!lite && /^IDR_(MAIN|PRELOAD|RENDERER)_JS$/.test(label)) file += ".pair";
     resources.push({ id, file: path.resolve(root, file), packed: path.resolve(root, packed) });
     return label + ' RCDATA "' + packed + '"';
 });
@@ -32,7 +33,7 @@ function buildId() {
         ...resources.map(row => row.file).filter(file => !file.endsWith(".exe")),
         ...fs.readdirSync(path.join(root, "installer")).filter(name => /\.(c|h|rc|ico|manifest)$/.test(name))
             .sort().map(name => path.join(root, "installer", name)),
-        ...["native/lyrics-engine.rs", "tools/build-lyrics-engine.js", "tools/build-desktop.cmd", "tools/pack-resources.js", "tools/desktop-target.js"]
+        ...["mod/lyrics-models.js", "native/lyrics-engine.rs", "tools/build-lyrics-engine.js", "tools/build-desktop.cmd", "tools/pack-resources.js", "tools/desktop-target.js"]
             .map(name => path.join(root, name)),
     ];
     for (const source of sources) {
@@ -53,6 +54,19 @@ if (require.main === module) {
         "#define APPYA_VERSION_W L\"" + version + "\"",
         "#define APPYA_BUILD_W L\"" + id + "\"", "",
     ].join("\n"));
+    if (!lite) {
+        const { assets, modelBase, models, languageDetector } = require("../mod/lyrics-models");
+        const base = new URL(modelBase);
+        if (base.protocol !== "https:") throw Error("Only HTTPS model files are supported");
+        const starter = ["silero_vad.onnx.gz", languageDetector, models.ru];
+        fs.writeFileSync(path.join(out, "starter-models.h"), [
+            '#define MODEL_HOST L"' + base.hostname + '"',
+            '#define MODEL_BASE L"' + base.pathname + '"',
+            'static const ModelFile kModels[] = {',
+            ...starter.map(name => '    {L"' + name + '", ' + assets[name][0] + ', "' + assets[name][1] + '"},'),
+            '};', '',
+        ].join("\n"));
+    }
     execFileSync(path.join(out, "pack-resources.exe"), resources.flatMap(({ file, packed }) => [file, packed]),
         { cwd: root, windowsHide: true, stdio: "inherit" });
     fs.writeFileSync(path.join(out, "resources.rc"), compiled);

@@ -27,12 +27,10 @@ onBeforeUnmount(() => cancelAnimationFrame(frame));
 </script>
 
 <template>
-    <template v-if="line.reading && reading">
-        <span lang="hy" dir="auto">{{ line.text }}</span>
-        <span class="appYa-reading" lang="ru" dir="auto">{{ line.reading }}</span>
-    </template>
-    <span v-else-if="current && now && line.words?.length" ref="karaoke" class="appYa-karaoke" dir="auto">
+    <span v-if="current && now && line.words?.length" ref="karaoke" class="appYa-karaoke" dir="auto">
         <template v-for="(word, i) in line.words" :key="i">{{ i ? " " : "" }}<span>{{ word.text }}</span></template>
     </span>
+    <span v-else-if="line.reading && reading" :lang="/[Ա-Ֆա-և]/u.test(line.text) ? 'hy' : undefined" dir="auto">{{ line.text }}</span>
     <template v-else>{{ line.text }}</template>
+    <span v-if="line.reading && reading" class="appYa-reading" lang="ru" dir="auto">{{ line.reading }}</span>
 </template>

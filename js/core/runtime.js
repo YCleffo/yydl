@@ -17,13 +17,18 @@
 		let frame = 0;
 		let previousHref = globalThis.location?.href || "";
 		let stopped = false;
+		// Only adapters that can handle a partial update retain mutation records.
+		let pending = [];
 		const sync = () => {
 			frame = 0;
 			if (stopped) return;
 			const nextHref = globalThis.location?.href || "";
 			const routeChanged = nextHref !== previousHref;
 			previousHref = nextHref;
-			adapter.syncUi({ routeChanged });
+			const changes = pending;
+			pending = [];
+			if (!routeChanged && changes?.length && adapter.syncChanges) adapter.syncChanges(changes);
+			else adapter.syncUi({ routeChanged });
 		};
 		const isInternalUiNode = (node) => {
 			if (!node || node.nodeType !== 1) return false;
@@ -64,8 +69,15 @@
 						removed.every(isInternalUiNode)
 					);
 				};
-				if (records.every(isInternalMutation)) return;
-			}
+				if (adapter.syncChanges && pending) {
+					const before = pending.length;
+					for (const record of records) {
+						if (!isInternalMutation(record)) pending.push(record);
+					}
+					if (pending.length === before) return;
+					if (pending.length > 256) pending = null;
+				} else if (records.every(isInternalMutation)) return;
+			} else pending = null;
 			if (!frame && !stopped) frame = requestAnimationFrame(sync);
 		};
 		const observer = new MutationObserver(schedule);
@@ -77,6 +89,7 @@
 			schedule,
 			cleanup() {
 				stopped = true;
+				pending = null;
 				observer.disconnect();
 				globalThis.removeEventListener?.("popstate", schedule);
 				if (frame) cancelAnimationFrame(frame);

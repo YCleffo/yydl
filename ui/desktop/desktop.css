@@ -1,64 +1,12 @@
 @import "../components/controls.css";
 @import "./lyrics/lyrics.css";
 
-.au.appYa-modal-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 9999998;
-    display: grid;
-    place-items: center;
-    background: #07080bb3;
-    backdrop-filter: blur(12px);
-    -webkit-app-region: no-drag;
-    overscroll-behavior: contain;
-    padding: 18px;
-}
-.au .appYa-modal-card {
-    display: flex;
-    flex-direction: column;
-    width: min(680px, calc(100dvw - 36px));
-    height: min(856px, calc(100dvh - 52px));
-    background: var(--canvas);
-    border: 1px solid var(--edge);
-    border-radius: 26px;
-    box-shadow: 0 30px 90px #0008;
-    outline: none;
-    overflow: hidden;
-    --field: 40px;
-    --pad: 24px;
-}
-.au .appYa-modal-header, .au .appYa-setting-row, .au .appYa-steps, .au .appYa-job-actions {
+.au .appYa-setting-row, .au .appYa-job-actions {
     display: flex;
     gap: 12px;
     align-items: center;
 }
-.au .appYa-modal-header { padding: 18px var(--pad) 14px; gap: 16px; }
-.au .appYa-modal-header .au-brand { margin-right: auto; }
-.au .appYa-steps { gap: 2px; }
-.au .appYa-modal-header .au-btn { min-height: 36px; width: 36px; padding: 0; border-radius: 50%; }
-.au .appYa-modal-header .au-btn:disabled { opacity: .3; }
-.au .appYa-modal-header .appYa-modal-close { background: var(--control); color: var(--text); }
-.au .appYa-tabs {
-    display: grid;
-    grid-template-columns: 1fr 1fr 1.2fr;
-    margin: 0 var(--pad) 5px;
-    padding: 4px;
-    border-radius: 15px;
-    background: var(--surface);
-    gap: 4px;
-}
-.au .appYa-tabs .au-btn { background: transparent; padding: 0 6px; color: var(--subtle); }
-.au .appYa-tabs .au-btn[aria-pressed=true] { color: var(--text); background: var(--hover); box-shadow: 0 2px 6px #0003; }
-.au .appYa-tabs .au-btn[aria-pressed=true] svg { color: var(--accent); }
-.au .appYa-settings-content {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
-    overflow-anchor: none;
-    padding: 15px calc(var(--pad) - 12px) var(--pad) var(--pad);
-    scrollbar-gutter: stable;
-}
+.au .appYa-settings-content { overflow-anchor: none; }
 .au .appYa-general, .au .appYa-wallpaper-panel, .au #appya-downloads, .au .appYa-section, .au .appYa-clock-layout > div:first-child {
     display: grid;
     gap: 16px;
@@ -67,7 +15,6 @@
 .au .appYa-setting-row { justify-content: space-between; }
 .au .appYa-account { justify-content: start; color: var(--subtle); padding: 0 4px; min-height: 28px; }
 .au .appYa-account .au-label { margin-right: auto; }
-.au .appYa-online { color: var(--success); }
 .au .appYa-section {
     background: var(--surface);
     padding: 18px 20px;
@@ -94,7 +41,7 @@
     border-top: 1px solid var(--edge);
     padding-top: 14px;
 }
-.au .appYa-general .au-hint { max-width: 470px; overflow-wrap: anywhere; }
+.au .appYa-general .au-hint { max-width: 580px; overflow-wrap: anywhere; }
 .au .appYa-setting-row .au-btn { flex-shrink: 0; }
 .au .appYa-setting-row .au-field:has(#appya-lyrics-route) { flex: 0 0 min(222px, 100%); }
 .au #appya-lyrics-route { text-overflow: ellipsis; }
@@ -145,18 +92,11 @@
 .au .appYa-clock-preview[data-position^=bottom] { flex-direction: column-reverse; justify-content: space-between; }
 .au .appYa-clock-preview[data-position$=left] .appYa-preview-face { align-self: flex-start; }
 .au .appYa-clock-preview[data-position$=right] .appYa-preview-face { align-self: flex-end; }
-@media (max-width: 600px) {
-    .au.appYa-modal-overlay { padding: 8px; }
-    .au .appYa-modal-card { width: calc(100dvw - 16px); height: calc(100dvh - 28px); --pad: 15px; border-radius: 20px; }
-    .au .appYa-modal-header { padding-block: 12px; gap: 8px; }
-    .au .appYa-modal-header .au-hint { display: none; }
-    .au .appYa-tabs .au-btn { font-size: 13px; padding: 0; }
+@container appya-page (max-width: 650px) {
+    .au .appya-page-head .au-hint { display: none; }
     .au .appYa-tabs .au-icon { display: none; }
     .au .appYa-settings-pair { grid-template-columns: minmax(0, 1fr); gap: 13px; }
     .au .appYa-section { padding: 15px; }
     .au .appYa-setting-row { flex-wrap: wrap; }
     .au .appYa-account .au-label { font-size: 13px; }
-}
-@media (prefers-reduced-motion: no-preference) {
-    .au .appYa-modal-card { animation: appYaSlideUp .17s ease-out; }
 }

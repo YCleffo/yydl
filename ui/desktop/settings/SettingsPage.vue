@@ -1,6 +1,5 @@
 <script setup>
-import { useTemplateRef } from "vue";
-import AppBrand from "../../components/AppBrand.vue";
+import { useTemplateRef, watch } from "vue";
 import AppButton from "../../components/AppButton.vue";
 import GeneralSettings from "./GeneralSettings.vue";
 import DownloadHistory from "./DownloadHistory.vue";
@@ -8,7 +7,7 @@ import WallpaperSettings from "./WallpaperSettings.vue";
 import { useSettings } from "./useSettings.js";
 import { useNavigation, tabs } from "./useNavigation.js";
 
-const { host } = defineProps({ host: { type: Object, required: true } });
+const { host, initialPage } = defineProps({ host: { type: Object, required: true }, initialPage: Object });
 const emit = defineEmits(["close"]);
 const close = () => emit("close");
 const card = useTemplateRef("card");
@@ -17,7 +16,14 @@ const {
     settings, save, changeScreen, saving, failed, reload, busy, action,
     screens, screensFailed, readScreens, account, authFailed, readAuth,
 } = useSettings(host);
-const { current, screen, visit, step, canBack, canForward } = useNavigation(host.bridge, screens, card, content, close);
+const { current, screen, visit, snapshot } = useNavigation(host.bridge, screens, card, content, close, initialPage);
+if (initialPage?.scroll) {
+    // Restoring before the IPC snapshot arrives would clamp the scroll to zero.
+    watch(settings, () => {
+        if (content.value && current.value.tab === initialPage.tab) content.value.scrollTop = initialPage.scroll;
+    }, { once: true, flush: "post" });
+}
+defineExpose({ snapshot });
 
 function equalizer() {
     const toggle = host.equalizer();
@@ -28,18 +34,11 @@ function equalizer() {
 </script>
 
 <template>
-    <div class="au appYa-modal-overlay" @click.self="close" @keydown.stop>
-        <div ref="card" class="appYa-modal-card" role="dialog" aria-modal="true" aria-label="Настройки AppYa" tabindex="-1">
-            <header class="appYa-modal-header">
-                <AppBrand title="AppYa" />
+    <section ref="card" class="au appya-page appya-settings-page" aria-label="Настройки AppYa" tabindex="-1" @keydown.stop>
+        <div class="appya-page-wrap">
+            <header class="appya-page-head">
+                <h1>Настройки AppYa</h1>
                 <span v-if="saving" role="status" class="au-hint">Сохраняем…</span>
-                <div class="appYa-steps">
-                    <AppButton id="appya-step-back" variant="plain" icon="back" title="Назад" aria-label="Назад"
-                               :disabled="!canBack" @click="step(-1)" />
-                    <AppButton id="appya-step-forward" variant="plain" icon="forward" title="Вперёд" aria-label="Вперёд"
-                               :disabled="!canForward" @click="step(1)" />
-                </div>
-                <AppButton class="appYa-modal-close" variant="plain" icon="close" title="Закрыть" aria-label="Закрыть" @click="close" />
             </header>
             <div class="appYa-tabs" role="group" aria-label="Разделы настроек">
                 <AppButton v-for="tab in tabs" :id="tab.id" :key="tab.name" :icon="tab.icon"
@@ -62,5 +61,5 @@ function equalizer() {
                 </template>
             </div>
         </div>
-    </div>
+    </section>
 </template>

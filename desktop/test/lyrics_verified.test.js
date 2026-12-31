@@ -613,7 +613,7 @@ test("pausing holds the visible transcript and editor until resume while a secon
     assert.ok(!player.wallpaper.includes(revised));
     player.state.isPlaying = true;
     await player.play(.5);
-    assert.deepEqual(player.screen.at(-1).lines, revised.lines);
+    assert.deepEqual(player.screen.at(-1).lines, [{ ...revised.lines[0], reading: "Ривайзд" }, ...revised.lines.slice(1)]);
     assert.notEqual(player.timing, editor);
 });
 

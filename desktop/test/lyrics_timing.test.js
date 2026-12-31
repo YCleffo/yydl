@@ -428,10 +428,10 @@ for (const source of ["missing", "available"]) {
         assert.equal(updates.at(-1).lyrics.adjusted, "voice");
         assert.ok(updates.at(-1).lyrics.lines[0].fromSec >= 1);
         const count = frames;
-        root.fullscreenPlayer = { syncLyrics: { currentTrackId: 8, isResolved: true, lines: [{ text: "A", fromSec: 4 }] } };
+        root.fullscreenPlayer = { syncLyrics: { currentTrackId: 8, isResolved: true, lines: [{ text: "Hello", fromSec: 4 }] } };
         await advance(6);
         assert.equal(frames, count, "native timecodes stop the local decoder");
-        assert.deepEqual(updates.findLast(item => item.lyrics).lyrics.lines, [{ text: "A", fromSec: 4 }]);
+        assert.deepEqual(updates.findLast(item => item.lyrics).lyrics.lines, [{ text: "Hello", fromSec: 4, reading: "Хэллоу" }]);
         change({ wallpaper: false, externalLyrics: false });
     });
 }

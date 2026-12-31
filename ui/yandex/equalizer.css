@@ -1,44 +1,97 @@
-/* Native QualitySettingsModal and the AppYa dialog share one board. */
-.yandex-native-eq-replacement { display: block; min-width: 0; width: 100%; margin-top: 12px; }
-.yandex-native-eq-replacement.yandex-eq-collapsed { display: none !important; }
-[class*="Equalizer_header__"]:has(.yandex-studio-reset-btn) { display: flex; align-items: center; gap: 12px; }
-[class*="Equalizer_header__"] .yandex-studio-reset-btn {
-    order: 1;
-    cursor: pointer;
-    margin-inline-start: auto;
-    border-radius: 999px;
-    color: #fffc;
-    background: #ffffff12;
-    padding: 6px 12px;
-    font: inherit;
-    font-weight: 600;
-    font-size: 12px;
-    border: 0;
+/* The native client keeps its dialog, focus trap and quality buttons.
+   The studio and those buttons share a single scroll surface. */
+.au.appya-vibe-settings-overlay, [data-appya-sound-panel] {
+    --accent: var(--appya-gold, #ffda45);
+    --surface: #ffffff08;
+    --edge: #ffffff16;
+    --control: #ffffff12;
+    --menu: #22232d;
+    --subtle: #b5b7c6;
+    --canvas: #161720;
+    --text: #fafaff;
+    color: var(--text);
+    color-scheme: dark;
+    -webkit-app-region: no-drag;
 }
-[class*="Equalizer_header__"] .yandex-studio-reset-btn:hover { background: #ffffff24; color: #fff; }
-.au.appya-vibe-settings-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 9999998;
-    background: #050608ae;
-    backdrop-filter: blur(12px);
-    display: grid;
+.au.appya-vibe-settings-overlay,
+[data-appya-sound-overlay]:not([data-appya-sound-panel]) {
+    position: fixed !important;
+    inset: 0 !important;
+    display: grid !important;
     place-items: center;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    background: #05060cb8 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    transform: none !important;
+    translate: none !important;
+    animation: none !important;
     overscroll-behavior: contain;
     -webkit-app-region: no-drag;
 }
-.au .appya-vibe-settings-dialog {
-    width: min(940px, calc(100dvw - 32px));
-    max-height: calc(100dvh - 60px);
-    overflow: auto;
+.au.appya-vibe-settings-overlay { z-index: 9999998; }
+[data-appya-sound-overlay]::before { display: none !important; }
+.au .appya-vibe-settings-dialog, [data-appya-sound-panel] {
+    box-sizing: border-box;
+    width: min(976px, calc(100dvw - 32px)) !important;
+    height: auto !important;
+    max-width: calc(100dvw - 32px) !important;
+    max-height: calc(100dvh - 28px) !important;
+    overflow: auto !important;
     overscroll-behavior: contain;
-    border: 1px solid var(--edge);
-    border-radius: 25px;
-    padding: 22px 26px 26px;
-    background: var(--canvas);
-    box-shadow: 0 30px 90px #0008;
+    scroll-behavior: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #ffffff33 transparent;
+    border: 1px solid #ffffff1c !important;
+    border-radius: 28px !important;
+    padding: clamp(15px, 2.6dvh, 24px) clamp(14px, 2.5vw, 28px) !important;
+    background: linear-gradient(148deg, #20212c, #15161f 62%) !important;
+    box-shadow: 0 26px 85px #0009, inset 0 1px #ffffff08 !important;
 }
-.au .appya-vibe-settings-header, .au .appya-vibe-settings-toggle {
+[data-appya-sound-panel] {
+    display: flex !important;
+    flex-direction: column;
+    position: fixed !important;
+    inset: 50% auto auto 50% !important;
+    transform: translate(-50%, -50%) !important;
+    margin: 0 !important;
+    gap: 12px !important;
+    & > * { flex: none; }
+    & > .yandex-native-eq-replacement { order: -1; min-width: 0; }
+    & .au.appya-vibe-settings-overlay, & .au .appya-vibe-settings-dialog {
+        display: contents !important;
+    }
+    & > :not(.yandex-native-eq-replacement) { display: none !important; }
+    &[data-appya-sound-panel="quality"] > :is(button[class*="QualitySettings_item__"], :has(button[class*="QualitySettings_item__"])) {
+        display: flex !important;
+        width: 100%;
+    }
+    & button[class*="QualitySettings_item__"] {
+        width: 100%;
+        border-radius: 18px !important;
+        padding: 17px 20px;
+        border: 1px solid var(--edge);
+        color: var(--text);
+        background: var(--surface);
+        &:hover { background: var(--control); }
+        &[aria-pressed="true"] {
+            background: #ffda4510;
+            border-color: #ffda4555;
+            color: var(--accent);
+        }
+        & [class*="QualitySettings_item_option__"] { font-weight: 650; font-size: 15px; color: inherit; }
+        & [class*="QualitySettings_itemSubTitle__"] { color: var(--subtle); font-size: 13px; font-weight: 450; }
+    }
+}
+.au .appya-vibe-settings-header > svg { color: var(--accent); }
+.au .appya-vibe-settings-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -46,92 +99,217 @@
 }
 .au .appya-vibe-settings-header h2 { font-size: 22px; font-weight: 700; letter-spacing: -.5px; }
 .au .appya-vibe-settings-header .au-btn { min-height: 36px; width: 36px; border-radius: 50%; padding: 0; }
-.au .appya-vibe-settings-toggle { margin: 16px 0; }
-.au .appya-vibe-settings-toggle .au-label { font-size: 16px; }
-.au .appya-vibe-settings-toggle .au-btn { min-height: 32px; }
+.au .appya-vibe-settings-header h2 { margin-inline-end: auto; }
+.au .appya-vibe-settings-header { margin-bottom: 15px; }
 .au .yandex-studio-eq-root {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
+    gap: 14px;
     --field: 38px;
     font-variant-numeric: tabular-nums;
+    container: studio / inline-size;
 }
-.au .yandex-studio-preamp-row, .au .yandex-studio-dynamics-panel {
-    display: grid;
-    gap: 9px;
-    padding: 14px 18px;
-    background: var(--surface);
-    border: 1px solid var(--edge);
-    border-radius: 16px;
-}
-.au .yandex-studio-preamp-head, .au .yandex-studio-dynamics-toggles {
+.au .ya-studio-nav, .au .ya-panel-title, .au .ya-eq-switches, .au .ya-ms, .au .ya-range > span {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px 24px;
-    flex-wrap: wrap;
-    font-weight: 600;
+    gap: 10px;
 }
-.au .yandex-studio-preamp-val { color: var(--accent); }
-.au .yandex-studio-preamp-slider-row { display: flex; align-items: center; gap: 10px; }
-.au .yandex-studio-limit, .au .yandex-studio-protection-status, .au .yandex-studio-audio-help {
+.au .ya-studio-nav, .au .ya-panel-title, .au .ya-eq-switches { flex-wrap: wrap; }
+.au .ya-segments {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    background: #0004;
+    border-radius: 13px;
+    overflow-x: auto;
+    max-width: 100%;
+}
+.au .ya-segments button {
+    flex: 1 0 auto;
+    border: 0;
+    border-radius: 10px;
+    color: var(--subtle);
+    background: transparent;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 13px;
+    line-height: 1.4;
+}
+.au .ya-segments button:enabled:hover { color: var(--text); background: var(--control); }
+.au .ya-segments button[aria-pressed=true] {
+    background: var(--control);
+    color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--edge);
+}
+.au .ya-segments button:disabled { opacity: .45; }
+.au .ya-studio-nav .yandex-studio-reset-btn { border-radius: 16px; color: var(--subtle); }
+.au .ya-studio-nav .ya-segments {
+    border-radius: 18px;
+    scrollbar-width: none;
+    & button { font-size: 14px; padding: 8px 17px; border-radius: 14px; }
+    & button[aria-pressed="true"] { background: #353642; color: var(--accent); }
+}
+.au .ya-panel, .au .ya-eq-chart {
+    padding: 16px 18px;
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-radius: 19px;
+    min-width: 0;
+}
+.au .ya-panel, .au .ya-control-list {
+    display: grid;
+    gap: 12px;
+    align-content: start;
+}
+.au .ya-panel h3 { font-size: 16px; font-weight: 670; letter-spacing: -.25px; }
+.au .ya-studio-pair, .au .ya-effects, .au .ya-mix-main {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+.au .ya-panel .ya-studio-pair { align-items: center; gap: 32px; }
+.au .ya-eq-switches { border-bottom: 1px solid var(--edge); padding-bottom: 11px; }
+.au .ya-effects, .au .ya-mix-main { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px 32px; }
+.au section.ya-effects { padding-block: 24px; }
+.au .ya-range { display: grid; gap: 6px; min-width: 0; font-weight: 550; }
+.au .ya-range b, .au .ya-adjusted { color: var(--accent); font-weight: 600; }
+.au .ya-range input {
+    appearance: none;
+    display: block;
+    padding: 0;
+    height: 20px;
+    border: 0;
+    width: 100%;
+    accent-color: var(--accent);
+    background: linear-gradient(to right, var(--accent) var(--pos), #ffffff30 var(--pos)) no-repeat center / 100% 4px;
+}
+.au .ya-range input::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    background: var(--accent);
+    border-radius: 50%;
+    box-shadow: 0 2px 6px #0006;
+}
+.au .ya-ms { color: var(--subtle); font-size: 13px; }
+.au .ya-ms span, .au .ya-ms select {
+    border: 1px solid var(--edge);
+    padding: 5px 10px;
+    background: var(--control);
+    border-radius: 9px;
+    white-space: nowrap;
+    min-width: 106px;
+    text-align: center;
+}
+.au .ya-ms select option { color: var(--text); background: var(--menu); }
+.au .ya-ms input {
+    background: transparent;
+    color: var(--text);
+    width: 62px;
+    text-align: right;
+    padding: 0;
+    border: 0;
+}
+.au .ya-note, .au .yandex-studio-protection-status { color: var(--subtle); font-size: 13px; }
+.au .ya-meter { position: relative; height: 6px; border-radius: 8px; overflow: hidden; background: #ffffff12; }
+.au .ya-meter i { display: block; background: linear-gradient(90deg, #77ce96, var(--accent) 85%, #ff766a); height: 100%; }
+.au .ya-eq-chart {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 68px;
+    gap: 12px;
+    padding: 10px 12px 10px 20px;
+    background: linear-gradient(160deg, #1d1f24, #16171b);
+}
+.au section.ya-eq-chart { position: relative; }
+.au .ya-eq-chart output {
+    position: absolute;
+    top: 7px;
+    left: 10px;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
+    font-weight: 600;
+    background: #111318ed;
+    padding: 5px 9px;
+    border-radius: 8px;
+    pointer-events: none;
+}
+.au .ya-eq-chart output.at-end { left: auto; right: 75px; }
+.au .ya-eq-chart svg {
+    touch-action: none;
+    cursor: crosshair;
+    user-select: none;
+    height: clamp(68px, 12dvh, 116px);
+    width: 100%;
+    color: var(--accent);
+    overflow: visible;
+}
+.au .ya-eq-chart div {
+    display: grid;
+    align-content: space-between;
+    font-size: 11px;
+    text-align: right;
     color: var(--subtle);
 }
-.au .yandex-studio-preamp-slider-wrap { flex: 1; min-width: 24px; display: flex; align-items: center; }
-.au .yandex-studio-preamp-slider { accent-color: var(--accent); min-width: 0; width: 100%; }
+.au .ya-chart-grid { stroke: #ffffff26; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
 .au .yandex-studio-bands-scroll { overflow-x: auto; overscroll-behavior-inline: contain; }
 .au .yandex-studio-bands-track {
     display: grid;
-    grid-template-columns: repeat(20, minmax(37px, 1fr));
-    min-width: 740px;
-    padding-block: 4px 8px;
+    grid-template-columns: repeat(20, minmax(36px, 1fr)) 72px;
+    min-width: 792px;
+    padding-block: 0 4px;
 }
-.au .yandex-studio-band { display: grid; justify-items: center; gap: 6px; min-width: 0; }
+.au .yandex-studio-band, .au .ya-preamp { display: grid; justify-items: center; gap: 4px; min-width: 0; }
+.au .ya-preamp { border-inline-start: 1px solid var(--edge); margin-inline-start: 8px; padding-inline-start: 6px; }
 .au .yandex-studio-band-val, .au .yandex-studio-band-label { font-size: 11px; color: var(--subtle); white-space: nowrap; }
+.au .yandex-studio-band-val.ya-adjusted, .au .ya-preamp .yandex-studio-band-label { color: var(--accent); }
 .au .yandex-studio-band-label { font-weight: 650; color: var(--text); }
 .au .yandex-studio-step-btn {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 25px;
-    height: 25px;
+    width: 23px;
+    height: 22px;
     line-height: 1;
     font-size: 14px;
-    font-weight: 650;
     padding: 0;
-    border-radius: 8px;
+    border-radius: 7px;
     border: 0;
-    background: var(--control);
+    background: var(--surface);
     color: var(--subtle);
 }
 .au .yandex-studio-step-btn:hover { color: var(--text); background: var(--hover); }
-.au .yandex-studio-slider-wrap { position: relative; display: grid; place-items: center; height: clamp(110px, 21dvh, 185px); }
-.au .yandex-studio-serif { position: absolute; width: 19px; height: 1px; background: #ffffff4d; pointer-events: none; }
-.au .yandex-studio-slider {
+.au .yandex-studio-slider-wrap { position: relative; display: grid; place-items: center; height: clamp(95px, 16dvh, 165px); }
+.au .yandex-studio-serif { position: absolute; width: 19px; height: 1px; background: #ffffff38; pointer-events: none; }
+.au :is(.yandex-studio-slider, .yandex-studio-preamp-slider) {
     writing-mode: vertical-lr;
     direction: rtl;
     width: 26px;
     height: 100%;
     padding: 0;
     border: 0;
-    accent-color: var(--accent);
-    background: transparent;
     appearance: none;
+    background: linear-gradient(to top, #ffffff30 min(50%,var(--pos)), var(--accent) min(50%,var(--pos)),
+        var(--accent) max(50%,var(--pos)), #ffffff30 max(50%,var(--pos))) no-repeat center / 3px 100%;
 }
-.au .yandex-studio-slider::-webkit-slider-runnable-track { width: 3px; border-radius: 3px; background: #ffffff30; }
-.au .yandex-studio-slider::-webkit-slider-thumb {
+.au .yandex-studio-slider-wrap input::-webkit-slider-thumb {
     appearance: none;
-    width: 14px;
-    height: 14px;
-    margin-left: -5.5px;
+    width: 17px;
+    height: 10px;
     background: var(--accent);
-    border-radius: 50%;
-    box-shadow: 0 0 0 2px var(--canvas);
+    border-radius: 4px;
+    box-shadow: 0 2px 5px #0006;
 }
-.au .yandex-studio-slider::-moz-range-track { width: 3px; background: #ffffff30; }
-.au .yandex-studio-slider::-moz-range-thumb { width: 14px; height: 14px; background: var(--accent); border: none; }
+.au .yandex-studio-slider-wrap input::-moz-range-thumb { width: 17px; height: 10px; background: var(--accent); border: none; }
 .au .yandex-studio-band:is(:hover, :focus-within) .yandex-studio-band-val { color: var(--accent); }
+@container studio (max-width: 735px) {
+    .au .ya-studio-pair, .au .ya-panel .ya-studio-pair, .au .ya-mix-main { grid-template-columns: 1fr; gap: 14px; }
+    .au .ya-effects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .au .ya-studio-nav .ya-segments button { font-size: 13px; padding: 7px 10px; }
+    .au .ya-eq-switches .au-switch { width: 100%; }
+}
+@container studio (max-width: 425px) {
+    .au .ya-effects { grid-template-columns: 1fr; }
+    .au .ya-segments { flex-wrap: wrap; width: 100%; }
+}
 .au .yandex-studio-presets-row, .au .yandex-studio-preset-trigger {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
 }
@@ -151,11 +329,12 @@
 .au .yandex-studio-presets-menu {
     position: absolute;
     inset: auto 0 calc(100% + 6px);
-    background: var(--surface);
+    background: var(--menu);
+    color: var(--text);
     padding: 6px;
     border-radius: 15px;
-    border: 1px solid var(--edge);
-    box-shadow: 0 15px 48px #0008;
+    border: 1px solid #ffffff24;
+    box-shadow: 0 12px 32px #0008;
     z-index: 200;
     max-height: min(240px, 36dvh);
     overflow-y: auto;
@@ -166,6 +345,7 @@
 .au .yandex-eq-preset-item button {
     border: 0;
     background: transparent;
+    color: inherit;
     flex: 1;
     text-align: left;
     display: flex;
@@ -176,11 +356,16 @@
     overflow-wrap: anywhere;
 }
 .au .yandex-eq-preset-item .yandex-preset-del { flex: none; color: var(--danger); }
-.au .yandex-eq-preset-active { color: var(--accent); }
+.au .yandex-eq-preset-active { color: var(--accent); background: #ffda4510; }
+@media (max-height: 778px) {
+    .au .yandex-studio-eq-root { gap: 10px; }
+    .au .appya-vibe-settings-header { margin-bottom: 10px; }
+    .au .ya-eq-chart, .au .ya-panel { padding-block: 11px; }
+    .au .ya-eq-chart svg { height: clamp(54px, 10dvh, 78px); }
+    .au .yandex-studio-slider-wrap { height: clamp(85px, 14dvh, 108px); }
+}
 @media (max-width: 600px) {
-    .au .appya-vibe-settings-dialog { padding: 16px; border-radius: 18px; }
     .au .appya-vibe-settings-header h2 { font-size: 19px; }
-    .au .yandex-studio-dynamics-toggles .au-switch { width: 100%; }
 }
 @media (prefers-reduced-motion: no-preference) {
     .au .appya-vibe-settings-dialog { animation: yandexModalFadeIn .2s ease-out; }

@@ -188,6 +188,38 @@
 			return btn;
 		}
 
+		// Virtual lists replace only a few entries per scroll event. Do not
+		// read every row or re-open the player/search integrations for these.
+		const playlistLists = '[class*="ContextMenuPlaylistsList_"], [class*="ContextMenuAddTracksToPlaylistItem_virtualPlaylistList__"], [class*="PlaylistSelectionMenuContent_menuItems__"]';
+		const clocks = '[class*="TimecodeTooltip_timecode__"], [class*="TimecodeGroup_timecode__"], [class*="VibePlayerbarTimecodeWithOverlay_timecode__"]';
+		function syncListChanges(records) {
+			const rows = new Set();
+			for (const { target, addedNodes, removedNodes } of records) {
+				if (target.closest?.(playlistLists) || target.closest?.(clocks)) continue;
+				if (target.closest?.('[class*="WheelDesktop_wrapper__"], [class*="WheelDesktop_slide__"]')) continue;
+				const row = playerDom.findTrackRow(target);
+				if (row && !target.closest?.('[role="menu"]')) {
+					rows.add(row);
+					continue;
+				}
+				for (const nodes of [addedNodes, removedNodes]) {
+					for (const node of nodes) {
+						if (node.nodeType !== 1) return false;
+						if (node.matches(playlistLists)) continue;
+						// Only accept a native row or a virtual row wrapper.
+						// A larger subtree could also contain a new page or player.
+						if (playerDom.findTrackRow(node) !== node &&
+							!(node.hasAttribute("data-index") || node.hasAttribute("data-item-index") ||
+								node.matches('[class*="PlaylistPageDnDItemWrapper_root__"], [class*="PlayQueueDnDTrackWrapper_root__"]')))
+							return false;
+						if (nodes === addedNodes) rows.add(node);
+					}
+				}
+			}
+			for (const row of rows) if (row.isConnected) syncTrackRows(row);
+			return true;
+		}
+
 		function syncTrackRows(container = document) {
 			if (!container || typeof container.querySelectorAll !== "function")
 				return;
@@ -333,108 +365,193 @@
 			return text ? `text:${text}` : null;
 		}
 
+		const wheelSelector = '[class*="VibePage_wheel__"], [class*="WheelDesktop_root__"]';
+		const slides = '[class*="WheelDesktop_slide__"], .swiper-slide';
+		function wheelRoot() {
+			const page = document.querySelector('[class*="VibePage_root__"]');
+			return page?.querySelector(wheelSelector) || document.querySelector('[class*="VibePage_wheel__"]') ||
+				(appYa.desktop ? document.querySelector('[class*="WheelDesktop_root__"]') : null);
+		}
+
+		function pauseWheel(node) {
+			const swiper = node?.swiper;
+			if (!swiper || swiper.destroyed || node.__appYaDisabledSwiper === swiper) return;
+			swiper.autoplay?.stop?.();
+			swiper.mousewheel?.disable?.();
+			swiper.keyboard?.disable?.();
+			swiper.allowTouchMove = false;
+			swiper.disable?.();
+			node.__appYaDisabledSwiper = swiper;
+		}
+
+		function updateStationReset(badge) {
+			const extra = badge.querySelector(".appya-station-reset");
+			// Leave the inline and separate native controls in charge. A menu
+			// item lives in a portal and is only present while the menu is open.
+			const inline = badge.querySelector('button[class*="VibeResetButton_button__"], button[data-test-id="RESET_VIBE_CONTEXT_BUTTON"]:not([role="menuitem"])');
+			if (inline || !playerDom.stationReset?.(badge)) {
+				extra?.remove();
+				return;
+			}
+			if (extra) return;
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = "appya-station-reset";
+			button.setAttribute("aria-label", "Сбросить станцию");
+			button.innerHTML = '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+			button.addEventListener("click", event => {
+				event.preventDefault();
+				event.stopPropagation();
+				// React may have reused the same node for a different station.
+				if (button.isConnected) playerDom.stationReset(badge)?.();
+			});
+			badge.appendChild(button);
+		}
+
+		let stationBadge, stationObserver;
+		const refreshStationReset = () => updateStationReset(stationBadge);
+		function syncStationReset() {
+			if (stationBadge?.isConnected) return;
+			stationBadge?.removeEventListener("pointerenter", refreshStationReset);
+			stationObserver?.disconnect();
+			stationObserver = null;
+			stationBadge = document.querySelector('[class*="VibeResetButton_root__"]');
+			if (!stationBadge) return;
+			// React can reuse the entire badge and only change its text. Watch
+			// that node alone, never the visualizer's constantly changing style.
+			stationBadge.addEventListener("pointerenter", refreshStationReset);
+			if (typeof MutationObserver === "function") {
+				stationObserver = new MutationObserver(refreshStationReset);
+				stationObserver.observe(stationBadge, { subtree: true, childList: true, characterData: true,
+					attributes: true, attributeFilter: ["aria-hidden", "aria-label", "inert"] });
+			}
+			refreshStationReset();
+		}
+
 		function syncVibeRecommendationsGrid() {
 			if (typeof document === "undefined") return;
 			syncNavbarVibeRecsItem();
-
-			const vibePage = document.querySelector('[class*="VibePage_root__"]');
-			const vibeWheel = vibePage?.querySelector('[class*="VibePage_wheel__"]') ||
-				document.querySelector('[class*="VibePage_wheel__"]') ||
-				(appYa.desktop && document.querySelector('[class*="WheelDesktop_root__"]'));
-			if (!vibeWheel || (!vibePage && !appYa.desktop)) return;
-			const root = vibeWheel.querySelector('[class*="WheelDesktop_root__"]') || vibeWheel;
-			const grid = vibeWheel;
-			grid.classList.add("yandex-vibe-grid");
-			root.classList.add("yandex-vibe-native-scroll");
-			if (!grid.classList.contains("yandex-vibe-grid-hidden")) {
-				try {
-					if (localStorage.getItem("appYa_vibe_grid_closed") === "true")
-						grid.classList.add("yandex-vibe-grid-hidden");
-				} catch {}
-			}
-
-			const disableSwiper = (swiperRoot) => {
-				const swiper = swiperRoot?.swiper;
-				if (!swiper || swiperRoot.__appYaDisabledSwiper === swiper) return;
-				try {
-					swiper.mousewheel?.disable?.();
-					swiper.keyboard?.disable?.();
-					swiper.allowTouchMove = false;
-					swiper.disable?.();
-				} catch (_) {}
-				swiperRoot.__appYaDisabledSwiper = swiper;
-			};
-			disableSwiper(root);
-			if (root !== vibeWheel) disableSwiper(vibeWheel);
-
-			const wrapper = vibeWheel.querySelector(
-				'[class*="WheelDesktop_wrapper__"], .swiper-wrapper',
-			);
-			const slides = wrapper
-				? Array.from(wrapper.children).filter(
-						(s) =>
-							s.className?.includes("WheelDesktop_slide__") ||
-							s.classList?.contains("swiper-slide"),
-					)
-				: Array.from(root.querySelectorAll('[class*="WheelDesktop_slide__"]'));
-			const seen = new Set();
-			for (const slide of slides) {
-				const identity = getVibeRecommendationIdentity(slide);
-				const duplicate = identity && seen.has(identity);
-				slide.classList.toggle("yandex-vibe-grid-duplicate", Boolean(duplicate));
-				if (identity) seen.add(identity);
-			}
-
-			if (!grid.classList.contains("yandex-vibe-grid-hidden") && !grid.querySelector("[data-appya-vibe-grid-close]")) {
-				const closeBtn = document.createElement("button");
-				closeBtn.type = "button";
-				closeBtn.setAttribute("data-appya-vibe-grid-close", "true");
-				closeBtn.setAttribute("aria-label", "Закрыть рекомендации");
-				closeBtn.title = "Закрыть";
-				closeBtn.className = "yandex-vibe-grid-close";
-				appYa.icons.render(closeBtn, "close");
-				grid.insertBefore(closeBtn, grid.firstChild);
-				closeBtn.addEventListener("click", (e) => {
-					e.preventDefault?.();
-					grid.classList.add("yandex-vibe-grid-hidden");
-					try { localStorage.setItem("appYa_vibe_grid_closed", "true"); } catch {}
-					closeBtn.remove();
-				});
-			}
+			syncStationReset();
+			const grid = wheelRoot();
+			if (!grid) return;
+			const root = grid.querySelector('[class*="WheelDesktop_root__"]') || grid;
+			if (!grid.classList.contains("yandex-vibe-grid")) grid.classList.add("yandex-vibe-grid");
+			if (!root.classList.contains("yandex-vibe-native-scroll")) root.classList.add("yandex-vibe-native-scroll");
+			pauseWheel(root);
+			if (root !== grid) pauseWheel(grid);
 		}
 
-		function readStations() {
-			const root = document.querySelector(".yandex-vibe-grid") ||
-				document.querySelector('[class*="WheelDesktop_root__"]') ||
-				document.querySelector('[class*="VibePage_wheel__"]');
+		function activateStation(root, slide, active) {
+			const choose = () => {
+				if (!active() || slide.isConnected === false) return false;
+				const item = slide.querySelector('[class*="WheelItem_root__"]') ||
+					slide.querySelector('a, button, [role="link"], [role="button"]') || slide;
+				item.click?.();
+				return true;
+			};
+			const swiper = root.swiper || root.querySelector('[class*="WheelDesktop_root__"]')?.swiper;
+			const index = Number.parseInt(slide.getAttribute("data-swiper-slide-index"), 10);
+			if (!swiper?.slideToLoop || swiper.destroyed || !Number.isInteger(index) ||
+				!Number.isInteger(swiper.realIndex) || Math.abs(swiper.realIndex - index) < 3) return choose();
+
+			// A distant native slide consumes the first click to centre itself.
+			// Centre it once, then wait for the new React click handler.
+			const resume = swiper.enabled === false;
+			return (async () => {
+				try {
+					if (resume) swiper.enable?.();
+					swiper.slideToLoop(index, 0);
+					for (let i = 0; i < 18; i++) {
+						await new Promise(resolve => window.requestAnimationFrame(resolve));
+						if (!active() || swiper.destroyed || root.isConnected === false) return false;
+						if (swiper.realIndex === index) {
+							await new Promise(resolve => window.requestAnimationFrame(resolve));
+							return choose();
+						}
+					}
+					return false;
+				} finally {
+					if (resume && !swiper.destroyed) swiper.disable?.();
+				}
+			})();
+		}
+
+		function waveLink() {
+			const group = document.querySelector('[class*="NavbarDesktop_navigationGroup__"]');
+			return group?.querySelector('[data-test-id="NAVBAR_NAVIGATION_ITEM_HOME"]') ||
+				group?.querySelector('a[href="/"], a[href="/home"]') ||
+				group?.querySelector(".yandex-nav-vibe-recs")?.previousElementSibling?.querySelector('a, [role="link"]');
+		}
+
+		async function selectCatalogStation(station, active, visitWave) {
+			if (!active()) return false;
+			if ((!wheelRoot() || window.location?.hash === "#appya/stations") && !visitWave(waveLink())) return false;
+			// The SPA may replace its content asynchronously. Resolve the
+			// requested card against the new wheel, never by its old position.
+			for (let attempt = 0; attempt < 50 && active(); attempt++) {
+				const root = wheelRoot();
+				if (root) {
+					const { stations } = nativeStations(root);
+					const match = (station.id && stations.find(item => item.id === station.id)) ||
+						stations.find(item => item.key === station.key);
+					if (match) return match.activate(active);
+				}
+				await new Promise(resolve => setTimeout(resolve, 100));
+			}
+			return false;
+		}
+
+		function nativeStations(root) {
 			const stations = [];
-			if (!root) return { root, stations };
 			const seen = new Set();
-			for (const slide of root.querySelectorAll('[class*="WheelDesktop_slide__"], [class*="slide__" i], .swiper-slide')) {
-				if (slide.classList.contains("swiper-slide-duplicate") || slide.querySelector('[class*="Shimmer"]')) continue;
-				const identity = getVibeRecommendationIdentity(slide);
-				const titleNode = slide.querySelector('[class*="Title"], [class*="text"], [class*="name"], p, span');
-				const title = (titleNode?.textContent || slide.textContent || "").replace(/\s+/g, " ").trim();
+			for (const slide of root.querySelectorAll(slides)) {
+				if (slide.classList.contains("swiper-slide-duplicate") || slide.querySelector('[class*="Shimmer"]') ||
+					slide.hasAttribute?.("inert")) continue;
+				const item = playerDom.stationItem?.(slide);
+				if (item?.isDisabled || (item?.type && item.type !== "WAVE")) continue;
+				const parts = Array.from(slide.querySelectorAll('[class*="WheelItem_title__"], [class*="WheelItem_description__"]'),
+					node => node.textContent?.trim()).filter(Boolean);
+				const titleNode = !parts.length && slide.querySelector('[class*="Title"], [class*="text"], [class*="name"], p, span');
+				const title = (parts.join(" ") || titleNode?.textContent || slide.textContent || "")
+					.replace(/(в стиле артиста)(?=\S)/i, "$1 ").replace(/\s+/g, " ").trim();
 				const key = title.toLowerCase().replace(/[\s\-_.,!?:;]+/g, " ").trim();
-				if (!key || seen.has(key) || (identity && seen.has(identity))) continue;
+				if (!key || seen.has(key)) continue;
+				const identity = getVibeRecommendationIdentity(slide);
+				if (identity && seen.has(identity)) continue;
 				seen.add(key);
 				if (identity) seen.add(identity);
 				const img = slide.querySelector("img");
 				stations.push({
-					key, title, image: img?.currentSrc || img?.src,
-					icon: slide.querySelector("svg"),
-					activate() { (slide.querySelector('a, button, [role="link"]') || slide).click?.(); },
+					key, title, id: item?.id == null ? null : String(item.id), image: img?.currentSrc || img?.src, index: stations.length,
+					artist: /^(?:в стиле артиста|in the style of)/i.test(title),
+					icon: img ? null : slide.querySelector("svg"),
+					activate: (active = () => true) => activateStation(root, slide, active),
 				});
 			}
 			return { root, stations };
 		}
 
+		function readStations(refresh = false, leavingWave = false) {
+			const root = wheelRoot();
+			if (root && !leavingWave) return nativeStations(root);
+			// A station opened from the Wave may outlive the slides it came
+			// from. Keep scalar identities and resolve the live slide on play.
+			const cards = root && nativeStations(root).stations.map(({ id, key, title, image, artist, icon }) =>
+				({ id, key, title, image, artist, icon: icon?.cloneNode?.(true) }));
+			const items = cards?.length ? cards : playerDom.stationCatalog?.(document, refresh)?.items;
+			const stations = (items || []).map((item, index) => ({
+				...item, index,
+				activate: (active = () => true, visitWave) => selectCatalogStation(item, active, visitWave),
+			}));
+			const canVisit = !stations.length && !["/", "/home"].includes(window.location?.pathname) && waveLink();
+			return { root: null, stations, openWave: canVisit ? () => waveLink()?.click() : null };
+		}
+
 		let closeStations;
 		function openVibeRadioModal() {
-			if (typeof document === "undefined") return;
-			closeVibeRadioModal();
-			closeStations = loadAppYaUI().openStations(readStations, opened => {
-				if (!opened) closeStations = null;
+			if (typeof document === "undefined" || closeStations) return;
+			closeStations = loadAppYaUI().openStations(readStations, (opened, close) => {
+				closeStations = opened ? close : null;
 				syncNavbarVibeRecsItem();
 			});
 		}
@@ -574,29 +691,8 @@
 				) ||
 				items[0];
 
-			if (vibeNavItem && !vibeNavItem.__appYaVibeClickAttached) {
-				vibeNavItem.__appYaVibeClickAttached = true;
-				vibeNavItem.addEventListener("click", () => closeVibeRadioModal());
-			}
-
 			if (!recsNavItem && vibeNavItem) {
-				recsNavItem = createSidebarItem("yandex-nav-vibe-recs", "Рекомендации", renderRecommendationsIcon, () => {
-					const onVibe =
-						Boolean(
-							document.querySelector('[class*="VibePage_root__"]'),
-						) ||
-						(typeof window !== "undefined" &&
-							window.location?.pathname === "/");
-					if (!onVibe) {
-						const vibeLink = vibeNavItem?.querySelector?.("a");
-						if (vibeLink?.click) vibeLink.click();
-						else if (typeof window !== "undefined" && window.location)
-							window.location.pathname = "/";
-						openVibeRadioModal();
-					} else {
-						toggleVibeRadioModal();
-					}
-				});
+				recsNavItem = createSidebarItem("yandex-nav-vibe-recs", "Рекомендации", renderRecommendationsIcon, toggleVibeRadioModal);
 				recsNavItem.setAttribute("data-appya-nav-recs", "true");
 				vibeNavItem.parentNode.insertBefore(
 					recsNavItem,
@@ -608,9 +704,9 @@
 				vibeNavItem.parentNode.insertBefore(recsNavItem, vibeNavItem.nextSibling);
 			}
 			if (recsNavItem) {
-				const isOpen = Boolean(
-					document.querySelector(".yandex-radio-modal-overlay"),
-				);
+				const isOpen = document.documentElement
+					? document.documentElement.getAttribute("data-appya-page") === "stations"
+					: Boolean(document.querySelector(".appya-stations-page"));
 				if (isOpen) {
 					recsNavItem.classList.add("yandex-nav-vibe-recs-active");
 				} else {
@@ -718,8 +814,12 @@
 			observer?.observe(document.body, { childList: true, subtree: true });
 			const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(position) : null;
 			resizeObserver?.observe(submenu);
+			const onScroll = event => {
+				// Scrolling inside the popup never changes its anchor.
+				if (event.target?.contains?.(trigger)) position();
+			};
 			window.addEventListener?.("resize", position);
-			window.addEventListener?.("scroll", position, true);
+			window.addEventListener?.("scroll", onScroll, { capture: true, passive: true });
 
 			activeVibePlaylistMenu = {
 				trigger, menuBtn, parentMenu, submenu,
@@ -727,7 +827,7 @@
 					observer?.disconnect();
 					resizeObserver?.disconnect();
 					window.removeEventListener?.("resize", position);
-					window.removeEventListener?.("scroll", position, true);
+					window.removeEventListener?.("scroll", onScroll, true);
 					parentMenu.removeAttribute("data-appya-vibe-playlist-parent");
 					submenu.removeAttribute("data-appya-vibe-playlist-menu");
 					for (const name of ["left", "top", "max-height"])
@@ -907,7 +1007,7 @@
 			);
 			if (!playlistBtn) {
 				playlistBtn = createVibePlaylistButton(vibePlayer, refBtn);
-				const anchor = dislikeBtn || vibePlayer.querySelector('[class*="VibePlayerbarMeta_root__"]');
+				const anchor = dislikeBtn || vibePlayer.querySelector('[class*="VibePlayerbarMeta_root__"], [class*="VibePlayerbarTimecodeContent_root__"]');
 				if (anchor?.parentNode) anchor.parentNode.insertBefore(playlistBtn, anchor);
 				else vibePlayer.appendChild(playlistBtn);
 			} else if (refBtn) {
@@ -1277,7 +1377,22 @@
 			}
 		}
 
+		// Keep Vue lazy on first load. A restored AppYa route may be the
+		// first URL in a fresh renderer, before its page factory is registered.
+		let lastPath;
+		function syncRoute() {
+			const { pathname, hash } = window.location || {};
+			const active = document.documentElement?.getAttribute?.("data-appya-page");
+			const fromPath = lastPath;
+			const changed = lastPath !== pathname;
+			lastPath = pathname;
+			if (hash === "#appya/stations" && active !== "stations") openVibeRadioModal();
+			else if (hash === "#appya/settings" && active !== "settings") appYa.openSettings?.();
+			else if (active || (fromPath && changed)) loadAppYaUI().syncPage({ fromPath });
+		}
+
 		function syncPlayerUI() {
+			syncRoute();
 			syncTrackRows();
 			syncDesktopPlayer();
 			syncVibePlayer();
@@ -1300,8 +1415,10 @@
 			applyNativeButtonClasses,
 			syncPlayerControl,
 			syncTrackRows,
+			syncListChanges,
 			syncDesktopPlayer,
 			getVibeRecommendationIdentity,
+			readStations,
 			syncVibeRecommendationsGrid,
 			openVibeRadioModal,
 			closeVibeRadioModal,

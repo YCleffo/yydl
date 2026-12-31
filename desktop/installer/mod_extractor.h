@@ -20,7 +20,7 @@
 #include <windows.h>
 #include <stdbool.h>
 
-bool ModFilesMatch(const wchar_t *targetDir);
-bool ExtractModFiles(const wchar_t *targetDir);
+bool ModFilesMatch(const wchar_t *targetDir, bool lite);
+bool ExtractModFiles(const wchar_t *targetDir, bool lite);
 #endif
 #endif

@@ -239,6 +239,11 @@ function initAppYa() {
         });
         app.once("before-quit", recognizer.close);
         const library = createLyricsLibrary(storage.dataDir);
+        ipcMain.handle("appya:lyrics:saved-ids", (event, ids) => {
+            assertTrustedSender(event);
+            const settings = storage.getSettings();
+            return settings.externalLyrics && settings.lyricsAnalysis ? library.existing(ids) : [];
+        });
         ipcMain.handle("appya:lyrics:library", (event, metadata) => {
             assertTrustedSender(event);
             const settings = storage.getSettings();

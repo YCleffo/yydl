@@ -34,23 +34,18 @@ const routes = computed(() => {
         options.push({ value, label: value.slice(10) + " (недоступно)", disabled: true });
     return options;
 });
-const status = computed(() => !account ? "Проверяем вход…" : account.source === "session" ? "Вход через Яндекс Музыку"
-    : account.authorized ? "Вход через AppYa" : "Нет авторизации");
 </script>
 
 <template>
     <div class="appYa-general">
-        <div class="appYa-setting-row appYa-account">
+        <div v-if="authFailed || (account && account.source !== 'session')" class="appYa-setting-row appYa-account">
             <AppIcon name="user" :size="20" />
-            <span class="au-label">{{ authFailed ? "Не удалось проверить вход" : status }}</span>
+            <span class="au-label">{{ authFailed ? "Не удалось проверить вход" : account.authorized ? "Вход через AppYa" : "Нет авторизации" }}</span>
             <AppButton v-if="authFailed" icon="reset" @click="$emit('auth-retry')">Повторить</AppButton>
-            <template v-else-if="account && account.source !== 'session'">
-                <AppButton v-if="account.authorized" id="appya-logout-btn" :disabled="!!busy" :busy="busy === 'logout'"
-                           variant="danger" @click="$emit('action', 'logout')">Выйти из AppYa</AppButton>
-                <AppButton v-else id="appya-login-btn" variant="accent" :disabled="!!busy" :busy="busy === 'login'"
-                           @click="$emit('action', 'login')">Войти</AppButton>
-            </template>
-            <AppIcon v-else-if="account" class="appYa-online" name="check" />
+            <AppButton v-else-if="account.authorized" id="appya-logout-btn" :disabled="!!busy" :busy="busy === 'logout'"
+                       variant="danger" @click="$emit('action', 'logout')">Выйти из AppYa</AppButton>
+            <AppButton v-else id="appya-login-btn" variant="accent" :disabled="!!busy" :busy="busy === 'login'"
+                       @click="$emit('action', 'login')">Войти</AppButton>
         </div>
         <section class="appYa-section">
             <div class="appYa-setting-row">

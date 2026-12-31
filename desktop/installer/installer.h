@@ -25,11 +25,19 @@ typedef struct {
     bool needsClose;
     bool shortcutWarning;
     bool success;
+    bool editionChosen;
+    bool downloadModels;
+    bool modelWarning;
+    volatile LONG skipDownload;
+    DWORD modelBytes;
     const wchar_t *error;
 } InstallerJob;
 
 #define WM_APP_STEP (WM_APP + 1)
 #define WM_APP_RESULT (WM_APP + 2)
+#define WM_APP_DOWNLOAD (WM_APP + 3)
+DWORD MissingModelBytes(const AppYaEnvironment *env);
+bool DownloadModels(InstallerJob *job);
 
 void RunInstallerJob(InstallerJob *job);
 int ShowInstaller(HINSTANCE instance, InstallerJob *job, int show);

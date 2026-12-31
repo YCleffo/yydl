@@ -162,8 +162,8 @@ test("Armenian readings handle digraphs, initials, ligatures, punctuation and mi
     assert.equal(readingOf("Բարև։ Ո՞վ է սա։"), "Барев. Ов э са?");
     assert.equal(readingOf("Ոսկի, ջուր, Ուսում, ՈՒՂԻ"), "Воски, джур, Усум, УГИ");
     assert.equal(readingOf("եւ, և, եվ"), "ев, ев, ев");
-    assert.equal(readingOf("Երևան · live 2026"), "Ереван · live 2026");
-    assert.equal(readingOf("Just a test"), "");
+    assert.equal(readingOf("Երևան · live 2026"), "Ереван · лив 2026");
+    assert.equal(readingOf("Just a test"), "Джаст э тэст");
     const lyrics = { provider: "LRCLIB", lines: [{ text: sentence, fromSec: 3 }, { text: "123", fromSec: 7 }] };
     const displayed = addReadings(lyrics);
     assert.equal(displayed.hasReadings, true);
@@ -172,8 +172,38 @@ test("Armenian readings handle digraphs, initials, ligatures, punctuation and mi
     assert.equal(displayed.lines[1], lyrics.lines[1]);
     assert.equal(lyrics.lines[0].reading, undefined, "do not mutate a catalog response");
     assert.deepEqual(normalizeUpdate({ ...track, lyrics: displayed }).lines, displayed.lines);
-    const plain = { lines: [{ text: "abc", fromSec: 0 }] };
+    const plain = { lines: [{ text: "Проверка", fromSec: 0 }] };
     assert.equal(addReadings(plain), plain);
+});
+
+test("offline pronunciation follows scripts, keeps exact cues and never overwrites supplied readings", () => {
+    for (const [original, reading] of [
+        ["Hello, world!", "Хэллоу, уорлд!"], ["Night", "Найт"], ["Hello, мир!", "Хэллоу, мир!"],
+        ["Hola mundo", "Ола мундо"], ["Bonjour le monde", "Бонжур лё монд"], ["Ciao mondo", "Чао мондо"],
+        ["안녕하세요", "аннёнхасеё"], ["你好", "ни хао"], ["こんにちは", "коннитива"],
+        ["नमस्ते", "намасте"], ["مرحبا", "мархаба"], ["שלום", "шалом"], ["ქართული", "картули"],
+        ["山と海", "яматоуми"], ["Xin chào", "Син чао"], ["Γεια σου", "Я су"], ["Привіт", "Привит"],
+        ["123… 🎧", ""], ["Обычный текст", ""],
+    ]) assert.equal(readingOf(original), reading, original);
+    assert.equal(readingOf("勉強", "ja-Kana"), "бэнкё");
+    assert.equal(readingOf("Dobro veče", "sr_latn"), "Добро вече");
+    const untimed = addReadings({ text: "Hello\nПривет" });
+    assert.equal(untimed.untimed, true);
+    assert.equal(untimed.text, "Hello\nПривет");
+    assert.deepEqual(untimed.lines, [{ text: "Hello", reading: "Хэллоу" }, { text: "Привет" }]);
+    const source = { lines: [
+        { text: "Hello", fromSec: 3, words: [{ text: "Hello", fromSec: 3, toSec: 4 }] },
+        { text: "Тест", fromSec: 6 }, { text: "Hello", fromSec: 10 },
+        { text: "Read", fromSec: 14, reading: "Рид" },
+    ] };
+    const display = addReadings(source);
+    assert.equal(display.lines[0].words, source.lines[0].words);
+    assert.equal(display.lines[1], source.lines[1]);
+    assert.equal(display.lines[3], source.lines[3]);
+    assert.equal(source.lines[0].reading, undefined);
+    const rows = normalizeUpdate({ ...track, lyrics: display }).lines;
+    assert.deepEqual(rows.map(row => row.reading), ["Хэллоу", undefined, "Хэллоу", "Рид"]);
+    assert.deepEqual(rows.map(row => row.fromSec), [3, 6, 10, 14]);
 });
 
 test("Armenian timestamps align across spellings without transferring wrong-language scans", () => {

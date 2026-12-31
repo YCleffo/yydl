@@ -55,7 +55,7 @@
         return allCaps ? reading.toUpperCase() : reading;
     }
 
-    function readingOf(text) {
+    function armenianReading(text) {
         if (!hasArmenian(text)) return "";
         return text.normalize("NFKC").replace(/[^։\n.!?]+։?/gu, sentence => {
             if (!hasArmenian(sentence)) return sentence;
@@ -65,13 +65,45 @@
         });
     }
 
+    // Keep display dictionaries out of main.js and the recognizer worker.
+    function reader() {
+        return !globalThis.__APPYA_NODE_BUNDLE__ && typeof module !== "undefined" && module.exports
+            ? require("./lyrics-reading") : globalThis.appYaReading;
+    }
+    function needsReading(text) {
+        return hasArmenian(text) || reader()?.needsReading(text);
+    }
+    function readingOf(text, language) {
+        if (!text || !needsReading(text)) return "";
+        const engine = reader();
+        const spoken = armenianReading(text) || text;
+        const result = engine?.read(spoken, language || engine.languageOf(text)) || spoken;
+        return result !== text ? result : "";
+    }
+
     function addReadings(lyrics) {
-        if (!lyrics?.lines?.some(line => hasArmenian(line.text))) return lyrics;
+        if (!lyrics) return lyrics;
+        if (!lyrics.lines && typeof lyrics.text === "string" && needsReading(lyrics.text)) {
+            // Display only. Do not schedule analysis or introduce seekable
+            // timestamps just because the wallpaper needs a second row.
+            const lines = lyrics.text.slice(0, 32000).split(/\r\n?|\n/).filter(s => s.trim())
+                .slice(0, 1000).map(text => ({ text: text.slice(0, 500) }));
+            const displayed = addReadings({ ...lyrics, lines, untimed: true });
+            return displayed.hasReadings ? displayed : lyrics;
+        }
+        if (!lyrics.lines?.some(line => line.reading || needsReading(line.text))) return lyrics;
+        const sample = [...new Set(lyrics.lines.map(line => line.text))].join("\n").slice(0, 4096);
+        const language = reader()?.languageOf(sample, lyrics.language);
+        const unique = new Map();
+        let hasReadings = false;
         const lines = lyrics.lines.map(line => {
-            const reading = readingOf(line.text);
-            return reading ? { ...line, reading } : line;
+            if (!unique.has(line.text)) unique.set(line.text, readingOf(line.text, language));
+            const reading = line.reading || unique.get(line.text);
+            if (!reading) return line;
+            hasReadings = true;
+            return line.reading ? line : { ...line, reading };
         });
-        return { ...lyrics, lines, hasReadings: true };
+        return hasReadings ? { ...lyrics, lines, hasReadings } : lyrics;
     }
 
     const api = { hasArmenian, readingOf, addReadings, fromFirstPhrase, estimatedLines };

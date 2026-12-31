@@ -1,5 +1,5 @@
 /* AppYa settings and notifications in the Windows client. */
-.appYa-modal-overlay,
+.appya-settings-page,
 .appYa-toast {
     --ym-spacer-size-xxxs: 0.25rem;
     /* 4px */
@@ -210,17 +210,25 @@ button[aria-label*="Beta "] {
     stroke: currentColor;
 }
 
-/* Toast Notifications - Elevated above bottom player and Vibe recommendation wheel */
+/* Keep short download notices at the bottom of the available player area. */
 .appYa-toast {
     position: fixed;
-    bottom: calc(var(--appya-vibe-wheel-height, 112px) + var(--ym-spacer-size-xxl, 1.5rem));
-    right: var(--ym-spacer-size-xxl, 1.5rem);
-    background: var(--ym-background-color-primary-enabled-popover, #1a1a1a);
-    color: var(--ym-controls-color-primary-text-enabled_variant, #e6e6e6);
-    border: 1px solid var(--ym-controls-color-secondary-outline-enabled_stroke, #4d4d4d);
-    box-shadow: 0 var(--ym-spacer-size-s, 0.625rem) var(--ym-spacer-size-xxl, 1.5rem) var(--ym-shadow-xl, rgba(0, 0, 0, 0.48));
-    padding: var(--ym-spacer-size-m, 0.75rem) var(--ym-spacer-size-xl, 1.25rem);
-    border-radius: var(--ym-radius-size-l, 0.75rem);
+    bottom: max(10px, env(safe-area-inset-bottom));
+    left: 50%;
+    translate: -50% 0;
+    pointer-events: none;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: min(600px, 94vw);
+    white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    color: #f3f3f8;
+    background: var(--appya-float, #1a1b24);
+    box-shadow: var(--appya-edge);
+    border: 0;
+    border-radius: 18px;
+    padding: 10px 16px;
     font-family: var(--ym-font-text, sans-serif);
     font-size: 0.85rem;
     z-index: 9999999;
@@ -230,7 +238,12 @@ button[aria-label*="Beta "] {
     animation: appYaSlideUp 0.2s ease-out;
 }
 
+body:has([class*="CommonLayout_playerBar__"]:not([hidden])):not(:has([class*="FullscreenPlayerDesktop_root__"], [class*="VibePage_root__"])) .appYa-toast {
+    bottom: calc(var(--player-bar-height, 80px) + 8px);
+}
+.appYa-toast-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .appYa-toast-icon {
+    color: var(--appya-gold, #ffda45);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -250,7 +263,7 @@ button[aria-label*="Beta "] {
 }
 
 .appYa-toast.appYa-toast-error {
-    border-color: rgba(239, 68, 68, 0.4) !important;
+    box-shadow: inset 0 0 0 1px #ef444466, var(--appya-edge);
 }
 
 .appYa-settings-fallback {

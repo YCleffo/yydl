@@ -62,6 +62,7 @@ for (const name of [
 	"main.js", "preload.js", "renderer.js", "styles.css", "tinyasr.wasm", "TinyASR-LICENSES.txt", "resources.res", "AppYa.exe.manifest",
 	"lyrics-engine.exe", "lyrics-engine.pdb", "lyrics-worker.js", "wallpaper-host.exe",
 	"resources.rc", "pack-resources.exe", "pack-resources.obj", ...resources.map(r => path.basename(r.packed)),
+	"main.js.pair", "preload.js.pair", "renderer.js.pair", "starter-models.h", "models.obj",
 	"main.obj", "window.obj", "mod_extractor.obj", "patcher.obj", "wallpaper.obj", "wallpaper-lyrics.obj",
 ]) {
 	fs.rmSync(path.join(intermediateDir, name), { force: true });

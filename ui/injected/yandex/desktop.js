@@ -16,7 +16,12 @@
         icon.className = "appYa-toast-icon";
         icon.setAttribute("aria-hidden", "true");
         icon.innerHTML = error ? ICONS.warning : ICONS.music;
-        toast.insertBefore(icon, toast.firstChild);
+        const text = document.createElement("span");
+        text.className = "appYa-toast-text";
+        text.textContent = message;
+        toast.textContent = "";
+        toast.appendChild(icon);
+        toast.appendChild(text);
     }
 
     const isValidHeaderContainer = (el) => {
@@ -117,10 +122,10 @@
                 }
             }
 
-            const isModalOpen = Boolean(
-                document.querySelector(".appYa-modal-overlay"),
-            );
-            if (isModalOpen) {
+            const isOpen = document.documentElement
+                ? document.documentElement.getAttribute("data-appya-page") === "settings"
+                : Boolean(document.querySelector(".appya-settings-page"));
+            if (isOpen) {
                 settingsNavItem.classList.add("appYa-nav-settings-active");
                 settingsNavItem.setAttribute("aria-current", "page");
             } else {

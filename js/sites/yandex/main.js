@@ -95,6 +95,9 @@
 				globalThis.appYaCore.startSiteRuntime({
 					root: rootNode,
 					adapter: {
+						syncChanges(records) {
+							if (!playerUI.syncListChanges(records)) scheduleUiSync();
+						},
 						syncUi({ routeChanged }) {
 							if (routeChanged) parsePage();
 							scheduleUiSync();

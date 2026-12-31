@@ -1530,14 +1530,19 @@ bool RestoreAsarBackup(const AppYaEnvironment *env) {
     return true;
 }
 
-static void ReadStateVersion(const char *json, const char *key, wchar_t *out) {
+static const char *StateString(const char *json, const char *key) {
     const char *value = strstr(json, key);
-    if (!value) return;
+    if (!value) return NULL;
     value += strlen(key);
     value += strspn(value, " \r\n\t");
-    if (*value++ != ':') return;
+    if (*value++ != ':') return NULL;
     value += strspn(value, " \r\n\t");
-    if (*value++ != '"') return;
+    return *value == '"' ? value + 1 : NULL;
+}
+
+static void ReadStateVersion(const char *json, const char *key, wchar_t *out) {
+    const char *value = StateString(json, key);
+    if (!value) return;
     size_t length = strspn(value, "0123456789abcdefABCDEF.");
     if (!length || length >= VERSION_STR_LEN || value[length] != '"') return;
     for (size_t i = 0; i < length; ++i) out[i] = value[i];
@@ -1560,6 +1565,10 @@ bool LoadState(AppYaEnvironment *env) {
     ReadStateVersion(buffer, "\"appVersion\"", stateAppVerW);
     ReadStateVersion(buffer, "\"modVersion\"", env->modVersion);
     ReadStateVersion(buffer, "\"modBuild\"", env->modBuild);
+    const char *edition = StateString(buffer, "\"edition\"");
+    env->installedEdition[0] = 0;
+    if (edition && !strncmp(edition, "lite\"", 5)) wcscpy_s(env->installedEdition, VERSION_STR_LEN, L"lite");
+    if (edition && !strncmp(edition, "full\"", 5)) wcscpy_s(env->installedEdition, VERSION_STR_LEN, L"full");
 
     // If actual detected disk version is known and does NOT match state, an update occurred!
     // Actual disk state takes precedence over old state (Requirement 4).
@@ -1670,11 +1679,12 @@ bool SaveStateAtomic(const AppYaEnvironment *env) {
         "  \"installedAtEpoch\": %lld,\n"
         "  \"modVersion\": \"" APPYA_VERSION "\",\n"
         "  \"modBuild\": \"" APPYA_BUILD "\",\n"
+        "  \"edition\": \"%s\",\n"
         "  \"patchStrategy\": \"index.js-bootstrap-v1\"\n"
         "}\n",
         escExe, escRes, escVer,
         env->originalSha256, env->patchedSha256, escBackup,
-        timeBuf, (long long)now);
+        timeBuf, (long long)now, env->lite ? "lite" : "full");
 
     bool ok = len > 0 && fwrite(jsonBuf, 1, len, f) == (size_t)len && fflush(f) == 0;
     if (fclose(f) != 0) ok = false;

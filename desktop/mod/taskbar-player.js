@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-    const { controls, enabled, findControls } = typeof module !== "undefined" && module.exports
+    const { controls, enabled, findControls, findTrackRow, playerSelector } = typeof module !== "undefined" && module.exports
         ? require("../../js/sites/yandex/player-dom.js") : globalThis.appYaYandexDom;
 
     function observeTaskbar(bridge, doc) {
@@ -26,15 +26,24 @@
             if (enabled(button)) button.click();
         });
 
-        const observer = new MutationObserver((changes) => {
-            for (const change of changes) {
-                if (change.target.matches?.(controls) ||
-                    [...change.addedNodes, ...change.removedNodes].some((node) =>
-                        node.matches?.(controls) || node.querySelector?.(controls))) {
-                    update();
-                    break;
+        // Virtualized rows share the player's PLAY_BUTTON and PAUSE_BUTTON.
+        // Outside the player only a mounted or removed bar can change the taskbar.
+        function affectsPlayer({ target, type, addedNodes, removedNodes }) {
+            if (type === "attributes") {
+                return target.matches(controls) && target.closest(playerSelector) && !findTrackRow(target);
+            }
+            if (findTrackRow(target)) return false;
+            const selector = target.closest(playerSelector) ? controls : playerSelector;
+            for (const nodes of [addedNodes, removedNodes]) {
+                for (const node of nodes) {
+                    if (node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))) return true;
                 }
             }
+            return false;
+        }
+
+        const observer = new MutationObserver((changes) => {
+            if (changes.some(affectsPlayer)) update();
         });
         observer.observe(doc.documentElement, {
             subtree: true,

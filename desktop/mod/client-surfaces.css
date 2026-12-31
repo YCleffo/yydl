@@ -1,0 +1,166 @@
+/* Shared surfaces in the desktop client. Target CSS module names, never
+   build hashes, route strings, row indices or the order of native buttons. */
+:root {
+    --appya-window: #0b0c11;
+    --appya-page: #101116;
+    --appya-player-surface: #171820;
+    --appya-card: #1c1e28;
+    --appya-hover: #ffffff0e;
+    --appya-line: #ffffff14;
+    --appya-muted: #b0b2c1;
+    --appya-current: #ffda4513;
+}
+
+/* Desktop page shell, collection, artists, albums, podcasts and search. */
+[class*="DefaultLayout_root__"]:not([class*="DefaultLayout_rootNewVibe__"]) {
+    background-color: var(--appya-window);
+    --ym-background-color-primary-enabled-basic: var(--appya-window);
+    --ym-background-color-primary-enabled-content: var(--appya-page);
+    --ym-background-color-primary-enabled-popover: var(--appya-card);
+    --ym-layout-background-color: var(--appya-page);
+    --ym-controls-color-primary-default-enabled: var(--appya-gold);
+    --ym-controls-color-primary-outline-selected_stroke: var(--appya-gold);
+    --ym-surface-color-primary-enabled-list: var(--appya-hover);
+
+    & [class*="Content_main__"]:not([class*="Content_main_newVibe__"]) {
+        background-color: var(--appya-page);
+        box-shadow: inset 0 0 0 1px var(--appya-line);
+    }
+    /* A fixed colour fade avoids resampling all artwork behind a moving header. */
+    & [class*="StickyHeader_backdrop__"] {
+        backdrop-filter: none;
+        background: linear-gradient(var(--appya-page) 0 44%, transparent 51%);
+    }
+    & :is([class*="AlbumCard_root__"], [class*="TrackCard_root__"], [class*="PlaylistCard_root__"],
+        [class*="ArtistCard_root__"], [class*="CreatePlaylistCard_root__"]) {
+        border-radius: 21px;
+        --ym-radius-size-m: 15px;
+        --ym-radius-size-l: 19px;
+        &:hover { background-color: var(--appya-hover); }
+    }
+    & :is([class*="AlbumCard_cover"], [class*="TrackCard_cover"], [class*="PlaylistCard_cover"]) {
+        border-radius: 19px;
+    }
+    & :is([class*="PageHeaderCover_coverImage__"], [class*="PageHeaderPlaylistCover_coverImage__"],
+        [class*="PageHeaderPlaylistCover_coverButton__"]) { border-radius: 22px; }
+    & [class*="PageHeaderArtist_root__"] [class*="PageHeaderCover_coverImage__"],
+    & :is([class*="ArtistCard_image__"], [class*="ArtistCard_cover__"]) { border-radius: 50%; }
+
+    & :is([class*="PageHeaderBase_controls__"], [class*="PageHeaderPlaylist_controls__"],
+        [class*="PageHeaderArtist_controls__"], [class*="CommonHeader_leftBlock__"]) button {
+        border-radius: 28px;
+    }
+    & :is([class*="HeaderTabs_tab__"], [class*="SearchPage_tab__"], [class*="Tab_root__"],
+        [class*="PlaylistFilter_root__"]) {
+        border-radius: 24px;
+        background-color: var(--appya-hover);
+        color: #dddfe9;
+        &:hover { background-color: #ffffff16; }
+        &:is([aria-selected="true"], [aria-pressed="true"], [class*="_selected__"]) {
+            color: var(--appya-gold);
+            background-color: var(--appya-current);
+            border-color: transparent;
+            box-shadow: inset 0 0 0 1px #ffda4552;
+        }
+    }
+    & :is([class*="SearchPage_input__"], [class*="SearchPlaylistInput_content__"],
+        [class*="AnimatedSearchInput_searchInputContent__"]) {
+        border-radius: 20px;
+        --ym-controls-color-secondary-default-enabled: var(--appya-hover);
+        --ym-controls-color-secondary-outline-enabled_stroke: #ffffff24;
+        --ym-controls-color-primary-outline-focused_stroke: var(--appya-gold);
+    }
+    & :is([class*="SettingsListButtonItem_root__"], [class*="SettingsListToggleItem_root__"]) {
+        border-radius: 18px;
+        background-color: #ffffff05;
+        &:hover { background-color: var(--appya-hover); }
+        & :is([class*="_description__"], [class*="_icon__"]) { color: var(--appya-muted); }
+    }
+}
+
+/* Fullscreen queue and track detail. Keep the artist artwork intact. The
+   same colour drives the queue's two built-in fades and its backing layer. */
+[class*="FullscreenPlayerDesktop_root__"] {
+    --player-average-color-background: var(--appya-window) !important;
+    --ym-background-color-primary-enabled-player: var(--appya-window);
+    --ym-controls-color-primary-default-enabled: var(--appya-gold);
+    --ym-controls-color-secondary-card-enabled: #161720d9;
+    --ym-controls-color-secondary-card-hovered: #303340;
+    background: var(--appya-window) !important;
+    color: #fafaff;
+    & [class*="FullscreenPlayerDesktopContent_root__"] {
+        background: radial-gradient(ellipse 47% 70% at 23% 42%, #212432 0%, transparent 95%);
+    }
+    & [class*="FullscreenPlayerDesktopPoster_root__"] {
+        border-radius: 25px;
+        overflow: hidden;
+        box-shadow: 0 18px 52px #0009, 0 0 0 1px #ffffff18;
+    }
+    & [class*="FullscreenPlayerDesktopPoster_cover__"] { border-radius: 25px; }
+    & [class*="FullscreenPlayerDesktopControls_root__"] {
+        background: linear-gradient(180deg, #05060c6b, #05060c22 45%, #05060c9e);
+        & button { border-radius: 50%; }
+    }
+    & [class*="FullscreenPlayerDesktop_closeButton__"] {
+        color: #edeef8;
+        background: var(--appya-card);
+        box-shadow: var(--appya-edge);
+        backdrop-filter: none;
+        &:hover { background: #303340; }
+    }
+    & [class*="FullscreenPlayerDesktopContent_artists__"] { color: var(--appya-muted); }
+    & [class*="PlayQueue_root__"] {
+        --player-average-color-background: var(--appya-window) !important;
+        --ym-surface-color-primary-enabled-list: var(--appya-hover);
+        & [class*="PlayQueueTitle_subTitle__"] { color: var(--appya-muted); }
+        & [class*="PlayQueueNowPlayingBlock_root__"] [class*="PlayQueueTitle_subTitle__"] { color: var(--appya-gold); }
+    }
+}
+:is([class*="FullscreenPlayerDesktop_root__"], [class*="Content_main__"]) {
+    & :is([class*="CommonTrack_root__"], [class*="HorizontalCardContainer_root__"]) {
+        border-radius: 14px;
+        & img { border-radius: 10px; }
+    }
+    & [class*="CommonTrack_root__"]:hover { background-color: var(--appya-hover); }
+    & [class*="CommonTrack_root_current__"], & [class*="PlayQueueNowPlayingBlock_track__"] {
+        background-color: var(--appya-current);
+        border-radius: 14px;
+        box-shadow: inset 0 0 0 1px #ffda4524;
+    }
+    & [class*="CommonControlsBar_duration__"] { font-variant-numeric: tabular-nums; }
+}
+
+/* Native menu portals and reading dialogs. No positioning, animation or
+   size overrides on virtual lists, draggable rows or their viewports. */
+:is([role="menu"][class*="_menu_"], [class*="ContextSubMenuAddToPlaylist_menuContent__"],
+    [class*="ContextMenuAddTracksToPlaylistItem_menuContent__"]) {
+    --ym-background-color-primary-enabled-menu: var(--appya-card);
+    --ym-surface-color-primary-enabled-list: #ffffff12;
+    --ym-controls-color-secondary-text-enabled_variant: #dcdee9;
+    backdrop-filter: none !important;
+    & :is([role="menuitem"], [role="menuitemcheckbox"], [class*="ContextMenuPlaylistItem_root__"]) {
+        border-radius: 12px;
+        &:is(:hover, [data-active-item], :focus-visible) { background-color: #ffffff12; }
+    }
+    & [class*="PlaylistSelectionMenuContent_searchField__"] { border-radius: 18px; }
+}
+:is([class*="TrackModal_root__"], [class*="ArtistAboutModal_root__"], [class*="TrackAboutModalDesktop_root__"],
+    [class*="ShortcutsModal_root__"], [class*="AboutAppModal_root__"], [class*="ReleaseNotesModal_root__"]) {
+    --ym-background-color-primary-enabled-popover: var(--appya-player-surface);
+    --ym-controls-color-primary-default-enabled: var(--appya-gold);
+    background-color: var(--appya-player-surface);
+    border-radius: 25px;
+    box-shadow: var(--appya-edge);
+}
+[class*="NotificationsInitializer_notificationContainer__"] {
+    inset-block: auto 12px !important;
+}
+[class*="BaseNotification_root__"] {
+    background: var(--appya-float);
+    border-radius: 18px;
+    box-shadow: var(--appya-edge);
+    color: #fafaff;
+}
+@media (prefers-reduced-motion: reduce) {
+    [class*="PlayQueue_root__"] [class*="_animatedContent__"] { animation: none; }
+}

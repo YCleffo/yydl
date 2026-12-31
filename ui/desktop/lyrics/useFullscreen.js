@@ -10,7 +10,8 @@ export function useFullscreen(doc, host, onOpen, fallback) {
     const content = shallowRef(null);
     const controls = shallowRef(null);
     const requested = ref(false);
-    const visible = computed(() => requested.value && !!content.value);
+    const folding = shallowRef(null);
+    const visible = computed(() => requested.value && !!content.value && !folding.value);
     const model = () => host.fullscreen?.();
     let deadline = 0;
     let pending;
@@ -55,11 +56,13 @@ export function useFullscreen(doc, host, onOpen, fallback) {
 
     function detach() {
         const root = content.value;
+        folding.value = null;
         root?.removeEventListener("click", onNativeClick, true);
         if (root?.hasAttribute("data-appya-split")) root.removeAttribute("data-appya-split");
     }
 
     function hide() {
+        folding.value = null;
         requested.value = false;
         deadline = 0;
         clearTimeout(pending);
@@ -67,7 +70,29 @@ export function useFullscreen(doc, host, onOpen, fallback) {
     }
 
     function toggle() {
-        if (requested.value) return hide();
+        if (folding.value) {
+            for (const animation of folding.value) animation.reverse();
+            folding.value = null;
+            return;
+        }
+        if (requested.value) {
+            // Keep the same strip, manual scroll position and current line
+            // until the return trip finishes. No timer or cloned DOM.
+            const trip = [];
+            for (const child of content.value?.children || []) {
+                for (const animation of child.getAnimations?.() || []) {
+                    if (animation.animationName === "appYaLyricsEnter" || animation.animationName === "appYaPosterEnter")
+                        trip.push(animation);
+                }
+            }
+            if (!trip.length) return hide();
+            folding.value = trip;
+            for (const animation of trip) animation.reverse();
+            Promise.allSettled(trip.map(animation => animation.finished)).then(() => {
+                if (folding.value === trip) hide();
+            });
+            return;
+        }
         const fullscreen = model();
         if (fullscreen?.isPlayQueueMode) fullscreen.hidePlayQueue?.();
         if (fullscreen?.isSyncLyricsMode) fullscreen.hideSyncLyrics?.();
@@ -108,5 +133,5 @@ export function useFullscreen(doc, host, onOpen, fallback) {
     }
 
     onBeforeUnmount(() => { hide(); detach(); });
-    return { content, controls, visible, requested, sync, toggle, finish };
+    return { content, controls, visible, requested, folding, sync, toggle, finish };
 }

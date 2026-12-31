@@ -15,6 +15,12 @@ describe("Universal Native Download UI Tests", () => {
 	let downloadProgress;
 	let notifyDocumentMutation;
 
+	function pressWindowKey(key) {
+		const event = Object.assign(new Event("keydown", { cancelable: true }), { key });
+		for (const listener of [...window._listeners.keydown]) listener(event);
+		assert.equal(event.defaultPrevented, true);
+	}
+
 	beforeEach(() => {
 		dispatchedEvents = [];
 		downloadProgress = null;
@@ -809,76 +815,29 @@ describe("Universal Native Download UI Tests", () => {
 
 		appYa.syncVibeRecommendationsGrid();
 
-		// Slide 1 is first: NOT hidden
-		assert.equal(
-			slide1.classList.contains("yandex-vibe-grid-duplicate"),
-			false,
-			"First unique href slide must NOT be duplicate",
-		);
-		// Slide 2 has same href: IS hidden
-		assert.equal(
-			slide2.classList.contains("yandex-vibe-grid-duplicate"),
-			true,
-			"Second duplicate href slide must receive duplicate class",
-		);
-
-		// Slide 3 is unique: NOT hidden
-		assert.equal(
-			slide3.classList.contains("yandex-vibe-grid-duplicate"),
-			false,
-			"Unique track slide must NOT be duplicate",
-		);
-
-		// Slide 4 is first with swiper index 5: NOT hidden
-		assert.equal(
-			slide4.classList.contains("yandex-vibe-grid-duplicate"),
-			false,
-			"First swiper index slide must NOT be duplicate",
-		);
-		// Slide 5 has same swiper index: IS hidden
-		assert.equal(
-			slide5.classList.contains("yandex-vibe-grid-duplicate"),
-			true,
-			"Second swiper index slide must receive duplicate class",
-		);
-
-		// Slide 6 is shimmer, should not have duplicate class
-		assert.equal(
-			slide6.classList.contains("yandex-vibe-grid-duplicate"),
-			false,
-			"Shimmer slide is not tagged as duplicate",
-		);
+		[slide1, slide2, slide3, slide4, slide5, slide6].forEach((node, i) => {
+			const title = new MockElement("SPAN");
+			title.textContent = "Item " + i;
+			node.appendChild(title);
+		});
+		assert.deepEqual(appYa.readStations().stations.map(item => item.title), ["Item 0", "Item 2", "Item 3"]);
 	});
 
-	test("A formerly visible Vibe grid can still be closed without an invisible reopen button", async () => {
-		localStorage.setItem("appYa_vibe_grid_closed", "false");
-		const renderer = require.resolve("../mod/renderer.js");
-		delete require.cache[renderer];
-		delete window.__APPYA_DESKTOP_INITIALIZED__;
-		appYa = require(renderer);
-
-		const vibePage = new MockElement("DIV", { className: "VibePage_root__close_test" });
-		const root = new MockElement("SECTION", { className: "VibePage_wheel__close_test" });
-		vibePage.appendChild(root);
-		document.body.appendChild(vibePage);
-
-		appYa.syncVibeRecommendationsGrid();
-		const close = root.querySelector("[data-appya-vibe-grid-close]");
-		assert.match(close.innerHTML, /<svg/);
-		appYa.syncVibeRecommendationsGrid();
-		assert.equal(root.querySelectorAll("[data-appya-vibe-grid-close]").length, 1);
-		await close.click();
-		assert.ok(root.classList.contains("yandex-vibe-grid-hidden"));
-		assert.equal(localStorage.getItem("appYa_vibe_grid_closed"), "true");
+	test("Hidden stations stay idle until opened regardless of the old grid setting", () => {
+		localStorage.setItem("appYa_vibe_grid_closed", "true");
+		const root = new MockElement("SECTION", { className: "VibePage_wheel__wheel" });
+		document.body.appendChild(root);
+		const slide = new MockElement("DIV", { className: "WheelDesktop_slide__1" });
+		slide.textContent = "Любимое";
+		root.appendChild(slide);
+		let lookups = 0;
+		const read = slide.querySelector.bind(slide);
+		slide.querySelector = key => { lookups++; return read(key); };
+		for (let i = 0; i < 20; i++) appYa.syncVibeRecommendationsGrid();
+		assert.equal(lookups, 0);
 		assert.equal(root.querySelector("[data-appya-vibe-grid-close]"), null);
-		assert.equal(vibePage.querySelector("[data-appya-vibe-grid-reopen]"), null);
-
-		const remounted = new MockElement("SECTION", { className: "VibePage_wheel__remount" });
-		root.remove();
-		vibePage.appendChild(remounted);
-		appYa.syncVibeRecommendationsGrid();
-		assert.ok(remounted.classList.contains("yandex-vibe-grid-hidden"));
-		assert.equal(remounted.querySelector("[data-appya-vibe-grid-close]"), null);
+		assert.equal(appYa.readStations().stations.length, 1);
+		assert.ok(lookups > 0);
 	});
 
 	test("Regression 16-17: No wheel-to-horizontal conversion and standard vertical scroll", () => {
@@ -929,12 +888,8 @@ describe("Universal Native Download UI Tests", () => {
 			"Must contain VibePage_wheel__ rule",
 		);
 		assert.ok(
-			content.includes('[class*="WheelDesktopItemShimmer_root__"]'),
-			"Must target WheelDesktopItemShimmer_root__",
-		);
-		assert.ok(
-			content.includes("display: none !important"),
-			"Must hide skeleton shimmer slide",
+			!content.includes("yandex-vibe-grid-duplicate"),
+			"Do not recreate the hidden grid"
 		);
 	});
 
@@ -1094,31 +1049,11 @@ describe("Universal Native Download UI Tests", () => {
 			"Canvas element must visually cover entire space",
 		);
 
-		// 2. Wheel Grid layout assertions
-		assert.ok(
-			content.includes("display: grid !important;"),
-			"Wheel wrapper must enforce display: grid",
-		);
-		assert.ok(
-			content.includes("grid-template-columns:"),
-			"Wheel wrapper must enforce grid-template-columns",
-		);
-		assert.ok(
-			content.includes("overflow-y: auto !important;"),
-			"Wheel must enforce overflow-y: auto",
-		);
-		assert.ok(
-			content.includes("transform: none !important;"),
-			"Transforms must be reset on wheel wrapper and slides",
-		);
-		assert.ok(
-			content.includes("opacity: 1 !important;"),
-			"Opacity must be reset to 1 on slides",
-		);
-		assert.ok(
-			content.includes('[class*="WheelDesktopItemShimmer_root__"]'),
-			"Skeleton shimmer must be targeted and hidden in wheel",
-		);
+		const pages = fs.readFileSync(path.resolve(__dirname, "../../ui/yandex/pages.css"), "utf-8");
+		assert.match(pages, /\.appya-station-grid\s*\{[^}]*display: grid/);
+		assert.match(pages, /\.appya-station-grid\s*\{[^}]*grid-template-columns/);
+		assert.match(content, /\.yandex-vibe-grid\s*\{[^}]*pointer-events: none/);
+		assert.doesNotMatch(content, /\.yandex-vibe-grid\s+\.swiper-wrapper/);
 	});
 
 	test("The renderer syncs the Vibe recommendations through its UI coordinator", () => {
@@ -1226,7 +1161,7 @@ describe("Universal Native Download UI Tests", () => {
 		assert.equal(downloadBtns.length, 1, "Exactly 1 download button");
 	});
 
-	test("Vibe Radio Modal: opens 3-column modal with deduplicated stations and dispatches click", () => {
+	test("Vibe stations page: opens 3-column modal with deduplicated stations and dispatches click", () => {
 		const wheelRoot = new MockElement("DIV", {
 			className: "WheelDesktop_root__modal_test",
 		});
@@ -1280,10 +1215,10 @@ describe("Universal Native Download UI Tests", () => {
 		// Open modal
 		appYa.openVibeRadioModal();
 
-		const overlay = document.querySelector(".yandex-radio-modal-overlay");
+		const overlay = document.querySelector(".appya-stations-page");
 		assert.ok(overlay, "Radio modal overlay must be rendered");
 
-		const grid = overlay.querySelector(".yandex-radio-modal-grid");
+		const grid = overlay.querySelector(".appya-stations-scroll");
 		assert.ok(grid, "Radio modal grid must exist");
 
 		const items = grid.querySelectorAll(".yandex-radio-item");
@@ -1301,13 +1236,13 @@ describe("Universal Native Download UI Tests", () => {
 			"Native slide item click must be dispatched",
 		);
 		assert.equal(
-			document.querySelector(".yandex-radio-modal-overlay"),
+			document.querySelector(".appya-stations-page"),
 			null,
 			"Modal overlay must be removed after selection",
 		);
 	});
 
-	test("Vibe Radio Modal: Navbar recommendations button navigates to main page when on another page", async () => {
+	test("Opening recommendations preserves /collection and its player", async () => {
 		const navGroup = new MockElement("UL", {
 			className: "NavbarDesktop_navigationGroup__test",
 		});
@@ -1349,24 +1284,20 @@ describe("Universal Native Download UI Tests", () => {
 		// Click recommendations item while on /collection
 		await recsItem.click();
 
-		assert.equal(
-			vibeLinkClicked,
-			true,
-			"Clicking recommendations while outside main page must trigger navigation to main page",
-		);
+		assert.equal(vibeLinkClicked, false, "Browsing stations must keep the native player mounted");
+		assert.equal(global.window.location.pathname, "/collection");
 
-		const modal = document.querySelector(".yandex-radio-modal-overlay");
+		const modal = document.querySelector(".appya-stations-page");
 		assert.ok(modal, "Radio modal overlay must be opened immediately");
 		assert.ok(
 			recsItem.classList.contains("yandex-nav-vibe-recs-active"),
 			"Navbar item should have active class when modal is open",
 		);
 
-		// Clean up
-		const closeBtn = modal.querySelector(".yandex-radio-modal-close");
-		if (closeBtn) closeBtn.click();
+		assert.equal(modal.querySelector(".appya-page-head").querySelector("button"), null);
+		pressWindowKey("BrowserBack");
 		assert.equal(
-			document.querySelector(".yandex-radio-modal-overlay"),
+			document.querySelector(".appya-stations-page"),
 			null,
 		);
 		assert.equal(
@@ -1376,17 +1307,17 @@ describe("Universal Native Download UI Tests", () => {
 		);
 	});
 
-	test("Vibe Radio Modal: Dynamic population when slides arrive after route transition", async () => {
+	test("Vibe stations page: Dynamic population when slides arrive after route transition", async () => {
 		document.body.innerHTML = "";
 		// Open modal when no stations are in DOM yet
 		appYa.openVibeRadioModal();
 
-		const modal = document.querySelector(".yandex-radio-modal-overlay");
+		const modal = document.querySelector(".appya-stations-page");
 		assert.ok(modal, "Radio modal must be open");
 
-		const grid = modal.querySelector(".yandex-radio-modal-grid");
+		const grid = modal.querySelector(".appya-stations-scroll");
 		assert.ok(
-			grid.querySelector(".yandex-radio-modal-empty"),
+			grid.querySelector(".appya-stations-empty"),
 			"Loading state must be present when stations are not yet mounted",
 		);
 		assert.match(grid.textContent, /Загрузка станций/);
@@ -1423,39 +1354,33 @@ describe("Universal Native Download UI Tests", () => {
 		const items = document.querySelectorAll(".yandex-radio-item");
 		assert.equal(items.length, 2, "Items must be populated dynamically");
 		assert.equal(
-			grid.querySelector(".yandex-radio-modal-empty"),
+			grid.querySelector(".appya-stations-empty"),
 			null,
 			"Loading state must be cleared after population",
 		);
 
-		const closeBtn = modal.querySelector(".yandex-radio-modal-close");
-		if (closeBtn) closeBtn.click();
+		pressWindowKey("Escape");
+		assert.equal(document.querySelector(".appya-stations-page"), null);
 	});
 
-	test("Missing native stations show an empty state and leave no stale modal listeners", async () => {
-		let tick;
-		const realInterval = global.setInterval;
-		const realClear = global.clearInterval;
-		global.setInterval = (fn) => { tick = fn; return 1; };
-		global.clearInterval = () => {};
+	test("Missing stations show an empty page and leave no stale listeners", async t => {
+		t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 		const unrelated = new MockElement("DIV", { className: "swiper-slide" });
 		unrelated.textContent = "Карточка с другой страницы";
 		document.body.appendChild(unrelated);
 		const initialKeyListeners = window._listeners.keydown?.length ?? 0;
 		try {
 			appYa.openVibeRadioModal();
-			for (let i = 0; i < 50; i++) tick();
+			t.mock.timers.tick(5100);
 			await Promise.resolve();
 			assert.equal(document.querySelectorAll(".yandex-radio-item").length, 0);
-			assert.match(document.querySelector(".yandex-radio-modal-empty").textContent, /Станции не загрузились/);
+			assert.match(document.querySelector(".appya-stations-empty").textContent, /Станции пока недоступны/);
 			assert.equal(window._listeners.keydown.length, initialKeyListeners + 1);
 			appYa.closeVibeRadioModal();
 			assert.equal(window._listeners.keydown.length, initialKeyListeners);
-			assert.equal(document.querySelector(".yandex-radio-modal-overlay"), null);
+			assert.equal(document.querySelector(".appya-stations-page"), null);
 		} finally {
 			appYa.closeVibeRadioModal();
-			global.setInterval = realInterval;
-			global.clearInterval = realClear;
 		}
 	});
 
@@ -1471,12 +1396,10 @@ describe("Universal Native Download UI Tests", () => {
 		global.loadAppYaUI = () => ({
 			openSettings({ bridge, sync }) {
 				assert.equal(bridge, global.window.appYaDesktop);
-				const root = new MockElement("DIV", { className: "appYa-modal-overlay" });
-				const close = new MockElement("BUTTON", { className: "appYa-modal-close" });
-				close.addEventListener("click", () => { root.remove(); sync(); });
-				root.appendChild(close);
+				const root = new MockElement("DIV", { className: "appya-settings-page" });
 				document.body.appendChild(root);
-				sync();
+				sync(true);
+				return () => { root.remove(); sync(false); };
 			},
 		});
 
@@ -1534,7 +1457,7 @@ describe("Universal Native Download UI Tests", () => {
 		// Click to open modal
 		await settingsItem.click();
 
-		const modal = document.querySelector(".appYa-modal-overlay");
+		const modal = document.querySelector(".appya-settings-page");
 		assert.ok(modal, "Settings modal must be opened");
 		assert.ok(
 			settingsItem.classList.contains("appYa-nav-settings-active"),
@@ -1546,11 +1469,10 @@ describe("Universal Native Download UI Tests", () => {
 			"aria-current must be page when modal is open",
 		);
 
-		// Close modal
-		const closeBtn = modal.querySelector(".appYa-modal-close");
-		if (closeBtn) closeBtn.click();
+		// A second click on the sidebar item returns to the player.
+		await settingsItem.click();
 
-		assert.equal(document.querySelector(".appYa-modal-overlay"), null);
+		assert.equal(document.querySelector(".appya-settings-page"), null);
 		assert.equal(
 			settingsItem.classList.contains("appYa-nav-settings-active"),
 			false,
@@ -1737,6 +1659,24 @@ describe("Universal Native Download UI Tests", () => {
 			"Clicking equalizer button must toggle equalizer modal",
 		);
 	});
+});
+
+test("Virtual track rows and playlist submenu updates leave unrelated rows alone", () => {
+	const { document, one } = embedded.mount({}, '<main></main><div class="ContextMenuPlaylistsList_virtualPlaylistList__test"></div>');
+	const player = globalThis.createYandexPlayerUI({ renderTrackDownloadButton: button => {
+		assert.equal(button.dataset.appyaTrackId, "200");
+	} });
+	const main = one("main");
+	main.innerHTML = [100, 200].map(id =>
+		'<div class="CommonTrack_root__demo" data-track-id="' + id + '">' +
+		'<div class="CommonControlsBar_controls__test"><button data-appya-download="track"></button></div></div>').join("");
+	const rows = Array.from(main.children);
+	assert.equal(player.syncListChanges([{ target: main, addedNodes: [rows[1]], removedNodes: [] }]), true);
+	assert.equal(main.querySelector("button").dataset.appyaTrackId, undefined);
+	assert.equal(rows[1].querySelector("button").dataset.appyaTrackId, "200");
+	assert.equal(player.syncListChanges([{ target: one("[class*=virtualPlaylistList]"),
+		addedNodes: [document.createElement("button")], removedNodes: [] }]), true);
+	assert.equal(player.syncListChanges([{ target: main, addedNodes: [document.createElement("header")], removedNodes: [] }]), false);
 });
 
 test("Space and taskbar ignore row controls and aria-disabled player toggles", t => {

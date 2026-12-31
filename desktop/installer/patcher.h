@@ -45,6 +45,7 @@ typedef struct {
 typedef struct {
     wchar_t customFixtureDir[MAX_PATH];
     wchar_t customAppyaDir[MAX_PATH];
+    bool lite; // Preserve the selected edition across repeated client scans.
 
     wchar_t appyaDir[MAX_PATH];
     wchar_t yandexDir[MAX_PATH];
@@ -59,6 +60,7 @@ typedef struct {
     wchar_t appVersion[VERSION_STR_LEN];
     wchar_t modVersion[VERSION_STR_LEN];
     wchar_t modBuild[VERSION_STR_LEN];
+    wchar_t installedEdition[VERSION_STR_LEN];
     bool clientUpdated;
     char originalSha256[SHA256_HEX_LEN];
     char currentSha256[SHA256_HEX_LEN];

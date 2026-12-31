@@ -845,11 +845,15 @@ function createLyricStrip(viewport, motion) {
         row.appendChild(label);
         const reading = lines[number]?.reading;
         if (reading) {
-            label.lang = "hy";
+            label.dir = "auto";
             const hint = doc.createElement("span");
             hint.className = "reading";
             hint.lang = "ru";
             hint.textContent = reading;
+            if (measure && width > 0) {
+                const length = measure.measureText(reading).width;
+                if (length * .73 > width) hint.style.fontSize = Math.max(.51, width / length) + "em";
+            }
             row.appendChild(hint);
         }
         if (number >= 0 && text && measure) {

@@ -55,9 +55,9 @@ if errorlevel 1 (
     goto :fail
 )
 
-call node --test --test-concurrency=1 test/vue_settings.test.js test/wallpaper.test.js test/queue_changes.test.js test/lyrics*.test.js
+call node --test --test-concurrency=1 test/vue_settings.test.js test/taskbar.test.js test/playlist_search.test.js test/wallpaper.test.js test/queue_changes.test.js test/lyrics*.test.js
 if errorlevel 1 (
-    echo [ERROR] Desktop wallpaper or lyric tests failed!
+    echo [ERROR] Desktop search, wallpaper or lyric tests failed!
     goto :fail
 )
 
@@ -135,13 +135,13 @@ if errorlevel 1 (
     goto :fail
 )
 
-cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /I"..\build\%TARGET%" /Fo"..\build\%TARGET%\\" /c installer\main.c installer\window.c installer\patcher.c installer\mod_extractor.c installer\wallpaper.c installer\wallpaper-lyrics.c
+cl /nologo /utf-8 /O1 /Os /GL /Gy /Gw /MT /W3 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /I"..\build\%TARGET%" /Fo"..\build\%TARGET%\\" /c installer\main.c installer\models.c installer\window.c installer\patcher.c installer\mod_extractor.c installer\wallpaper.c installer\wallpaper-lyrics.c
 if errorlevel 1 (
     echo [ERROR] C compilation failed with cl.exe!
     goto :fail
 )
 
-link /nologo /Brepro /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\%TARGET%\%BINARY% ..\build\%TARGET%\main.obj ..\build\%TARGET%\window.obj ..\build\%TARGET%\patcher.obj ..\build\%TARGET%\mod_extractor.obj ..\build\%TARGET%\wallpaper.obj ..\build\%TARGET%\wallpaper-lyrics.obj ..\build\%TARGET%\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
+link /nologo /Brepro /MANIFEST:EMBED /MANIFESTINPUT:installer\compatibility.manifest /OPT:REF /OPT:ICF /LTCG /SUBSYSTEM:WINDOWS /OUT:..\dist\%TARGET%\%BINARY% ..\build\%TARGET%\main.obj ..\build\%TARGET%\models.obj ..\build\%TARGET%\window.obj ..\build\%TARGET%\patcher.obj ..\build\%TARGET%\mod_extractor.obj ..\build\%TARGET%\wallpaper.obj ..\build\%TARGET%\wallpaper-lyrics.obj ..\build\%TARGET%\resources.res kernel32.lib user32.lib dwmapi.lib shell32.lib advapi32.lib shlwapi.lib bcrypt.lib
 if errorlevel 1 (
     echo [ERROR] Linking failed with link.exe!
     goto :fail

@@ -8,6 +8,37 @@ function registerPlayerScenarios(getFixture) {
 		({ appYa, mockDoc, openCollection, assertCollection } = getFixture());
 	});
 
+	test("Station activation centres a distant slide once, restores idle state and honours cancellation", async () => {
+		const wheel = new MockElement("DIV", { className: "VibePage_wheel__fixture" });
+		const slide = new MockElement("DIV", { className: "swiper-slide" });
+		slide.setAttribute("data-swiper-slide-index", "11");
+		slide.textContent = "Спокойная музыка";
+		let clicks = 0;
+		slide.click = () => { clicks++; };
+		wheel.appendChild(slide);
+		document.body.appendChild(wheel);
+		const operations = [];
+		wheel.swiper = {
+			enabled: true, realIndex: 0,
+			disable() { operations.push("off"); this.enabled = false; },
+			enable() { operations.push("on"); this.enabled = true; },
+			slideToLoop(index, duration) { operations.push([index, duration]); this.realIndex = index; },
+		};
+		window.requestAnimationFrame = callback => queueMicrotask(callback);
+		appYa.syncVibeRecommendationsGrid();
+		const [station] = appYa.readStations().stations;
+		assert.equal(await station.activate(), true);
+		assert.equal(clicks, 1);
+		assert.deepEqual(operations, ["off", "on", [11, 0], "off"]);
+		wheel.swiper.realIndex = 0;
+		let active = true;
+		const pending = station.activate(() => active);
+		active = false;
+		assert.equal(await pending, false);
+		assert.equal(wheel.swiper.enabled, false);
+		assert.equal(clicks, 1);
+	});
+
 	test("applyNativeButtonClasses: excludes trailerIcon, likeIcon, and modifiers, keeps CommonControlsBar_item__", () => {
 		const refBtn = new MockElement("BUTTON", {
 			className:

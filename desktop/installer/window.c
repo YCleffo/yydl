@@ -6,8 +6,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { IDC_PRIMARY = 1001, IDC_SECONDARY, IDC_REMOVE, IDC_RECHECK };
+enum { IDC_PRIMARY = 1001, IDC_SECONDARY, IDC_REMOVE, IDC_RECHECK, IDC_LITE, IDC_FULL, IDC_MODELS, IDC_SKIP };
+#ifdef APPYA_LITE
 enum { CLIENT_W = 548, CLIENT_H = 399 };
+#else
+enum { CLIENT_W = 548, CLIENT_H = 545 };
+#endif
+static DWORD g_downloaded, g_total;
 typedef enum { DASHBOARD, WORKING, CONFIRM_CLOSE, CONFIRM_REMOVE, DONE, PROBLEM, INFO } Page;
 static InstallerJob *g_job;
 static Page g_page;
@@ -171,7 +176,7 @@ static const wchar_t *PageTitle(void) {
 static const wchar_t *Badge(void) {
     switch (g_page) {
         case WORKING: return L"В процессе";
-        case DONE: return g_job->shortcutWarning ? L"Есть замечание" : L"Готово";
+        case DONE: return (g_job->shortcutWarning || g_job->modelWarning) ? L"Есть замечание" : L"Готово";
         case PROBLEM: return L"Ошибка";
         case CONFIRM_CLOSE: case CONFIRM_REMOVE: return L"Подтверждение";
         case INFO: return L"Проверено";
@@ -209,7 +214,7 @@ static void Header(HDC dc) {
     Line(dc, 94, 52, 246, 23, g_small, Muted(), L"Установщик " APPYA_VERSION_W L"  ·  " APPYA_BUILD_W, 0);
 #endif
 
-    bool ready = (g_page == DONE && !g_job->shortcutWarning) || g_page == INFO ||
+    bool ready = (g_page == DONE && !g_job->shortcutWarning && !g_job->modelWarning) || g_page == INFO ||
                  (g_page == DASHBOARD && g_job->status == INSTALLED);
     bool error = g_page == PROBLEM || g_page == CONFIRM_REMOVE;
     COLORREF badge = ready ? (g_bDarkMode ? RGB(30, 54, 45) : RGB(212, 244, 226))
@@ -220,6 +225,11 @@ static void Header(HDC dc) {
     Line(dc, 357, 32, 165, 34, g_smallBold, color, Badge(), DT_CENTER);
 }
 
+static bool ChangingEdition(void) {
+    const AppYaEnvironment *env = &g_job->env;
+    return env->installedEdition[0] && env->lite != (wcscmp(env->installedEdition, L"lite") == 0);
+}
+
 static void Dashboard(HDC dc) {
     const AppYaEnvironment *env = &g_job->env;
     Box(dc, Px(26), Px(97), Px(496), Px(145), Px(18), Surface());
@@ -227,18 +237,22 @@ static void Dashboard(HDC dc) {
     Line(dc, 297, 110, 206, 26, g_bold, Foreground(), env->appVersion[0] ? env->appVersion : L"Версия неизвестна", DT_RIGHT);
     Line(dc, 45, 136, 458, 21, g_small, Muted(), env->yandexDir, DT_PATH_ELLIPSIS);
     BoxOn(dc, Px(45), Px(169), Px(458), max(Px(1), 1), 0, g_bDarkMode ? RGB(55,55,61) : RGB(228,228,235), Surface());
-    Line(dc, 45, 181, 210, 26, g_bold, Foreground(), L"AppYa Desktop", 0);
+    Line(dc, 45, 181, 210, 26, g_bold, Foreground(), env->installedEdition[0] ? (!wcscmp(env->installedEdition, L"lite") ? L"AppYa Lite" : L"AppYa Full") : L"AppYa Desktop", 0);
     wchar_t version[160];
     swprintf_s(version, ARRAYSIZE(version), L"%s%s%s",
         env->modVersion[0] ? env->modVersion : env->isPatched ? L"Неизвестная версия" : L"Не установлен",
         env->modBuild[0] ? L"   ·   " : L"", env->modBuild);
     Line(dc, 245, 181, 258, 26, g_bold, Foreground(), version, DT_RIGHT | DT_END_ELLIPSIS);
-    const wchar_t *note = L"Языковые пакеты загрузятся по мере необходимости";
+    const wchar_t *note = L"Выберите установку AppYa для этого плеера";
     switch (g_job->status) {
         case INSTALLED: note = L"Файлы совпадают с этой сборкой"; break;
         case CLIENT_UPDATED: note = L"После обновления плеера нужно подключить AppYa заново"; break;
         case NEEDS_REPAIR: note = L"Часть файлов отсутствует или отличается от установщика"; break;
-        case DIFFERENT_BUILD: note = L"В установщике другая версия или сборка AppYa"; break;
+        case DIFFERENT_BUILD:
+            note = ChangingEdition()
+                ? L"При смене версии настройки и тексты сохранятся"
+                : L"В установщике другая версия или сборка AppYa";
+            break;
         case NEWER_INSTALLED: note = L"Для переустановки откройте более новый установщик"; break;
         default: break;
     }
@@ -249,17 +263,47 @@ static void Dashboard(HDC dc) {
     wchar_t checked[96];
     swprintf_s(checked, ARRAYSIZE(checked), L"Проверено в %s", g_checkedTime);
     Line(dc, 277, 258, 241, 23, g_small, Muted(), checked, DT_RIGHT);
+    // Edition selection is independent of the native player and its settings.
+#ifndef APPYA_LITE
+    const bool lite = env->lite;
+    Line(dc, 28, 293, 246, 24, g_bold, Foreground(), L"Версия AppYa", 0);
+    wchar_t bytes[96];
+    DWORD need = lite ? 0 : g_job->modelBytes;
+    if (need) {
+        swprintf_s(bytes, ARRAYSIZE(bytes), L"%s  %lu,%lu МБ", !g_job->downloadModels ? L"Позже" :
+                   g_job->status == INSTALLED ? L"При переустановке" : L"Скачать",
+                   need / 1000000, need / 100000 % 10);
+    } else wcscpy_s(bytes, ARRAYSIZE(bytes), L"Скачать  0 МБ");
+    Line(dc, 270, 293, 248, 24, g_bold, need ? Foreground() : Positive(), bytes, DT_RIGHT);
+    Line(dc, 30, 371, 492, 23, g_small, Foreground(), lite ?
+        L"Поиск текстов, ручные метки, произношение и эффекты." :
+        need ? L"Фоновое распознавание. Сначала RU, EN и UK, другие языки позже." :
+        L"Фоновое распознавание. Пакеты RU, EN и UK уже на диске.", 0);
+    if (lite) Line(dc, 30, 397, 484, 22, g_small, Muted(), L"Без распознавания и загрузки моделей.", 0);
+    else {
+        Line(dc, 30, 393, 285, 20, g_small, Muted(), L"Глубокий анализ — отдельно", 0);
+        Line(dc, 30, 412, 285, 20, g_small, Muted(), L"CPU ≈ 637 МБ   ·   CUDA ≈ 2,39 ГБ", 0);
+    }
+#endif
 }
 
 static void Notice(HDC dc) {
-    const bool warning = g_page == CONFIRM_CLOSE || (g_page == DONE && g_job->shortcutWarning);
+    const bool warning = g_page == CONFIRM_CLOSE || (g_page == DONE && (g_job->shortcutWarning || g_job->modelWarning));
     const bool danger = g_page == PROBLEM || g_page == CONFIRM_REMOVE;
     const COLORREF color = danger ? Negative() : warning || g_page == WORKING ? Warning() : Positive();
     Box(dc, Px(26), Px(97), Px(496), Px(178), Px(18), Surface());
     if (g_page == WORKING) {
         COLORREF rail = g_bDarkMode ? RGB(62, 62, 70) : RGB(225, 225, 232);
         BoxOn(dc, Px(123), Px(219), Px(302), Px(5), Px(3), rail, Surface());
-        BoxOn(dc, Px(123 + abs(210 - g_pulse)), Px(219), Px(92), Px(5), Px(3), color, rail);
+        if (g_total) {
+            wchar_t amount[96];
+            DWORD percent = (DWORD)((ULONGLONG)100 * g_downloaded / g_total);
+            swprintf_s(amount, ARRAYSIZE(amount), L"%lu,%lu из %lu,%lu МБ    ·    %lu%%",
+                g_downloaded / 1000000, g_downloaded / 100000 % 10,
+                g_total / 1000000, g_total / 100000 % 10, percent);
+            BoxOn(dc, Px(123), Px(219), Px(302) * percent / 100, Px(5), Px(3), color, rail);
+            Line(dc, 40, 230, 468, 25, g_smallBold, Foreground(), amount, DT_CENTER);
+        } else BoxOn(dc, Px(123 + abs(210 - g_pulse)), Px(219), Px(92), Px(5), Px(3), color, rail);
         Line(dc, 40, 136, 468, 34, g_heading, Foreground(), PageTitle(), DT_CENTER);
         Line(dc, 40, 175, 468, 23, g_body, Muted(), g_step, DT_CENTER | DT_END_ELLIPSIS);
         return;
@@ -291,9 +335,14 @@ static void Notice(HDC dc) {
         detail = text;
     } else if (g_page == DONE) {
         if (g_action == ACTION_REMOVE) detail = L"Яндекс Музыка восстановлена. Скачанные треки остались на диске.";
+        else if (g_job->modelWarning) detail = g_job->skipDownload ?
+            L"AppYa Full установлен. Остальные пакеты загрузятся при первом анализе." :
+            L"AppYa Full установлен. Часть пакетов не загрузилась. При анализе плеер повторит попытку.";
         else if (g_job->shortcutWarning) detail = L"Файлы проверены. Создать ярлык в меню «Пуск» не удалось. Плеер можно запустить кнопкой ниже.";
         else {
             swprintf_s(text, ARRAYSIZE(text), L"AppYa " APPYA_VERSION_W L"   ·   Яндекс Музыка %s\n%s", g_job->env.appVersion,
+                g_total ? L"Пакеты распознавания загружены и проверены." :
+                g_job->env.lite ? L"Версия Lite установлена без голосовых моделей." :
                 g_action == ACTION_INSTALL ? L"Файлы проверены. Можно запускать плеер." : L"Файлы проверены. Настройки сохранены.");
             detail = text;
         }
@@ -318,7 +367,11 @@ static void PaintButton(const DRAWITEMSTRUCT *item) {
     const bool destructive = g_page == CONFIRM_REMOVE || (g_page == CONFIRM_CLOSE && g_action == ACTION_REMOVE);
     COLORREF fill = g_bDarkMode ? RGB(50, 50, 57) : RGB(229, 229, 235);
     COLORREF ink = Foreground();
-    if (primary) {
+    bool selected = (item->CtlID == IDC_LITE && g_job->env.lite) || (item->CtlID == IDC_FULL && !g_job->env.lite);
+    if (selected) {
+        fill = g_bDarkMode ? RGB(66,55,22) : RGB(255,235,161);
+        ink = Warning();
+    } else if (primary) {
         fill = destructive ? (pressed ? RGB(223, 88, 91) : RGB(251, 130, 131)) :
             (pressed ? RGB(232, 181, 0) : RGB(255, 208, 26));
         ink = RGB(20, 20, 23);
@@ -334,6 +387,7 @@ static void PaintButton(const DRAWITEMSTRUCT *item) {
     if (!link) Box(dc, 0, 0, r.right, r.bottom, Px(16), fill);
     wchar_t title[128];
     GetWindowTextW(item->hwndItem, title, ARRAYSIZE(title));
+    if (selected) BoxOn(dc, Px(18), (r.bottom-Px(9))/2, Px(9), Px(9), Px(5), RGB(255,202,23), fill);
     if (pressed) OffsetRect(&r, 0, Px(1));
     Label(dc, r, link ? g_smallBold : g_bold, ink, title, DT_CENTER);
     if ((item->itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS) {
@@ -395,7 +449,8 @@ static void Layout(HWND window) {
                 }
                 break;
             case DIFFERENT_BUILD:
-                primary = L"Обновить AppYa";
+                primary = ChangingEdition()
+                    ? (g_job->env.lite ? L"Перейти на Lite" : L"Перейти на Full") : L"Обновить AppYa";
                 g_primary = ACTION_UPDATE;
                 secondary = L"Запустить плеер";
                 g_secondary = ACTION_LAUNCH;
@@ -422,10 +477,21 @@ static void Layout(HWND window) {
         if (g_action == ACTION_INFO) primary = L"Закрыть";
         else { primary = L"Проверить снова"; secondary = L"Закрыть"; }
     } else if (g_page == INFO) primary = L"Готово";
-    Button(window, IDC_PRIMARY, primary, 26, 296, secondary ? 282 : 496, 52);
-    Button(window, IDC_SECONDARY, secondary, 320, 296, 202, 52);
-    Button(window, IDC_RECHECK, check ? L"Проверить снова" : NULL, remove ? 47 : 174, 352, 200, 38);
-    Button(window, IDC_REMOVE, remove ? L"Удалить AppYa" : NULL, 321, 352, 200, 38);
+    bool dashboard = g_page == DASHBOARD;
+#ifndef APPYA_LITE
+    const bool lite = g_job->env.lite;
+    Button(window, IDC_LITE, dashboard ? L"Lite" : NULL, 26, 321, 243, 43);
+    Button(window, IDC_FULL, dashboard ? L"Full" : NULL, 279, 321, 243, 43);
+    Button(window, IDC_MODELS, dashboard && !lite && g_job->modelBytes ?
+        (g_job->downloadModels ? L"Отложить загрузку" : L"Скачать при установке") : NULL, 320, 395, 202, 36);
+    Button(window, IDC_SKIP, g_page == WORKING && g_total && !g_job->skipDownload ?
+        L"Загрузить позже" : NULL, 159, 281, 230, 44);
+#endif
+    int top = dashboard ? CLIENT_H - 103 : 296;
+    Button(window, IDC_PRIMARY, primary, 26, top, secondary ? 282 : 496, 52);
+    Button(window, IDC_SECONDARY, secondary, 320, top, 202, 52);
+    Button(window, IDC_RECHECK, check ? L"Проверить снова" : NULL, remove ? 47 : 174, top + 56, 200, 38);
+    Button(window, IDC_REMOVE, remove ? L"Удалить AppYa" : NULL, 321, top + 56, 200, 38);
     SetWindowTextW(window, g_page == DASHBOARD ? L"AppYa Desktop" : PageTitle());
     if (primary) SetFocus(GetDlgItem(window, cancel ? IDC_SECONDARY : IDC_PRIMARY));
     RedrawWindow(window, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -440,6 +506,8 @@ static DWORD WINAPI Work(void *param) {
 
 static void Start(HWND window, InstallerAction action, bool confirmed) {
     if (g_worker) return;
+    g_total = g_downloaded = 0;
+    InterlockedExchange(&g_job->skipDownload, 0);
     g_job->confirmedClose = confirmed;
     g_job->action = g_action = action;
     g_job->owner = window;
@@ -499,6 +567,12 @@ static void Finished(HWND window) {
 }
 
 static void Command(HWND window, int id) {
+    if (g_page == WORKING && g_total && (id == IDC_SKIP || id == IDCANCEL || (id == IDOK && GetFocus() == GetDlgItem(window, IDC_SKIP)))) {
+        InterlockedExchange(&g_job->skipDownload, 1);
+        g_step = L"Откладываю загрузку";
+        Layout(window);
+        return;
+    }
     if (id == IDCANCEL) {
         if (g_page == CONFIRM_REMOVE || g_page == CONFIRM_CLOSE) Back(window);
         else SendMessageW(window, WM_CLOSE, 0, 0);
@@ -506,12 +580,21 @@ static void Command(HWND window, int id) {
     }
     if (g_page == WORKING) return;
     if (id == IDOK) id = GetDlgCtrlID(GetFocus());
-    if (id < IDC_PRIMARY || id > IDC_RECHECK ||
+    if (id < IDC_PRIMARY || id > IDC_SKIP ||
         !(GetWindowLongW(GetDlgItem(window, id), GWL_STYLE) & WS_VISIBLE)) return;
     bool primary = id == IDC_PRIMARY;
     switch (g_page) {
         case DASHBOARD:
-            if (id == IDC_REMOVE) {
+            if (id == IDC_LITE || id == IDC_FULL) {
+                if (g_job->env.lite != (id == IDC_LITE)) {
+                    g_job->editionChosen = true;
+                    g_job->env.lite = id == IDC_LITE;
+                    Start(window, ACTION_CHECK, false);
+                }
+            } else if (id == IDC_MODELS) {
+                g_job->downloadModels = !g_job->downloadModels;
+                Layout(window);
+            } else if (id == IDC_REMOVE) {
                 g_action = ACTION_REMOVE;
                 g_page = CONFIRM_REMOVE;
                 Layout(window);
@@ -540,7 +623,7 @@ static void Command(HWND window, int id) {
 static LRESULT CALLBACK InstallerWndProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE:
-            for (int id = IDC_PRIMARY; id <= IDC_RECHECK; ++id) {
+            for (int id = IDC_PRIMARY; id <= IDC_SKIP; ++id) {
                 if (!CreateWindowW(L"BUTTON", L"", WS_TABSTOP | WS_CHILD | BS_OWNERDRAW,
                     0, 0, 0, 0, window, (HMENU)(INT_PTR)id, GetModuleHandleW(NULL), NULL)) return -1;
             }
@@ -565,10 +648,20 @@ static LRESULT CALLBACK InstallerWndProc(HWND window, UINT msg, WPARAM wParam, L
                 InvalidateRect(window, NULL, FALSE);
             }
             return 0;
+        case WM_APP_DOWNLOAD:
+            if (g_page == WORKING && !g_job->skipDownload) {
+                bool first = !g_total;
+                g_total = (DWORD)lParam;
+                g_downloaded = min(g_total, (DWORD)wParam);
+                if (first) Layout(window);
+                InvalidateRect(window, NULL, FALSE);
+            }
+            return 0;
         case WM_APP_RESULT:
             if (g_worker) Finished(window);
             return 0;
         case WM_TIMER: {
+            if (g_total) return 0;
             g_pulse = (g_pulse + 10) % 420;
             RECT rail = {Px(122), Px(217), Px(428), Px(227)};
             InvalidateRect(window, &rail, FALSE);
@@ -616,6 +709,7 @@ static LRESULT CALLBACK InstallerWndProc(HWND window, UINT msg, WPARAM wParam, L
             return 0;
         case WM_CLOSE:
             if (g_worker) {
+                if (g_total) Command(window, IDC_SKIP);
                 if (g_action == ACTION_CHECK) {
                     g_exiting = true;
                     ShowWindow(window, SW_HIDE);
@@ -634,6 +728,9 @@ static LRESULT CALLBACK InstallerWndProc(HWND window, UINT msg, WPARAM wParam, L
 
 int ShowInstaller(HINSTANCE instance, InstallerJob *job, int show) {
     g_job = job;
+#ifndef APPYA_LITE
+    if (job->action == ACTION_CHECK) job->downloadModels = true;
+#endif
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     InitCommonControls();
     g_bDarkMode = IsSystemDarkMode();

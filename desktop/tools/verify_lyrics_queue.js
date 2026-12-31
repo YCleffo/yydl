@@ -126,7 +126,13 @@ async function playback(input, lines, frequency, speed, trace, intro = 0, live =
     output.gain.value = .75;
     silence.gain.value = 0;
     source.connect(output).connect(silence).connect(ctx.destination);
-    globalThis.appYaEqualizer = { getPlaybackOutput: () => output };
+    const studio = globalThis.appYaEqualizer;
+    if (!studio) globalThis.appYaEqualizer = { getPlaybackOutput: () => output };
+    else {
+        await studio.whenAudioReady();
+        if (studio.getMeters().mode !== "worklet" || studio.getPlaybackOutput(audio)?.context !== ctx ||
+            audio.__appYaSourceNode !== source) throw new Error("Studio did not preserve the passive lyrics tap");
+    }
     const url = URL.createObjectURL(new Blob([Uint8Array.fromBase64(input)], { type: "audio/mpeg" }));
     try {
         await ctx.resume();
@@ -213,7 +219,7 @@ async function playback(input, lines, frequency, speed, trace, intro = 0, live =
         audio.pause();
         await ctx.close();
         URL.revokeObjectURL(url);
-        delete globalThis.appYaEqualizer;
+        if (!studio) delete globalThis.appYaEqualizer;
     }
 }
 
@@ -238,8 +244,12 @@ app.whenReady().then(async () => {
     const mp3 = encode(samples);
     const preload = path.join(out, "preload.js");
     fs.writeFileSync(preload, modDir ? fs.readFileSync(path.join(modDir, "preload.js")) : bundleDesktopEntry("preload.js"));
+    // The isolated studio fixture also loads the local AudioWorklet module.
+    // Keep the standard lyrics-only fixture locked to media and decoding.
+    const studio = process.argv.includes("--studio");
+    const policy = "default-src 'none'; media-src blob:; connect-src blob:" + (studio ? "; script-src blob:" : "");
     protocol.handle("music-application", () => new Response('<div class="PlayerBarDesktop_root__fixture"></div>', {
-        headers: { "content-type": "text/html;charset=utf-8", "content-security-policy": "default-src 'none'; media-src blob:; connect-src blob:" },
+        headers: { "content-type": "text/html;charset=utf-8", "content-security-policy": policy },
     }));
     const events = [], reads = [], searches = [], errors = [];
     let frames = 0, firstLineMs, firstMarkMs, verifiedWindows = 0;
@@ -320,8 +330,23 @@ app.whenReady().then(async () => {
     const ui = await buildDesktopUI();
     await wc.executeJavaScript(await bundleLyricsLanguages() + "\n;void 0");
     await wc.executeJavaScript(ui.factory + "\n;void 0");
+    if (studio) {
+        const eq = modDir ? path.join(modDir, "equalizer.js") : path.join(root, "js/sites/yandex/equalizer.js");
+        await wc.executeJavaScript("localStorage.removeItem('aYa_equalizer_studio_settings')");
+        await wc.executeJavaScript(fs.readFileSync(eq, "utf8") + "\n;void 0");
+        // A silent output with center cancellation would produce no transcript
+        // at all if the recognizer accidentally tapped the post-effect bus.
+        await wc.executeJavaScript(`
+            appYaEqualizer.setBand(10, 6);
+            appYaEqualizer.setSound("suppressVoice", true);
+            appYaEqualizer.setSound("master", 0);
+        `);
+        console.log("Testing passive tap with studio output at zero");
+    }
+    await wc.executeJavaScript(require("../../scripts/reading-data").bundleReadings() + "\n;void 0");
     const start = performance.now();
-    for (const script of ["js/sites/yandex/download-common", "js/sites/yandex/player-dom", "desktop/mod/lyrics-text",
+    for (const script of ["js/sites/yandex/download-common", "js/sites/yandex/player-dom",
+        "desktop/mod/lyrics-reading", "desktop/mod/lyrics-text",
         "desktop/mod/lyrics-local", "desktop/mod/lyrics-repeats", "desktop/mod/lyrics-marks", "desktop/mod/lyrics-timing",
         "desktop/mod/lyrics-panel", "desktop/mod/lyrics-start", "desktop/mod/wallpaper-player"]) {
         if (script.endsWith("wallpaper-player")) await wc.executeJavaScript(`

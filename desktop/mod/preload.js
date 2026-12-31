@@ -49,6 +49,7 @@ function createAnalysisBridge() {
         warmLyrics: language => recognizeLyrics(null, language),
         analyzeLyricsAudio: (request, report) => analyze(request, report),
         savedLyrics: track => ipcRenderer.invoke("appya:lyrics:library", track),
+        savedLyricsIds: ids => ipcRenderer.invoke("appya:lyrics:saved-ids", ids),
         saveLyrics: (track, value) => ipcRenderer.invoke("appya:lyrics:save", track, value),
         exportLyrics: (track, value) => ipcRenderer.invoke("appya:lyrics:export", track, value),
         async deepLyrics(request, report) {

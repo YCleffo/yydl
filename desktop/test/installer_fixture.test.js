@@ -422,6 +422,43 @@ describe("AppYa Standalone Reproducible C-Patcher Tests", () => {
 		}
 	});
 
+	test("One installer switches editions and remembers Lite through repairs", { skip: lite }, async () => {
+		const client = path.join(testBaseDir, "edition-client");
+		const data = path.join(testBaseDir, "edition-data");
+		const mod = path.join(data, "mod");
+		const archive = path.join(client, "resources", "app.asar");
+		fs.mkdirSync(path.dirname(archive), { recursive: true });
+		fs.writeFileSync(archive, buildSyntheticAsar());
+		fs.writeFileSync(path.join(client, "Яндекс Музыка.exe"), "");
+		const original = sha256File(archive);
+		const run = (...args) => execFileSync(appyaExe,
+			[...args, "/quiet", "/fixture", client, "/appya-dir", data],
+			{ windowsHide: true, timeout: 30000, encoding: "utf8" });
+		const edition = () => JSON.parse(fs.readFileSync(path.join(data, "state.json"), "utf8")).edition;
+		const light = await buildDesktopModules(true);
+		run("/install", "/lite");
+		assert.equal(JSON.parse(run("/check", "/full")).status, "different");
+		for (const command of ["/check", "/repair"]) {
+			run(command);
+			assert.equal(edition(), "lite");
+			assert.equal(JSON.parse(run("/check")).status, "installed");
+			for (const [name, source] of Object.entries(light))
+				assert.ok(fs.readFileSync(path.join(mod, name)).equals(Buffer.from(source)), name);
+			for (const name of ["lyrics-worker.js", "lyrics-engine.exe", "tinyasr.wasm", "models"])
+				assert.equal(fs.existsSync(path.join(mod, name)), false, name);
+		}
+		run("/update", "/full");
+		assert.equal(edition(), "full");
+		assert.equal(JSON.parse(run("/check")).status, "installed");
+		assert.ok(fs.existsSync(path.join(mod, "lyrics-engine.exe")));
+		assert.equal(fs.existsSync(path.join(mod, "models")), false, "quiet install stays offline");
+		run("/update", "/lite");
+		assert.equal(edition(), "lite");
+		assert.equal(fs.existsSync(path.join(mod, "lyrics-engine.exe")), false);
+		run("/uninstall");
+		assert.equal(sha256File(archive), original);
+	});
+
 	test("End-to-End Repair: Overwrites stale/modified mod files with fresh embedded resources", () => {
 		const repFixtureDir = path.join(testBaseDir, "rep_fixture");
 		const repResDir = path.join(repFixtureDir, "resources");

@@ -1,0 +1,28 @@
+/* The web layout hides desktop transport controls below 768px, even
+   when a desktop browser still has the full row of native buttons. */
+[data-appya-host]:not([data-appya-standard-player]) section[class*="VibePlayerBar_root__"] {
+    & > [class*="VibePlayerControls_root__"]:not([class*="_hideTouchArrows__"]) {
+        display: flex;
+        z-index: 1;
+    }
+    & [class*="VibePlayerBar_progress__"] button,
+    & [class*="VibePlayerControls_root__"]:not([class*="_hideTouchArrows__"]) button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: var(--wave-button);
+        height: var(--wave-button);
+        min-width: var(--wave-button);
+        min-height: var(--wave-button);
+        padding: 0;
+        margin-block: 0;
+        border-radius: 50%;
+    }
+    & [class*="VibePlayerControls_playButton__"] {
+        --wave-button: var(--wave-main);
+        background: #ffda45;
+        color: #17151a;
+    }
+    & [class*="VibePlayerBar_progress__"] { gap: var(--wave-gap); }
+    & [class*="VibePlayerbarTimecodeContent_center__"] { padding: 0 10px; }
+}

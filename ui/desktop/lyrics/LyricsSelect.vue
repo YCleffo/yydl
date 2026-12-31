@@ -65,8 +65,8 @@ function close(focus = true) {
     if (focus) button.value?.focus({ preventScroll: true });
 }
 
-async function toggle() {
-    if (open.value) return close();
+async function toggle(event) {
+    if (open.value) return close(!event?.detail);
     if (props.disabled) return;
     query.value = "";
     cursor.value = Math.max(0, visible.value.indexOf(selected.value));
@@ -82,9 +82,9 @@ async function toggle() {
     window.addEventListener("resize", place);
 }
 
-function choose(item) {
+function choose(item, focus = true) {
     if (!item || item.disabled) return;
-    close();
+    close(focus);
     emit("update:modelValue", item.value);
 }
 
@@ -138,7 +138,7 @@ onBeforeUnmount(() => close(false));
             <div v-for="(item, index) in visible" :key="item.value" :id="id + '-' + index"
                  role="option" :aria-selected="item.value === modelValue" :data-value="item.value"
                  :class="{ 'is-current': index === cursor }" @pointermove="cursor = index"
-                 @mousedown.prevent @click="choose(item)">
+                 @mousedown.prevent @click="choose(item, $event.detail === 0)">
                 {{ item.label }}
                 <AppIcon v-if="item.value === modelValue" name="check" :size="17" />
             </div>

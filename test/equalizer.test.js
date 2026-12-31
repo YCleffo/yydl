@@ -159,18 +159,18 @@ test("Equalizer Engine & UI Tests", async (t) => {
 				"Manual change sets preset to custom",
 			);
 
-			eq.setPreamp(-35); // Below min -25
+			eq.setPreamp(-35); // Below min -15
 			assert.equal(
 				eq.preampDb,
-				-25,
-				"Preamp must be clamped to EQ_PREAMP_MIN_DB (-25)",
+				-15,
+				"Preamp must be clamped to EQ_PREAMP_MIN_DB (-15)",
 			);
 
-			eq.setPreamp(30); // Above max 20
+			eq.setPreamp(30); // Above max 15
 			assert.equal(
 				eq.preampDb,
-				20,
-				"Preamp must be clamped to EQ_PREAMP_MAX_DB (20)",
+				15,
+				"Preamp must be clamped to EQ_PREAMP_MAX_DB (15)",
 			);
 		},
 	);
@@ -292,6 +292,57 @@ test("Equalizer Engine & UI Tests", async (t) => {
 	);
 
 
+	await t.test("Drawing batches geometry, cursor and gains, including a reversal before the next frame", async () => {
+		const eq = global.appYa.equalizer;
+		eq.setEnabled(true);
+		eq.resetEqualizer();
+		const { target, app } = studio(eq);
+		const chart = target.querySelector(".ya-eq-chart svg");
+		const view = target.ownerDocument.defaultView;
+		let nextFrame, reads = 0, commits = 0;
+		view.requestAnimationFrame = fn => { nextFrame = fn; return 1; };
+		view.cancelAnimationFrame = () => { nextFrame = null; };
+		chart.setPointerCapture = () => {};
+		chart.getBoundingClientRect = () => {
+			reads++;
+			return { left: 0, top: 0, width: 190, height: 100 };
+		};
+		const stop = eq.subscribe(kind => { if (kind === "settings") commits++; });
+		const move = (type, x, y) => chart.dispatchEvent(new view.PointerEvent(type, {
+			clientX: x, clientY: y, pointerId: 2, button: 0,
+		}));
+		try {
+			for (let x = 0; x < 100; x++) move("pointermove", x, 50);
+			assert.equal(reads, 1);
+			nextFrame();
+			await Promise.resolve();
+			assert.equal(commits, 0);
+			assert.match(target.querySelector(".ya-eq-chart output").textContent, /1000 Гц/);
+			move("pointerdown", 0, 20);
+			move("pointermove", 190, 20);
+			move("pointermove", 100, 80);
+			nextFrame();
+			await Promise.resolve();
+			assert.equal(reads, 2);
+			assert.equal(commits, 1);
+			assert.equal(eq.bands[0], 10);
+			assert.equal(eq.bands[10], -10);
+			assert.equal(eq.bands[19], 10);
+			move("pointermove", 70, 80);
+			move("pointerup", 40, 50);
+			await Promise.resolve();
+			assert.equal(nextFrame, null);
+			assert.equal(commits, 2);
+			assert.equal(eq.bands[4], 0);
+			assert.equal(eq.bands[7], -10);
+			assert.equal(target.querySelector(".ya-eq-chart output"), null);
+			assert.deepEqual([...target.querySelectorAll(".yandex-studio-slider")].map(el => Number(el.value)), eq.bands);
+		} finally {
+			stop();
+			app.remove();
+		}
+	});
+
 	await t.test("Right click resets only one band, with live labels and no native context menu", async () => {
 		const eq = global.appYa.equalizer;
 		eq.setEnabled(true);
@@ -316,6 +367,10 @@ test("Equalizer Engine & UI Tests", async (t) => {
 		assert.equal(Number(slider.value), 0);
 		assert.equal(label.textContent, "0,0");
 		assert.equal(label.title, "0,0 дБ");
+		const scroll = new WheelEvent("wheel", { deltaY: 10, cancelable: true });
+		slider.dispatchEvent(scroll);
+		assert.equal(scroll.defaultPrevented, false);
+		assert.equal(eq.bands[0], 0);
 		slider.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, altKey: true }));
 		assert.equal(eq.bands[0], .05);
 		await Promise.resolve();
@@ -324,7 +379,7 @@ test("Equalizer Engine & UI Tests", async (t) => {
 		app.remove();
 	});
 
-	await t.test("Native switch and Vue studio stay in sync and detach on modal removal", async () => {
+	await t.test("Studio keeps processing enabled, uses native quality options and detaches on close", async () => {
 		const eq = global.appYa.equalizer;
 		const original = eq.subscribe;
 		let subscriptions = 0;
@@ -333,28 +388,33 @@ test("Equalizer Engine & UI Tests", async (t) => {
 			subscriptions++;
 			return () => { subscriptions--; stop(); };
 		};
-		const markup = '<section class="QualitySettingsModal_root__fixture"><div class="QualitySettings_equalizer__fixture">' +
-			'<header class="Equalizer_header__fixture"><button role="switch" aria-checked="true"></button></header>' +
-			'<div class="Equalizer_equalizer__fixture"></div><div class="EqualizerPresets_root__fixture"></div></div></section>';
-		const { one, document } = embedded.mount({ appYaEqualizer: eq }, markup);
-		const native = one('button[role="switch"]');
-		native.onclick = () => native.setAttribute("aria-checked", String(native.getAttribute("aria-checked") !== "true"));
-		assert.equal(one(".Equalizer_equalizer__fixture").style.display, "none");
-		assert.equal(one(".EqualizerPresets_root__fixture").hidden, true);
-		assert.equal(document.querySelectorAll(".yandex-studio-slider").length, 20);
-		assert.equal(subscriptions, 2);
 		eq.setEnabled(false);
-		await Promise.resolve();
-		assert.equal(native.getAttribute("aria-checked"), "false");
-		assert.ok(one(".yandex-native-eq-replacement").classList.contains("yandex-eq-collapsed"));
-		assert.equal(one(".yandex-studio-eq-root"), null);
-		native.click();
+		const markup = '<section class="QualitySettingsModal_root__fixture"><div class="QualitySettingsModal_modalContent__fixture">' +
+			'<div class="QualitySettings_headerWithCloseButton__fixture"><button id="close"></button></div>' +
+			'<button class="QualitySettings_item__fixture" aria-pressed="true">Высокое</button>' +
+			'<div class="QualitySettings_equalizer__fixture"><header class="Equalizer_header__fixture">' +
+			'<button role="switch" aria-checked="true"></button></header>' +
+			'<div class="Equalizer_equalizer__fixture"></div></div></div></section>';
+		const { one, document } = embedded.mount({ appYaEqualizer: eq }, markup);
+		const host = one("[data-appya-sound-panel]");
+		const quality = one(".QualitySettings_item__fixture");
+		one("#close").onclick = () => one("section").remove();
+		assert.equal(eq.enabled, true);
+		assert.equal(host.dataset.appyaSoundPanel, "eq");
+		assert.equal(one(".yandex-eq-switch"), null);
+		assert.equal(document.querySelectorAll(".yandex-studio-slider").length, 20);
+		assert.equal(subscriptions, 1);
+		one("button[role=switch]").setAttribute("aria-checked", "false");
 		await new Promise(resolve => setImmediate(resolve));
 		assert.equal(eq.enabled, true);
-		assert.equal(one(".yandex-native-eq-replacement").classList.contains("yandex-eq-collapsed"), false);
 		one(".yandex-studio-reset-btn").click();
 		assert.equal(eq.bands[1], 0);
-		one("section").remove();
+		one('[data-page="quality"]').click();
+		await Promise.resolve();
+		assert.equal(host.dataset.appyaSoundPanel, "quality");
+		assert.equal(one(".QualitySettings_item__fixture"), quality);
+		assert.equal(one(".yandex-studio-reset-btn"), null);
+		one(".appya-vibe-settings-close").click();
 		await new Promise(resolve => setTimeout(resolve, 120));
 		assert.equal(subscriptions, 0);
 		eq.subscribe = original;
@@ -387,21 +447,14 @@ test("Equalizer Engine & UI Tests", async (t) => {
 				"Must contain .yandex-native-eq-replacement",
 			);
 			assert.ok(
-				css.includes(".yandex-eq-collapsed"),
-				"Must contain .yandex-eq-collapsed",
+				!css.includes(".yandex-eq-collapsed"),
+				"AppYa should never collapse on a native switch update",
 			);
 			assert.ok(
 				!css.includes(".yandex-standalone-studio-modal"),
 				"Must NOT contain dead .yandex-standalone-studio-modal",
 			);
-			assert.ok(
-				css.includes(".Equalizer_equalizer__M9Utp"),
-				"Must hide .Equalizer_equalizer__M9Utp",
-			);
-			assert.ok(
-				css.includes('[class*="EqualizerPresets_"]'),
-				"Must hide all EqualizerPresets",
-			);
+			assert.ok(css.includes("[data-appya-sound-panel]"), "Must hide native controls only when AppYa is mounted");
 			assert.ok(
 				!css.includes(".yandex-reduction-meter"),
 				"Must not contain dead reduction-meter styles",

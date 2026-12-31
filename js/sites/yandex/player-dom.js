@@ -159,6 +159,8 @@
 	}
 
 	const playerSelector = [
+		'[data-test-id="PLAYERBAR_DESKTOP"]',
+		'[data-test-id="VIBE_PLAYERBAR"]',
 		'section[aria-label="Плеер"]',
 		'[class*="PlayerBarDesktop_root__"]',
 		'[class*="PlayerBarDesktopWithBackgroundProgressBar_root__"]',
@@ -227,7 +229,155 @@
 		return player;
 	}
 
-	const dom = Object.freeze({ playback, trackLinkId, findNativeSoundSettingsButton, playerSelector, findControls, controls, enabled, findTrackRow, rowTrackId, playingTrackId, menuTrackTarget });
+	// The transport and root store can sit in separate React providers.
+	// Read only the live transport. Never copy the queue or resolve audio URLs.
+	function soundPlayer(doc) {
+		for (const node of doc.querySelectorAll?.(playerSelector + ", body > div, main") || []) {
+			for (let fiber = currentFiber(node[fiberKey(node)]); fiber; fiber = fiber.return) {
+				const direct = fiber.memoizedProps?.value?.state?.currentMediaPlayer?.value;
+				if (direct?.firstMediaPlayer) return direct;
+				for (let ctx = fiber.dependencies?.firstContext; ctx; ctx = ctx.next) {
+					const deck = ctx.memoizedValue?.state?.currentMediaPlayer?.value;
+					if (deck?.firstMediaPlayer) return deck;
+				}
+			}
+		}
+		return null;
+	}
+
+	function fromPlayerRoot(doc, read) {
+		const fromRoot = root => root?.isRootModel && read(root);
+		function fromNode(node) {
+			for (let fiber = currentFiber(node[fiberKey(node)]); fiber; fiber = fiber.return) {
+				const props = fiber.memoizedProps;
+				const entity = props?.entityMeta || props?.track;
+				const value = fromRoot(props?.value) || fromRoot(entity?.$treenode?.root?.storedValue);
+				if (value) return value;
+				for (let ctx = fiber.dependencies?.firstContext; ctx; ctx = ctx.next) {
+					const nested = fromRoot(ctx.memoizedValue);
+					if (nested) return nested;
+				}
+			}
+		}
+		const main = doc?.querySelector?.("main");
+		const direct = main && fromNode(main);
+		if (direct) return direct;
+		for (const node of doc?.querySelectorAll?.(playerSelector + ", body > div, main") || []) {
+			if (node === main) continue;
+			const value = fromNode(node);
+			if (value) return value;
+		}
+		return null;
+	}
+
+	function qualityModal(doc) {
+		return fromPlayerRoot(doc, root => typeof root.quality?.modal?.open === "function" && root.quality.modal);
+	}
+
+	// The redesigned Wave puts reset inside a lazily mounted menu. Both
+	// variants pass the action to the badge component, above its host div.
+	function stationReset(badge) {
+		const host = currentFiber(badge?.[fiberKey(badge)]);
+		for (let fiber = host?.return; fiber && !fiber.stateNode; fiber = fiber.return) {
+			const props = fiber.memoizedProps;
+			if (typeof props?.isResetAvailable !== "boolean") continue;
+			if (!props.context || props.isHidden) return null;
+			if (!props.isResetAvailable) {
+				// The session can still say "Моя волна" while the current
+				// station has its own seeds. Never restart a plain Wave.
+				let selected = false;
+				for (let ctx = fiber.dependencies?.firstContext; ctx; ctx = ctx.next) {
+					const model = ctx.memoizedValue;
+					if (!model?.isRootModel || !model.sonataState?.isVibeContext) continue;
+					selected = model.vibe?.meta?.seeds?.some?.(seed => seed && seed !== "user:onyourwave");
+					break;
+				}
+				if (!selected) return null;
+			}
+			const reset = props.onReset ?? props.onClick;
+			return typeof reset === "function" ? reset : null;
+		}
+		return null;
+	}
+
+	// The Swiper slide wraps WheelDesktopItem. Its position is repeated for
+	// short wheels, so use the actual item id rather than a slide index.
+	function stationItem(slide) {
+		let fiber = currentFiber(slide?.[fiberKey(slide)]);
+		for (let depth = 0; fiber && depth < 8; depth++, fiber = fiber.child) {
+			const props = fiber.memoizedProps;
+			const item = props?.item || props?.children?.props?.item;
+			if (item?.id != null || item?.type) return item;
+		}
+		return null;
+	}
+
+	function stationImage(uri) {
+		if (typeof uri !== "string") return "";
+		const path = uri.replace(/^(?:https?:)?\/\//i, "").replace("%%", "100x100");
+		return /^[\w.-]+\.[a-z]{2,}\//i.test(path) ? "https://" + path : "";
+	}
+
+	function stationItems(items) {
+		const result = [], seen = new Set();
+		for (const [index, item] of items.entries()) {
+			if (!item?.data || item.isDisabled || item.type !== "WAVE") continue;
+			// The resource returns data.wave.name, the wheel stores data.title.
+			// Only the outer description is visible, data.description is for alt text.
+			const { data, type } = item;
+			const entity = data.wave || data;
+			const name = entity.title || entity.name;
+			if (!name) continue;
+			const description = item.style === "CONTROL_ACCENT" ? "" : item.description;
+			const title = [description, name].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+			const key = title.toLowerCase().replace(/[\s\-_.,!?:;]+/g, " ").trim();
+			if (!key || seen.has(key)) continue;
+			seen.add(key);
+			const seeds = entity.seeds?.slice() || [];
+			const artist = /^artist:/i.test(seeds[0]) || /^(?:в стиле артиста|in the style of)/i.test(title);
+			const image = stationImage(data.agent?.cover?.uri || entity.coverUri || entity.cover?.uri);
+			result.push({ key, id: item.id == null ? null : String(item.id), index, type, title, artist, image, seeds });
+		}
+		return result;
+	}
+
+	async function loadCatalog(catalog, resource, context) {
+		try {
+			const response = await resource.wheelNew({ context, feedbacks: [] });
+			catalog.items = stationItems(response.items);
+		} catch {
+			// The native wheel may still become available later.
+		} finally {
+			catalog.loading = false;
+		}
+	}
+
+	const catalogs = new WeakMap();
+	function stationCatalog(doc, refresh = false) {
+		const root = fromPlayerRoot(doc, model => model.wheel && model);
+		if (!root) return null;
+		const { wheel } = root;
+		if (wheel.items?.length) return { items: stationItems(wheel.items), loading: !!wheel.isLoading };
+		if (wheel.isLoading) return { items: [], loading: true };
+		const cached = catalogs.get(wheel);
+		if (cached && (!refresh || cached.loading)) return cached;
+
+		// wheel.getData also flushes pending feedback and resets activeIndex.
+		// Use only the client's catalog resource, with an isolated result. Never
+		// navigate, edit the native wheel or send its pending events on a read.
+		const resource = (wheel.$treenode || root.$treenode)?.root?.environment?.wheelResource;
+		if (typeof resource?.wheelNew !== "function" ||
+			root.experiments?.checkExperiment?.("WebNextProductWithoutRecommendation", "on")) return null;
+		const state = root.sonataState;
+		const seeds = (state?.isVibeContext || state?.contextType === "vibe") && root.vibe?.meta?.seeds;
+		const context = seeds?.length ? { type: "WAVE", data: { seeds: seeds.slice() } } : { type: "EMPTY" };
+		const catalog = { items: [], loading: true };
+		catalogs.set(wheel, catalog);
+		void loadCatalog(catalog, resource, context);
+		return catalog;
+	}
+
+	const dom = Object.freeze({ qualityModal, stationCatalog, stationReset, stationItem, soundPlayer, playback, trackLinkId, findNativeSoundSettingsButton, playerSelector, findControls, controls, enabled, findTrackRow, rowTrackId, playingTrackId, menuTrackTarget });
 	if (typeof module !== "undefined" && module.exports) module.exports = dom;
 	else globalThis.appYaYandexDom = dom;
 })();
