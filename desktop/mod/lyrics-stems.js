@@ -113,7 +113,7 @@ function readParts(dir, length) {
     return samples;
 }
 
-function vocalOffset(samples, offset) {
+function vocalOffset(samples, offset, vocals) {
     // Measure the first sustained vocal energy, ignoring transient leaks.
     const power = [];
     const frame = 1600;
@@ -124,6 +124,13 @@ function vocalOffset(samples, offset) {
     }
     const ranked = power.slice().sort((a, b) => b - a);
     const limit = Math.max(1e-5, ranked[Math.floor(ranked.length * .05)] * .15);
+    if (vocals) {
+        // Use the isolated signal before adding the backing track back.
+        // A single drum transient is not enough to schedule a new decode.
+        for (let i = 0; i < power.length; i += 20) {
+            if (power.slice(i, i + 20).filter(p => p >= limit).length >= 8) vocals.push(i / 10);
+        }
+    }
     const onset = power.findIndex((p, i) => p >= limit && power.slice(i, i + 10).filter(v => v >= limit).length >= 6);
     return onset < 0 ? offset : Math.min(samples.length / (3 * rate), Math.max(0, onset / 10 - .6));
 }
@@ -132,10 +139,11 @@ function processStem({ dir, pcm, side, mix, offset }) {
     if (pcm) return writeInputs(dir, new Float32Array(pcm), side && new Float32Array(side));
     const mid = new Float32Array(mix);
     const samples = readParts(dir, mid.length);
-    const start = vocalOffset(samples, offset);
+    const vocals = [];
+    const start = vocalOffset(samples, offset, vocals);
     // The mask can lose consonants. Retain some of the original signal.
     for (let i = 0; i < samples.length; i++) samples[i] = samples[i] * .45 + mid[i] * .55;
-    return { samples: samples.buffer, start };
+    return { samples: samples.buffer, start, vocals };
 }
 
 module.exports = { stereoWav, readVocals, windows, vocalOffset, processStem };

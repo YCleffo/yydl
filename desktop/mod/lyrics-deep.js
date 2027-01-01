@@ -265,20 +265,22 @@ function createDeepRecognizer({ modDir = __dirname, folder = path.join(modDir, "
                         "Release/whisper-cli.exe", "Release/*.dll"], attempt)));
                 const [model, limit] = await Promise.all([track(prepareHere("whisper.bin", "Whisper")), capacity, unpack]);
                 const schedule = decoderQueue(request.background ? Math.min(2, limit) : limit, attempt);
-                async function pass(bytes, output, weights = model) {
+                const language = languageFor(request);
+                async function pass(bytes, output, weights = model, local = false) {
                     const out = path.join(work, output);
-                    status(output, 0);
+                    const notify = local ? undefined : p => status(output, p, p === 100);
+                    notify?.(0);
                     const gpu = await command(cli, ["-m", weights, "-t", "3", "-bs", "3", "-bo", "3", "-l",
-                        languageFor(request), "-mc", "0", "-sns", "--prompt", prompt, "-ojf", "-of", out, "-pp",
-                        "-ml", "46", "-sow", "-f", "-"], attempt, bytes, p => status(output, p),
+                        local ? "auto" : language, "-mc", "0", "-sns", ...local ? [] : ["--prompt", prompt],
+                        "-ojf", "-of", out, "-pp", "-ml", "46", "-sow", "-f", "-"], attempt, bytes, notify,
                         request.background || output !== "mix", output === "mix" && cuda ? () => enable(true) : null);
                     attempt.throwIfAborted();
                     const file = out + ".json";
                     if ((await fs.promises.stat(file)).size > 12 * 1024 * 1024) throw Error("Invalid output");
-                    const { transcription } = JSON.parse(await fs.promises.readFile(file, "utf8"));
+                    const { transcription, result } = JSON.parse(await fs.promises.readFile(file, "utf8"));
                     if (!Array.isArray(transcription)) throw Error("Missing transcript");
-                    status(output, 100, true);
-                    return { rows: transcription, gpu };
+                    notify?.(100);
+                    return { rows: transcription, gpu, language: result?.language };
                 }
                 // Confirm GPU initialization from stderr, not just the driver DLL.
                 // This releases the reviews while the first pass is still decoding.
@@ -306,12 +308,13 @@ function createDeepRecognizer({ modDir = __dirname, folder = path.join(modDir, "
                     };
                     return optional(task());
                 }
-                let vocalStart = offset;
+                let vocalStart = offset, vocals;
                 const hasGpu = await gpuReady;
                 const checks = [review("isolated", async () => {
                     const voice = await stem;
                     if (!voice) return;
                     vocalStart = voice.start;
+                    vocals = voice.vocals;
                     return { bytes: wav(new Float32Array(voice.samples).subarray(Math.round(vocalStart * rate))) };
                 })];
                 if (hasGpu) {
@@ -329,16 +332,38 @@ function createDeepRecognizer({ modDir = __dirname, folder = path.join(modDir, "
                 attempt.throwIfAborted();
                 const slow = originalClock(reviews.slow || [], reviewSpeed);
                 const merge = extra => mergePasses(main.rows, reviews.voice || [], {
-                    offset, duration, title, vocalStart, ...extra,
+                    offset, duration, title, vocalStart, vocals,
+                    language: validLanguage(request.language) ? request.language : main.language, ...extra,
                 }, slow, reviews.large, reviews.isolated);
-                const disputes = [], reviewRows = [];
-                const initial = merge({ disputes });
+                const disputes = [], reviewRows = [], sections = [];
+                const initial = merge({ disputes, sections });
+                // Reset language and prompt for each damaged section. A short,
+                // pitch-restored copy can help slowed recordings. The source,
+                // playback and the clock of all other passes stay untouched.
+                const selected = sections.slice(0, hasGpu && !request.background ? 6 : 2);
+                let completed = 0;
+                const reportSection = () => progress("Проверяю язык вокала", Math.floor(completed * 100 / selected.length),
+                    "Фрагментов проверено " + completed + " из " + selected.length);
+                if (selected.length) reportSection();
+                const local = await Promise.all(selected.map((section, i) => optional(schedule(async () => {
+                    const { start, end } = section;
+                    const clip = original.subarray(Math.round((start - offset) * rate), Math.round((end - offset) * rate));
+                    const speed = /slowed|slow[\s-]*version|замедлен/i.test(title) || section.priority === 3 ? 1.1 : 1;
+                    try {
+                        const result = await pass(wav(clip, speed), "section" + i, model, true);
+                        return { start, end, language: result.language, rows: originalClock(result.rows, speed, start) };
+                    } finally {
+                        completed++;
+                        reportSection();
+                    }
+                }))));
+                attempt.throwIfAborted();
                 // Bound the extra cost to two non-overlapping sections of at most
                 // ten seconds. Only a corroborated reading can affect the final text.
                 const ranges = [];
                 for (const part of disputes.sort((a, b) => b.priority - a.priority)) {
                     const start = Math.max(offset, part.start - 1), end = Math.min(duration, part.end + 1);
-                    if (ranges.some(range => end > range.start && start < range.end)) continue;
+                    if ([...selected, ...ranges].some(range => end > range.start && start < range.end)) continue;
                     ranges.push({ start, end });
                     if (ranges.length === 2) break;
                 }
@@ -350,7 +375,7 @@ function createDeepRecognizer({ modDir = __dirname, folder = path.join(modDir, "
                 }
                 attempt.throwIfAborted();
                 progress(reviews.isolated?.length ? "Сверяю результаты" : "Сверяю текст без отдельной дорожки", 100);
-                return reviewRows.length ? merge({ reviewRows }) : initial;
+                return reviewRows.length || local.length ? merge({ reviewRows, local: local.filter(Boolean) }) : initial;
             } finally {
                 stop.abort();
                 await Promise.allSettled(jobs);

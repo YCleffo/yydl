@@ -28,6 +28,7 @@ const unverified = ref(false);
 const message = ref("");
 const progress = shallowRef({});
 const deepAction = ref("");
+const canPickAudio = ref(false);
 const choosing = ref(false);
 const fileError = ref("");
 const progressProps = computed(() => ({ ...progress.value, error: fileError.value }));
@@ -65,7 +66,7 @@ const sourceProps = computed(() => ({
     reject: !!catalog.value,
     pending: searching.value,
     deepAction: deepAction.value,
-    choose: progress.value.canChoose && host.chooseAudio ? chooseAudio : undefined,
+    choose: canPickAudio.value && host.chooseAudio ? chooseAudio : undefined,
     choosing: choosing.value,
 }));
 const editorProps = computed(() => ({
@@ -212,6 +213,7 @@ function draw(track, value, alignment, update, audio, lookup, artwork, onWave, t
     const model = target && host.modelProgress?.(target.language, target.reviewLanguage || alignment?.alternate, target.detect);
     deepAction.value = lookup?.canDeep ? (lookup.deepRunning ? "Отменить глубокий анализ" : "Глубокий анализ") : "";
     const next = lookup?.deepStatus || analysisProgress(track, target, alignment, value, model);
+    canPickAudio.value = !!(next.canChoose || (lookup?.canDeep && !lookup.deepRunning));
     if (!lookup?.deepStatus && selected === "auto" && target?.detected && value?.provider !== "Глубокий анализ") {
         const label = globalThis.appYaLyricLanguages.options.find(option => option.value === target.detected)?.label;
         if (label) next.detail = [label, next.detail].filter(Boolean).join(" · ");
@@ -309,7 +311,7 @@ defineExpose({ draw, finish: full.finish, isOpen: () => dialog.value || requeste
         </button>
     </Teleport>
     <LyricsDialog v-if="dialog" ref="lyricsDialog" :track="playing" :cover="cover" :seek="host.seek" :source="lyrics ? message : ''"
-                  @close="closeDialog">
+                  :fullscreen="host.fullscreen" :choose="sourceProps.choose" :choosing="choosing" @close="closeDialog">
         <LyricsEditor v-if="editing && timing" v-bind="editorProps" :key="trackId" />
         <LyricsScreen v-else embedded v-bind="screenProps" />
         <template v-if="hasTools" #tools>

@@ -869,6 +869,19 @@ async function verifyWaveDialog(win, run, capture) {
         nativeNav.innerHTML = '<button data-test-id="PREVIOUS_TRACK_BUTTON">⏮</button><button data-test-id="PLAY_BUTTON">▶</button>' +
             '<button data-test-id="NEXT_TRACK_BUTTON">⏭</button>';
         bar.append(nativeNav);
+        const extra = document.createElement("div");
+        extra.hidden = true;
+        extra.innerHTML = '<button data-appya-download="vibe-player"></button><button data-test-id="LIKE_BUTTON"></button>' +
+            '<button data-test-id="SHUFFLE_BUTTON" aria-pressed="false"></button><button data-test-id="REPEAT_BUTTON_REPEAT_ONE"></button>' +
+            '<button data-test-id="VIBE_CONTEXT_MENU_BUTTON"></button>';
+        window.coverActions = [];
+        // The Wave toolbar reparents the download button beside the menu.
+        for (const button of extra.children) button.onclick = () => {
+            coverActions.push(button.dataset.testId || "download");
+            if (button.dataset.appyaDownload) button.setAttribute("aria-busy","true");
+        };
+        full.showPlayQueue = () => coverActions.push(one("dialog[open]") ? "obscured" : "queue");
+        bar.prepend(extra);
         nativeNav.children[1].onclick = e => {
             const st = trackModel.sonataState;
             st.isPlaying = !st.isPlaying;
@@ -939,6 +952,13 @@ async function verifyWaveDialog(win, run, capture) {
     };
     await checkTools('clickTest(".appya-vibe-cover-lyrics")');
     assert.deepEqual(await run(`(() => {
+        for (const name of ["download", "download", "like", "shuffle", "repeat"])
+            clickTest("dialog [data-control=" + name + "]");
+        return [...coverActions, one("dialog [data-control=repeat]").getAttribute("aria-pressed"),
+            one("dialog [data-control=repeat] small").textContent, !!one("dialog[open]")];
+    })()`), ["download", "LIKE_BUTTON", "SHUFFLE_BUTTON", "REPEAT_BUTTON_REPEAT_ONE", "true", "1", true]);
+    await run('one("[data-appya-download=vibe-player]").setAttribute("aria-busy","false")');
+    assert.deepEqual(await run(`(() => {
         const modal = one("dialog.appYa-lyrics-dialog[open]");
         const fold = modal.querySelector("header button");
         const toggle = modal.querySelector("[data-control=toggle]");
@@ -984,6 +1004,18 @@ async function verifyWaveDialog(win, run, capture) {
         win.setContentSize(width,height);
         await delay(460);
         await capture("vibe-lyrics-" + width);
+        if (width === 780) {
+            const point = await run(`(() => {
+                const rect = one("dialog [data-control=download]").getBoundingClientRect();
+                return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+            })()`);
+            win.webContents.sendInputEvent({ type: "mouseMove", ...point });
+            await delay(250);
+            assert.equal(await run('getComputedStyle(one(".appYa-song-shortcuts")).opacity'), "1");
+            assert.equal(await run(`document.elementFromPoint(${point.x},${point.y}).closest("button")?.dataset.control`), "download");
+            await capture("vibe-lyrics-actions");
+            win.webContents.sendInputEvent({ type: "mouseMove", x: 4, y: 4 });
+        }
         assert.deepEqual(await check(), {
             fills:true, open:true, fits:true, centered:true, text:"Проверка номер 6.", progress:8, language:"auto",
         });
@@ -1056,6 +1088,14 @@ async function verifyWaveDialog(win, run, capture) {
     await delay(360);
     assert.equal(await run('!one("dialog[open]") && document.activeElement !== one(".appya-vibe-cover-lyrics")'), true,
         "closing a pointer-opened dialog does not focus a button");
+    for (const [key, expectedAction] of [["playlist", "queue"], ["more", "VIBE_CONTEXT_MENU_BUTTON"]]) {
+        await run('clickTest(".appya-vibe-cover-lyrics")');
+        await delay(420);
+        await run('clickTest("dialog [data-control=' + key + ']")');
+        await delay(420);
+        assert.deepEqual(await run('[!!one("dialog[open]"),coverActions.at(-1)]'), [false,expectedAction]);
+    }
+    await run('delete full.showPlayQueue; true');
     if (!reduced) {
         await run('clickTest(".appya-vibe-cover-lyrics")');
         await delay(90);

@@ -7,6 +7,48 @@ const { createDeepRecognizer, wav, languageFor, originalClock, decoderLimit, dec
 const { mergePasses } = require("../mod/lyrics-deep-lines");
 
 const row = (from, to, text) => ({ text, offsets: { from, to } });
+const spoken = (from, to, text, p = .9) => ({ ...row(from, to, text),
+    tokens: text.split(" ").map((part, i, all) => ({
+        text: " " + part, p, offsets: { from: from + (to - from) * i / all.length, to: from + (to - from) * (i + 1) / all.length },
+    })) });
+
+test("a language switch keeps the original script and the corroborated second verse in order", () => {
+    const opts = { title: "Studio", offset: 3, duration: 50, language: "hy", sections: [] };
+    const start = spoken(0, 4000, "Այսօր լավ եղանակ է");
+    const end = spoken(18000, 21000, "Վաղը տուն եմ գնում");
+    const english = [spoken(4000, 8000, "Please open the door"), spoken(8000, 14000, "Now check the microphone")];
+    const mix = [start, ...english, spoken(18000, 21000, "Vaghe tun em gnum")];
+    const large = [start, spoken(4000, 8000, "Մոտավորապես այսպես", .52),
+        spoken(8000, 18000, "աս աս աս աս աս աս աս աս աս աս", .99), end];
+    const result = mergePasses(mix, mix, opts, [], large);
+    assert.deepEqual(result.lines.map(l => l.text), [start, ...english, end].map(r => r.text));
+    assert.deepEqual(result.lines.map(l => l.fromSec), [3, 7, 11, 21]);
+    assert.ok(opts.sections.some(r => r.start <= 11 && r.end >= 20));
+    assert.equal(result.lines[2].words[0].fromSec, 11);
+});
+
+test("a local language probe can fill a vocal gap on the original clock without replacing a verified boundary", () => {
+    const opts = { title: "", offset: 2, duration: 60, language: "en", sections: [], vocals: [6,8,10,12,14] };
+    const common = [spoken(0, 4000, "Record number one"), spoken(15000, 19000, "Record number two")];
+    mergePasses(common, common, opts);
+    assert.deepEqual(opts.sections.map(r => [r.start, r.end]), [[5,17]]);
+    const rows = originalClock([spoken(1000, 4000, "Este es el primer ejemplo"),
+        spoken(4000, 8000, "Ahora comienza otra prueba")], 1.1, 5);
+    const result = mergePasses(common, common, { ...opts, sections: undefined,
+        local: [{ ...opts.sections[0], language: "es", rows }] });
+    assert.deepEqual(result.lines.map(l => l.fromSec), [2,6.1,9.4,17]);
+    assert.equal(result.lines[2].words.at(-1).toSec, 13.8);
+    assert.equal(result.lines.at(-1).text, common[1].text);
+});
+
+test("a single weak language guess cannot fill silence and ordinary repetitions remain", () => {
+    const common = [spoken(0, 3000, "Ещё ещё ещё"), spoken(18000, 22000, "Следующий фрагмент")];
+    const opts = { title: "", offset: 0, duration: 30, language: "ru", sections: [],
+        local: [{ start: 3, end: 16, language: "en", rows: [spoken(4000, 12000, "A very uncertain guess", .2)] }] };
+    const result = mergePasses(common, common, opts);
+    assert.deepEqual(result.lines.map(l => l.text), common.map(r => r.text));
+    assert.deepEqual(opts.sections, []);
+});
 
 test("the slower review copy and its cues share the same time base, including the intro", () => {
     const source = new Float32Array(148800);

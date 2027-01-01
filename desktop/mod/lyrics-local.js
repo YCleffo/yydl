@@ -281,7 +281,7 @@
                 if (supports(code) && detected !== code) {
                     // Discard a false start before it makes it onto the screen.
                     // A later language change keeps already verified phrases.
-                    if (this.language !== code && voiceHits < 2) this.clearEvidence();
+                    if (this.language !== code && voiceHits < 2 && !confirmed) this.clearEvidence();
                     detected = code;
                     lastVoice = undefined;
                     voiceHits = 0;

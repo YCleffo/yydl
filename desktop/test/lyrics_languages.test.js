@@ -16,6 +16,21 @@ const track = { id: "4", title: "Qartez", artist: "Kami Friends, Iveta Mukuchyan
 const words = text => text.split(" ").map((word, i) => ({ text: word, start: 1 + .3 * i, end: 1.27 + .3 * i }));
 const sentence = "Այսօր լավ եղանակ է։";
 
+test("a short language switch and return cannot erase an already confirmed introduction", () => {
+    const draft = createTranscript(track);
+    for (const [origin, language, text] of [[0,"hy",sentence], [6,"hy",sentence],
+        [12,"en","Another test phrase"], [18,"hy",sentence]]) {
+        const sample = words(text);
+        draft.observeVoice(language, sample, sample, origin);
+        draft.match(sample, origin, 8, language, false, sample);
+    }
+    draft.autoListen = true;
+    assert.equal(draft.confirmed, true);
+    assert.equal(draft.preview.lines[0].fromSec, 1);
+    assert.ok(draft.preview.lines.some(line => line.text.includes("Another")));
+    assert.ok(draft.preview.lines.at(-1).fromSec >= 18);
+});
+
 test("auto can replace a misleading first guess and a manual choice can return to auto", () => {
     const draft = createTranscript({ ...track, title: "Bonbon", artist: "Kristina Korvin" });
     const sample = words("sot do te flasim bashke");
